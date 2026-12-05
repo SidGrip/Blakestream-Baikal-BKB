@@ -36,6 +36,9 @@ class StartupTests(unittest.TestCase):
         self.assertEqual(self.rc.read_text(), expected)
         self.assertEqual(self.rc.stat().st_mode & 0o777, 0o755)
         self.assertEqual(os.readlink(self.root / 'etc/systemd/system/ntp.service'), '/dev/null')
+        self.assertEqual(os.readlink(self.root / 'etc/systemd/system/apt-daily.timer'), '/dev/null')
+        self.assertEqual(os.readlink(self.root / 'etc/systemd/system/apt-daily.service'), '/dev/null')
+        self.assertEqual(os.readlink(self.root / 'etc/systemd/system/timers.target.wants/apt-daily.timer'), '/dev/null')
         self.assertEqual(os.readlink(self.root / 'etc/systemd/system/sendmail.service'), '/dev/null')
         self.assertEqual(os.readlink(self.root / 'etc/systemd/system/shellinabox.service'), '/dev/null')
         self.assertEqual(os.readlink(self.root / 'etc/systemd/system/dnsmasq.service'), '/dev/null')
@@ -147,6 +150,17 @@ class StartupTests(unittest.TestCase):
         self.assertIn('ExecStartPost=-/bin/systemctl --no-block start blakestream-network-reconcile.service', unit)
         self.assertNotIn('wlan0', unit)
         self.assertNotIn('rp_filter', unit)
+
+
+    def test_unattended_upgrades_and_apt_daily_are_disabled(self):
+        conf = (ROOT / 'overlay/etc/apt/apt.conf.d/20auto-upgrades').read_text()
+        self.assertIn('APT::Periodic::Update-Package-Lists "0";', conf)
+        self.assertIn('APT::Periodic::Unattended-Upgrade "0";', conf)
+        wants = self.root / 'etc/systemd/system/timers.target.wants'
+        wants.mkdir(parents=True)
+        (wants / 'apt-daily.timer').symlink_to('/lib/systemd/system/apt-daily.timer')
+        startup.prepare(self.root)
+        self.assertEqual(os.readlink(wants / 'apt-daily.timer'), '/dev/null')
 
 
 if __name__ == '__main__':

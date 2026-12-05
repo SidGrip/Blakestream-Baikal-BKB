@@ -31,7 +31,12 @@ angular.module('Scripta.controllers', [])
   $scope.bsObserveMinerSession = function(session) {
     if (typeof session !== 'string' || !session) return;
     if (bsViews.minerSession && bsViews.minerSession !== session) {
-      bsViews.tabs = {};
+      // Settings saves can restart sgminer while the user is still editing
+      // clocks or advanced options. Keep the Miner tab in this login.
+      var minerTab = $scope.bsViewTab('miner');
+      var devTab = $scope.bsViewTab('dev');
+      bsViews.tabs = {miner:minerTab};
+      if (devTab === 'firmware') bsViews.tabs.dev = devTab;
       $scope.$broadcast('bsViewTabsReset');
     }
     bsViews.minerSession = session;
@@ -378,10 +383,13 @@ angular.module('Scripta.controllers', [])
     var elapsed = ($scope.devFwProgress && $scope.devFwProgress.elapsed) ? $scope.devFwProgress.elapsed : 0;
     var title = $scope.settingsFirmwareProgressTitle();
     var text = $scope.settingsFirmwareProgressText();
+    var progress = $scope.devFwProgress || {};
+    var abortText = progress.abortError || (progress.abortRequested || progress.abortPending
+      ? 'Canceling read. Waiting for the bridge and miner to recover.' : '');
     $scope.bsConfirmTitle = title;
     $scope.bsConfirmBoxClass = 'bs-modal-warn bs-modal-firmware-progress';
     $scope.bsConfirmTitleClass = '';
-    var canAbort = !!($scope.devFwProgress && $scope.devFwProgress.cancelable);
+    var canAbort = !!(progress.cancelable && !progress.abortPending && !progress.abortRequested);
     $scope.bsConfirmShowCancel = canAbort;
     $scope.bsConfirmShowOk = false;
     $scope.bsConfirmLockBackdrop = true;
@@ -393,6 +401,7 @@ angular.module('Scripta.controllers', [])
       '<div class="bs-fw-terminal-head"><i class="fa fa-spinner fa-spin"></i> ' +
       bsHtmlEscape(title) + ' — ' + elapsed + 's elapsed · mining may pause, do not power off</div>' +
       ($scope.devFirmwareTimingText() ? '<div class="bs-fw-terminal-timing">' + bsHtmlEscape($scope.devFirmwareTimingText()) + '</div>' : '') +
+      (abortText ? '<div class="bs-fw-terminal-timing" role="status">' + bsHtmlEscape(abortText) + '</div>' : '') +
       '<pre class="bs-fw-terminal-body">' + bsHtmlEscape(text) + '</pre>' +
       '</div>' +
       '<div class="bs-fw-power-warning">DO NOT POWER OFF</div>';
@@ -610,6 +619,7 @@ angular.module('Scripta.controllers', [])
       $scope.devFwProgress.text = (typeof d.progress === 'string') ? d.progress : ($scope.devFwProgress.text || '');
       $scope.devFwProgress.cancelable = !!d.cancelable;
       $scope.devFwProgress.abortRequested = !!d.abort_requested;
+      if (d.abort_requested) $scope.devFwProgress.abortError = '';
       $scope.devFwProgress.phase = d.phase || '';
       $scope.devFwProgress.op = d.op || '';
       $scope.devFwProgress.runtime = d.runtime || null;
@@ -669,20 +679,26 @@ angular.module('Scripta.controllers', [])
     });
   }
   $scope.devFirmwareAbort = function () {
-    if (!$scope.devFwProgress || !$scope.devFwProgress.cancelable) return;
-    $scope.devFwProgress.cancelable = false;
-    $scope.devFwProgress.text = ($scope.devFwProgress.text || '') + "\nAbort requested; waiting for safe read cleanup...";
+    var progress = $scope.devFwProgress;
+    if (!progress || !progress.cancelable || progress.abortPending || progress.abortRequested) return;
+    progress.abortPending = true;
+    progress.abortError = '';
     bsSettingsFirmwareOverlayOpen();
-    $http.post('f_dev.php?action=firmware_abort', {abort: true}).success(function (d) {
-      if (!(d && d.ok)) {
-        $scope.devFwProgress.text = ($scope.devFwProgress.text || '') + "\nAbort request failed: " + ((d && d.error) || 'not abortable');
+    function abortReply(d) {
+      if ($scope.devFwProgress !== progress || !$scope.settingsFirmware.overlay) return;
+      progress.abortPending = false;
+      if (d && d.ok) {
+        progress.abortRequested = true;
+        progress.cancelable = false;
+      } else {
+        progress.abortError = (d && d.error) || 'Could not cancel the read. Check the current job status.';
       }
       bsSettingsFirmwareOverlayUpdate();
-      bsFirmwarePollJob();
+    }
+    $http.post('f_dev.php?action=firmware_abort', {abort: true}).success(function (d) {
+      abortReply(d);
     }).error(function () {
-      $scope.devFwProgress.text = ($scope.devFwProgress.text || '') + "\nAbort request failed.";
-      bsSettingsFirmwareOverlayUpdate();
-      bsFirmwarePollJob();
+      abortReply(null);
     });
   };
   function bsFirmwareResumeJob() {
@@ -1149,6 +1165,7 @@ angular.module('Scripta.controllers', [])
       }
       // Update status
       angular.forEach(d.status, function(v,k) {$scope.status[k]=v;});
+      if (!d.status || !d.status.boardHealth) $scope.status.boardHealth = null;
       $scope.bsObserveMinerSession(d.status && d.status.minerSession);
       $scope.bsReceiveFanStatus(d.status && d.status.fanControl);
       if (d.status && d.status.devs) $scope.bsStatusReceivedAt = Date.now();
@@ -1163,6 +1180,7 @@ angular.module('Scripta.controllers', [])
     .error(function(){
       if (serial < bsStatusAppliedSerial) return;
       bsStatusAppliedSerial = serial;
+      $scope.status.boardHealth = null;
       // Title
       $scope.title='Scripta DOWN -';
       // Live Graphs
@@ -1253,6 +1271,7 @@ angular.module('Scripta.controllers', [])
   };
   $scope.bsDeviceClockText = function(device) {
     device = device || {};
+    if (device.Enabled === 'N' || (device.EffectivePool != null && device.EffectivePool < 0)) return '\u2014';
     var raw = device.SentClockIndex;
     var valid = (typeof raw === 'number' || typeof raw === 'string') &&
       /^(?:[89]|[12][0-9]|3[0-2])$/.test(String(raw));
@@ -1907,6 +1926,7 @@ angular.module('Scripta.controllers', [])
     if (['pools', 'clocks', 'sgminer'].indexOf(tab) < 0) return;
     $scope.bsMinerTab = tab;
     $scope.bsRememberViewTab('miner', tab);
+    if (tab === 'clocks') $scope.bsDefaultPartialClockMode();
   };
 
   $scope.bsClockControlsEnabled = function() {
@@ -2514,11 +2534,18 @@ angular.module('Scripta.controllers', [])
     }
     var values = [];
     for (var i = 0; i < 3; i++) {
-      var raw = $scope.bsBoardClockIndex['board' + i];
+      var raw = $scope.bsClockBoardIdle(i)
+        ? $scope.bsSavedBoardClockIndex(i) : $scope.bsBoardClockIndex['board' + i];
       if (!$scope.bsValidClockIndex(raw)) return null;
       values.push(Number(raw));
     }
     return values;
+  };
+
+  $scope.bsSavedBoardClockIndex = function(board) {
+    var option = $scope.bsOptionIndex('baikal-board-clock-index');
+    var value = option < 0 ? 30 : String($scope.options[option].value).split(':')[board];
+    return $scope.bsValidClockIndex(value) ? Number(value) : 30;
   };
 
   $scope.bsNominalFromClockIndex = function(value) {
@@ -2575,19 +2602,46 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsClockCommandState = function(board) {
+    if ($scope.bsClockBoardIdle(board)) return 'Idle';
     var live = $scope.bsLiveClockBoard(board);
     if (!live || !$scope.bsValidClockIndex(live.SentClockIndex)) return 'Command unavailable';
     return 'Sent Index ' + live.SentClockIndex + (live.CommandVerified ? ' / confirmed' : ' / unconfirmed');
+  };
+
+  $scope.bsClockBoardIdle = function(board) {
+    var assigned = ($scope.assignments || {})[String(board)];
+    if (assigned && !assigned.primary) return true;
+    var live = $scope.bsLiveClockBoard(board);
+    return !!live && (live.Enabled === 'N' || (live.EffectivePool != null && live.EffectivePool < 0));
+  };
+
+  $scope.bsClockActiveBoards = function() {
+    return [0, 1, 2].filter(function(board) { return !$scope.bsClockBoardIdle(board); });
+  };
+
+  $scope.bsDefaultPartialClockMode = function() {
+    if ($scope.bsMinerTab !== 'clocks' || $scope.bsClockMode !== 'global' ||
+        !$scope.bsMinerOptionsReady() || $scope.bsClockSettingsChanged()) return;
+    var active = $scope.bsClockActiveBoards();
+    if (active.length === 0 || active.length === 3) return;
+    active.forEach(function(board) {
+      $scope.bsBoardClockIndex['board' + board] = $scope.bsGlobalClockIndex.index;
+    });
+    $scope.bsClockMode = 'individual';
+    $scope.bsRefreshNominalClocks();
+    $scope.bsUpdateClockOverride();
+    $scope.bsCaptureClockSettingsBaseline();
   };
 
   $scope.bsClockBaselineRow = function(index, board) {
     var data = $scope.status && $scope.status.clockBaseline;
     if (!$scope.bsValidClockIndex(index) || !data || data.source !== 'lab-example' ||
         data.algorithm !== 'blake256r8' || !angular.isArray(data.rows)) return null;
-    var boards = board === 'global' ? [0, 1, 2] : [board];
-    if (!boards.every(function(id) {
+    var boards = board === 'global' ? $scope.bsClockActiveBoards() : [board];
+    if (!boards.length || !boards.every(function(id) {
+      if ($scope.bsClockBoardIdle(id)) return false;
       var live = $scope.bsLiveClockBoard(id);
-      if (live) return live.ClockBaselineCompatible === true;
+      if (live) return live.ClockBaselineCompatible === true || live.ClockBaselineEditorReference === true;
       // A stopped miner has no live command telemetry; its published lab
       // reference can still be shown for the saved, supported pool algorithm.
       var assigned = ($scope.assignments || {})[String(id)];
@@ -2617,16 +2671,19 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsClockMHzText = function(board) {
+    if (board !== 'global' && $scope.bsClockBoardIdle(board)) return '\u2014';
+    if (board === 'global' && !$scope.bsClockActiveBoards().length) return 'Unavailable';
     var index = $scope.bsClockDisplayIndex(board), row = $scope.bsClockEstimate(board);
     if ($scope.bsValidClockIndex(index) && Number(index) === 30) return '400';
     return row && typeof row.estimated_mhz === 'number' && isFinite(row.estimated_mhz)
-      ? '~' + Math.round(row.estimated_mhz) : 'Unavailable';
+      ? String(Math.round(row.estimated_mhz)) : 'Unavailable';
   };
 
   $scope.bsClockGHsText = function(board, total) {
+    if (board !== 'global' && $scope.bsClockBoardIdle(board)) return '\u2014';
     var row = $scope.bsClockEstimate(board);
     return row && typeof row.ghs === 'number' && isFinite(row.ghs) && row.ghs > 0
-      ? '~' + (row.ghs * (total ? 3 : 1)).toFixed(1) : 'Unavailable';
+      ? (row.ghs * (total ? $scope.bsClockActiveBoards().length : 1)).toFixed(1) : 'Unavailable';
   };
 
   $scope.bsClockIndexTrialState = function(board) {
@@ -2642,15 +2699,19 @@ angular.module('Scripta.controllers', [])
   $scope.bsClockPreview = function(indices, experimental) {
     var rows = [];
     for (var i = 0; i < 3; i++) {
+      if ($scope.bsClockBoardIdle(i)) {
+        rows.push('Board ' + i + ': Idle');
+        continue;
+      }
       var live = $scope.bsLiveClockBoard(i);
       var previous = live && $scope.bsValidClockIndex(live.SentClockIndex)
         ? 'Index ' + live.SentClockIndex
         : 'unavailable';
       var nominal = $scope.bsNominalFromClockIndex(indices[i]);
       var estimate = $scope.bsClockBaselineRow(indices[i], i);
-      var estimateText = estimate ? ' ~' + estimate.ghs.toFixed(1) + ' GH/s lab estimate' : '';
+      var estimateText = estimate ? ' ' + estimate.ghs.toFixed(1) + ' GH/s lab estimate' : '';
       var mhzText = nominal !== null ? nominal + ' MHz' :
-        (estimate && estimate.estimated_mhz !== null ? '~' + Math.round(estimate.estimated_mhz) + ' MHz' : 'MHz unmapped');
+        (estimate && estimate.estimated_mhz !== null ? Math.round(estimate.estimated_mhz) + ' MHz est.' : 'MHz unmapped');
       rows.push('Board ' + i + ': ' + previous + ' &rarr; Index <b>' + indices[i] + '</b>' +
         estimateText + ' / ' + mhzText);
     }
@@ -2662,8 +2723,10 @@ angular.module('Scripta.controllers', [])
     if ($scope.bsClockMode === 'global') {
       $scope.bsGlobalClockIndex = {index: 30, mhz: 400};
     } else {
-      $scope.bsBoardClockIndex = {board0: 30, board1: 30, board2: 30};
-      $scope.bsBoardNominalMHz = {board0: 400, board1: 400, board2: 400};
+      $scope.bsClockActiveBoards().forEach(function(board) {
+        $scope.bsBoardClockIndex['board' + board] = 30;
+        $scope.bsBoardNominalMHz['board' + board] = 400;
+      });
     }
     $scope.bsClock.mhz = 400;
     $scope.bsBoardClocks = {board0: 400, board1: 400, board2: 400};
@@ -2817,6 +2880,7 @@ angular.module('Scripta.controllers', [])
     var fidx = $scope.bsOptionIndex('baikal-fan');
     if (fidx >= 0) $scope.bsManualFan = $scope.bsClampManualFan($scope.options[fidx].value);
     $scope.bsCaptureClockSettingsBaseline();
+    $scope.bsDefaultPartialClockMode();
   };
 
   $scope.bsClampManualFan = function(value) {
@@ -3464,6 +3528,9 @@ angular.module('Scripta.controllers', [])
   $scope.$on('bsOptionsLoaded', function() {
     $scope.bsRefreshClockFromOptions();
   });
+  $scope.$watch(function() {
+    return $scope.bsMinerTab === 'clocks' ? $scope.bsClockActiveBoards().join(',') : null;
+  }, $scope.bsDefaultPartialClockMode);
 
   // Auto-load on controller init
   $scope.sync('options');
@@ -3568,11 +3635,11 @@ angular.module('Scripta.controllers', [])
   // written every minute by /opt/scripta/bin/failover-history-recorder.py.
   $scope.bsFailoverEvents = [];
   $scope.bsFailoverOpen = [];
-  $scope.bsFailoverWindow = 24;
+  $scope.bsFailoverWindow = 168;
   $scope.bsFailoverUpdated = 0;
 
   $scope.bsLoadFailoverHistory = function(hours) {
-    var h = hours || $scope.bsFailoverWindow || 24;
+    var h = hours || $scope.bsFailoverWindow;
     $http.get('f_blakestream.php?action=load_failover_history&hours=' + h).success(function(d) {
       if (!d) return;
       $scope.bsFailoverEvents = d.events || [];
@@ -3655,18 +3722,45 @@ angular.module('Scripta.controllers', [])
     URL.revokeObjectURL(url);
   };
 
-  $scope.bsLoadFailoverHistory(24);
+  $scope.bsLoadFailoverHistory();
 })
 
 
 .controller('CtrlClockHistory', function($scope, $http, $filter, $timeout) {
-  // Per-board clock diagnostics written every minute by clock-history-recorder.py
-  // while Settings -> Adjustable Clocks is enabled.
+  // Clock changes and the latest saved telemetry for each run.
   $scope.bsClockRuns = [];
   $scope.bsClockWindow = 24;
   $scope.bsClockUpdated = 0;
-  $scope.bsClockStepSeconds = 60;
   var bsClockHistoryTimer = null;
+
+  $scope.bsClockRunLabel = function(run) {
+    var baseline = $scope.status && $scope.status.clockBaseline;
+    var rows = baseline && baseline.source === 'lab-example' &&
+      baseline.algorithm === 'blake256r8' && angular.isArray(baseline.rows) ? baseline.rows : [];
+    var nominalLabel = function(mhz) {
+      if (mhz === 400) return 'Index 30 | 400 MHz';
+      return mhz > 0 ? mhz + ' MHz' : '';
+    };
+    var boards = run.boards || [];
+    if (!boards.length) return run.experimental ? '' : nominalLabel(run.clock);
+
+    var labels = boards.map(function(board) {
+      if (board.enabled === false) return '';
+      if (!board.experimental) return nominalLabel(board.configured_clock || run.clock);
+      var index = board.command_verified && board.sent_clock_index >= 8 && board.sent_clock_index <= 32
+        ? board.sent_clock_index : board.requested_clock_index;
+      if (!(index >= 8 && index <= 32)) return '';
+      if (index === 30) return nominalLabel(400);
+      var row = rows.filter(function(entry) { return entry.clock_index === index; })[0];
+      var mhz = row && row.estimated_mhz;
+      return 'Index ' + index + (typeof mhz === 'number' && isFinite(mhz) && mhz > 0
+        ? ' | ' + Math.round(mhz) + ' MHz' : '');
+    });
+    if (labels.every(function(label) { return label === labels[0]; })) return labels[0];
+    return boards.map(function(board, i) {
+      return 'B' + board.id + ' ' + (labels[i] || '—');
+    }).join(' · ');
+  };
 
   var bsScheduleClockHistoryRefresh = function() {
     if (bsClockHistoryTimer) {
@@ -3695,7 +3789,6 @@ angular.module('Scripta.controllers', [])
       $scope.bsClockRuns = d.runs || [];
       $scope.bsClockWindow = d.window_hours || h;
       $scope.bsClockUpdated = d.updated || 0;
-      $scope.bsClockStepSeconds = d.step_seconds || 60;
       bsScheduleClockHistoryRefresh();
     }).error(function() {
       Alertify.log.error('Failed to load clock history');
@@ -3742,8 +3835,8 @@ angular.module('Scripta.controllers', [])
         Alertify.log.error('Clear failed');
       });
     };
-    var label = (run.active ? 'current' : 'previous') + ' ' +
-      (run.experimental ? 'experimental Index' : (run.clock || '') + ' MHz') + ' clock run';
+    var clock = $scope.bsClockRunLabel(run);
+    var label = (run.active ? 'current' : 'previous') + ' clock run' + (clock ? ' (' + clock + ')' : '');
     if (typeof $scope.bsConfirm === 'function') {
       $scope.bsConfirm('Clear this ' + $scope.bsHtmlEscape(label) + '? This cannot be undone.', doClear, {
         yesLabel: 'Clear'
@@ -4166,21 +4259,38 @@ angular.module('Scripta.controllers', [])
     if (devToolsDestroyed) return;
     $scope.devBoards.loading = false;
   }
-  function devBoardsLoad() {
+  function devBoardsApply(d) {
+    if (d && d.ok) {
+      $scope.devBoards.rows = d.boards;
+      $scope.devBoards.updated = d.generated_at;
+      $scope.devBoards.error = '';
+    } else {
+      $scope.devBoards.error = (d && d.error) || 'no board data';
+    }
+  }
+  function devBoardsUseStatus() {
+    var snapshot = $scope.status && $scope.status.boardHealth;
+    var age = Date.now() - ($scope.bsStatusReceivedAt || 0);
+    var maxAge = Math.max(7000, Math.min(25000, (Number($scope.interval) || 0) * 1000 + 2500));
+    if (!snapshot || age < 0 || age > maxAge) return false;
+    if (snapshot.generated_at < $scope.devBoards.updated) return true;
+    devHealthDrop();
+    devBoardsApply(snapshot);
+    return true;
+  }
+  $scope.$watch('bsStatusReceivedAt', function() {
+    if (!devToolsDestroyed && $scope.devTab === 'boards') devBoardsUseStatus();
+  });
+  function devBoardsLoad(force) {
     if (devToolsDestroyed || $scope.devTab !== 'boards') return;
+    if ($scope.devBoards.loading || (!force && devBoardsUseStatus())) return;
     var gen = ++devHealthGen;
     $scope.devBoards.loading = true;
     $http.get('f_dev.php?action=board_health').success(function (d) {
       // A newer read, a tab leave, or controller destroy owns the screen.
       if (devToolsDestroyed || gen !== devHealthGen || $scope.devTab !== 'boards') return;
       $scope.devBoards.loading = false;
-      if (d && d.ok) {
-        $scope.devBoards.rows = d.boards;
-        $scope.devBoards.updated = d.generated_at;
-        $scope.devBoards.error = '';
-      } else {
-        $scope.devBoards.error = (d && d.error) || 'no board data';
-      }
+      devBoardsApply(d);
     }).error(function () {
       if (devToolsDestroyed || gen !== devHealthGen || $scope.devTab !== 'boards') return;
       $scope.devBoards.loading = false;
@@ -4315,7 +4425,10 @@ angular.module('Scripta.controllers', [])
     };
     xhr.send(JSON.stringify({csrf: $scope.devActivity.csrf, op: 'download'}));
   }
-  $scope.devActivityRefresh = function () { devActivityPoll(); };
+  $scope.devActivityRefresh = function () {
+    devBoardsLoad(true);
+    devActivityPoll();
+  };
   $scope.devActivityShowBoard = function (b) {
     if (!b) return false;
     if ($scope.devActivity.board === 'all') return true;
@@ -4416,7 +4529,7 @@ angular.module('Scripta.controllers', [])
   $scope.devFirmware = $scope.devFirmware || {};
   angular.extend($scope.devFirmware, angular.extend({status: null, verifying: false, reverting: false, dryOk: false, dryMsg: '', confirmText: '', output: '', error: '',
     flashingCustom: false, dryCustomOk: false, dryCustomMsg: '', enableText: '', enableOutput: '', enableError: '',
-    flashRuntimeLabel: '~164s'}, $scope.devFirmware));
+    verifyError: '', verifyCanceled: false, statusError: '', flashRuntimeLabel: '~164s'}, $scope.devFirmware));
   // While a DFU op runs, poll the on-device progress log + tick an elapsed timer
   // so the terminal overlay shows live stages and never looks frozen.
   $scope.devFwProgressPoll = function () {
@@ -4426,24 +4539,35 @@ angular.module('Scripta.controllers', [])
     $scope.devFwProgress = {text: initialText || '', startMs: Date.now(), elapsed: 0, cancelable: false};
   };
   $scope.devFirmwareStatus = function () {
+    $scope.devFirmware.statusError = '';
     $http.get('f_dev.php?action=firmware_status').success(function (d) {
       if (d && d.ok) {
         $scope.devFirmware.status = d;
         $scope.devFirmware.flashRuntimeLabel = d.flash_runtime_label || '~164s';
+      } else {
+        $scope.devFirmware.statusError = 'Could not load firmware status.';
       }
+    }).error(function () {
+      $scope.devFirmware.statusError = 'Could not load firmware status.';
     });
   };
   $scope.devFirmwareVerify = function () {
     bsDevTabFirmware();
     var go = function () {
-      $scope.devFirmware.error = '';
+      $scope.devFirmware.verifyError = '';
+      $scope.devFirmware.verifyCanceled = false;
       $scope.bsFirmwareStartJob('verify', {}, 'Reading bridge-chip firmware...', function () {
         $scope.bsSettingsFirmwareOverlayClose();
         $scope.devFirmwareStatus();
       }, function (d) {
         $scope.bsSettingsFirmwareOverlayClose();
         var result = d && d.result ? d.result : {};
-        $scope.devFirmware.error = result.message || 'verify failed';
+        if (result.exit_code === 130 && result.message === 'Bridge read canceled') {
+          $scope.devFirmware.verifyCanceled = true;
+        } else {
+          $scope.devFirmware.verifyError = result.message || 'Could not verify the bridge.';
+        }
+        $scope.devFirmwareStatus();
       });
     };
     var pause = $scope.devFirmwareRuntimeLabel('verify');
@@ -4816,6 +4940,8 @@ angular.module('Scripta.controllers', [])
   $scope.devProbeRunning = false;
   $scope.devProbeResults = [];
   $scope.devProbeUpdated = 0;
+  $scope.devProbeLoaded = false;
+  $scope.devProbePending = 0;
   var devProbeGeneration = 0;
   $scope.$on('$destroy', function () { devProbeGeneration++; });
   $scope.devProbeRun = function () {
@@ -4829,20 +4955,32 @@ angular.module('Scripta.controllers', [])
         Alertify.log.error('Network probe failed: ' + ((d && d.error) || 'unknown'));
         return;
       }
-      // render the pool list immediately, then fill each row as its probe returns
+      // Render unique endpoints first, then fill each row as its probe returns.
       $scope.devProbeResults = d.pools.map(function (p) {
-        return {name: p.name, names: p.names || [p.name], key: p.key, host: p.host, port: p.port, probing: true};
+        return {name: p.name, profileCount: p.profile_count || 1, key: p.key, host: p.host, port: p.port,
+          endpoint: (p.host.indexOf(':') < 0 ? p.host : '[' + p.host + ']') + ':' + p.port, probing: true};
       });
-      $scope.devProbeUpdated = Math.floor(Date.now() / 1000);
+      $scope.devProbeLoaded = true;
       var pending = $scope.devProbeResults.length;
+      $scope.devProbePending = pending;
+      $scope.devProbeUpdated = 0;
       if (!pending) { $scope.devProbeRunning = false; return; }
       var done = function (i, result) {
         if (devToolsDestroyed || generation !== devProbeGeneration) return;
         var row = $scope.devProbeResults[i];
-        if (result && result.key === row.key) { angular.extend(row, result, {probing: false}); }
-        else { row.probing = false; if (!row.tcp) row.tcp = {ok: false, error: 'probe failed'}; }
-        $scope.devProbeUpdated = Math.floor(Date.now() / 1000);
-        if (--pending <= 0) $scope.devProbeRunning = false;
+        row.probing = false;
+        if (result && result.key === row.key) {
+          row.tcp = result.tcp;
+          row.icmp = result.icmp;
+          row.latency = result.latency;
+        } else {
+          row.probeFailed = true;
+        }
+        $scope.devProbePending = --pending;
+        if (!pending) {
+          $scope.devProbeRunning = false;
+          $scope.devProbeUpdated = Math.floor(Date.now() / 1000);
+        }
       };
       angular.forEach($scope.devProbeResults, function (row, i) {
         $http.get('f_dev.php?action=network_probe&endpoint=' + encodeURIComponent(row.key))
@@ -5075,8 +5213,16 @@ angular.module('Scripta.controllers', [])
         $scope.syncDelay(600,'pools');
         $scope.syncDelay(900,'options');
         $timeout(function() {
-          $http.post('f_miner.php', {command:'restart'}).success(function(d) {
-            if (d && d.info) angular.forEach(d.info, function(v) { Alertify.log.create(v.type, v.text); });
+          $http.post('f_blakestream.php?action=restart', {}).success(function(d) {
+            if (d && d.info) {
+              angular.forEach(d.info, function(v) { Alertify.log.create(v.type, v.text); });
+            } else if (d && d.ok && d.restarted) {
+              Alertify.log.create('info', 'Miner: restart triggered');
+            } else if (d && d.ok && d.restart_pending) {
+              Alertify.log.create('warning', d.message || 'Miner restart pending; automatic helper repair will retry shortly');
+            } else if (d && d.ok === false) {
+              Alertify.log.create('danger', d.error || 'Settings restored, but miner restart failed');
+            }
           }).error(function() { Alertify.log.create('danger', 'Settings restored, but miner restart failed'); });
         }, 900);
       }, function(response) { backupResult(response.data); }).finally(function() { $scope.backupBusy = false; });

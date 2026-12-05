@@ -323,6 +323,18 @@ function bs_clock_log_view($path) {
             false
         );
     }
+    if (isset($doc['version']) && $doc['version'] === 3 && isset($doc['runs']) && is_array($doc['runs'])) {
+        $boards = array();
+        foreach ($doc['runs'] as $run) {
+            if (!isset($run['boards']) || !is_array($run['boards'])) continue;
+            foreach ($run['boards'] as $row) {
+                if (!isset($row['id']) || !is_int($row['id'])) continue;
+                if (!isset($boards[$row['id']])) $boards[$row['id']] = array('id' => $row['id'], 'samples' => array());
+                $boards[$row['id']]['samples'][] = $row;
+            }
+        }
+        $doc = array('version' => 2, 'boards' => array_values($boards));
+    }
     if (array_key_exists('version', $doc) && $doc['version'] !== 2 && $doc['version'] !== '2') {
         return bs_clock_log_fail($read_len, 'clock-history version is not supported. Open the raw view or download the file.', false);
     }

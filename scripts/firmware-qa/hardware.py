@@ -71,6 +71,8 @@ def main():
         target = args[args.index('-U') + 1]
         event('read', target=target, count=state['reads'])
         save('state.json', state)
+        if fault == 'slow-read':
+            time.sleep(12)
         if fault == 'read-failure':
             return 1
         try:

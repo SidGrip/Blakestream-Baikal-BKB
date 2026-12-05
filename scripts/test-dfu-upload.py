@@ -4,13 +4,16 @@ import os
 from pathlib import Path
 import stat
 import subprocess
+import sys
 import tempfile
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = (ROOT / 'overlay/opt/scripta/firmware/dfu_flash.py').read_text()
-UPLOAD = SOURCE[SOURCE.index('def dfu_upload(out):'):SOURCE.index('\ndef dfu_download(img):')]
+UPLOAD = SOURCE[SOURCE.index('class ReadAborted('):SOURCE.index('\ndef dfu_download(img):')]
 
 
 class UploadTests(unittest.TestCase):
@@ -26,7 +29,7 @@ class UploadTests(unittest.TestCase):
         self.kind = 'regular'
         self.allowed = True
         self.namespace = {
-            'os': os, 'stat': stat, 'tempfile': tempfile,
+            'os': os, 'stat': stat, 'tempfile': tempfile, 'time': time, 'Popen': subprocess.Popen,
             'subprocess': SimpleNamespace(call=self.upload, STDOUT=subprocess.STDOUT),
             'ensure_dir_for': lambda path: None,
             'secure_output_parent': lambda path: self.allowed,
@@ -55,6 +58,45 @@ class UploadTests(unittest.TestCase):
 
     def run_upload(self):
         return self.namespace['dfu_upload'](str(self.out))
+
+    def test_abort_interrupts_inflight_read_and_reaps_child(self):
+        abort = self.root / 'abort'
+        started = self.root / 'started'
+        child = []
+        def fake_transfer(args, **kwargs):
+            target = args[args.index('-U') + 1]
+            proc = subprocess.Popen([sys.executable, '-c',
+                'import pathlib,signal,sys,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); '
+                'pathlib.Path(sys.argv[1]).write_bytes(b"partial"); '
+                'pathlib.Path(sys.argv[2]).touch(); time.sleep(30)', target, str(started)], **kwargs)
+            child.append(proc)
+            return proc
+
+        def click_abort():
+            deadline = time.monotonic() + 2
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            abort.touch()
+
+        self.namespace['Popen'] = fake_transfer
+        watcher = threading.Thread(target=click_abort)
+        watcher.start()
+        before = time.monotonic()
+        try:
+            with self.assertRaises(self.namespace['ReadAborted']):
+                self.namespace['dfu_upload'](str(self.out), str(abort))
+            self.assertTrue(started.exists())
+            self.assertLess(time.monotonic() - before, 5)
+            self.assertEqual(child[0].returncode, -9)
+        finally:
+            watcher.join()
+            for proc in child:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+        abort.unlink()
+        started.unlink()
+        self.assert_old_backup()
 
     def assert_old_backup(self):
         self.assertEqual(self.out.read_bytes(), b'previous verified backup')

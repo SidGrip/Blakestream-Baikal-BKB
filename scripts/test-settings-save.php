@@ -2,7 +2,10 @@
 define('BKB_MINER_OPTION_POLICY', __DIR__ . '/../overlay/opt/scripta/policy/miner-options.json');
 define('BKB_SETTINGS_LIB_ONLY', true);
 require __DIR__ . '/../overlay/var/www/f_settings.php';
-function write_config_file($path, $contents) { return $GLOBALS['save_ok']; }
+function write_config_file($path, $contents) {
+    $GLOBALS['write_calls'] = (isset($GLOBALS['write_calls']) ? $GLOBALS['write_calls'] : 0) + 1;
+    return $GLOBALS['save_ok'];
+}
 function test_clamp_clock_to_stock() { return false; }
 function check_save($condition, $message) {
     if (!$condition) throw new Exception($message);
@@ -117,3 +120,39 @@ foreach (array('400:40:55 --monitor /tmp/pwn', "400:40:55\nevent-runcmd=x", '400
         'nested command-looking option rejected');
 }
 echo "PASS miner option allowlist, exact values, list shape and runtime API pinning\n";
+
+foreach (array('UTC', 'America/Chicago', 'Europe/London', 'Asia/Tokyo', 'Etc/GMT+5') as $validTz) {
+    check_save(bs_valid_timezone($validTz) === true, 'valid timezone accepted: ' . $validTz);
+}
+foreach (array('Not/A_Zone', '', null, array('UTC'), 123, "UTC\n", '../UTC') as $badTz) {
+    check_save(bs_valid_timezone($badTz) === false, 'invalid timezone rejected');
+}
+$save_ok = true;
+$r = array('data' => array('userTimezone' => 'America/Chicago', 'userDev' => false), 'info' => array());
+$newdata = array('userTimezone' => 'Not/A_Zone', 'userDev' => true);
+eval($branch);
+check_save($r['data']['userTimezone'] === 'America/Chicago', 'settings save preserves prior valid timezone on invalid input');
+$r = array('data' => array('userTimezone' => 'Not/A_Zone'), 'info' => array());
+$newdata = array('userDev' => true);
+eval($branch);
+check_save($r['data']['userTimezone'] === 'UTC', 'corrupt prior timezone falls back to UTC on settings save');
+$tzStart = strpos($source, "elseif (\$settingsAction === 'timezone')");
+$tzEnd = strpos($source, 'if (isset($r[\'data\'][\'userAdjustableClocks\'])', $tzStart);
+$tzBranch = substr($source, $tzStart, $tzEnd - $tzStart);
+$tzBranch = preg_replace('/^elseif\s*\([^)]+\)\s*\{/', '', trim($tzBranch));
+$tzBranch = preg_replace('/\}\s*$/', '', trim($tzBranch));
+$GLOBALS['write_calls'] = 0;
+$tzBranchTest = str_replace('http_response_code(400);', '$tzStatus = 400;', $tzBranch);
+$tzStatus = 200;
+$settingsPayload = json_encode('Not/A_Zone');
+$r = array('data' => array(), 'info' => array());
+eval($tzBranchTest);
+check_save($tzStatus === 400 && $GLOBALS['write_calls'] === 0, 'invalid timezone action rejected with 400 without writing config');
+check_save(!empty($r['info']) && $r['info'][0]['type'] === 'error', 'invalid timezone reports error');
+$tzStatus = 200;
+$settingsPayload = json_encode('America/Chicago');
+$r = array('data' => array(), 'info' => array());
+eval($tzBranchTest);
+check_save($tzStatus === 200 && $GLOBALS['write_calls'] === 1, 'valid timezone action writes config');
+check_save(!empty($r['data']['date']), 'valid timezone returns formatted date');
+echo "PASS timezone validation on settings and timezone actions\n";

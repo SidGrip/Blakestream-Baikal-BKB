@@ -496,6 +496,30 @@ expect(strpos($ctrl, 'devBoardsGen') === false, 'board health does not keep a se
 expect(strpos($ctrl, 'pendingTrace') === false, 'trace commands are not queued behind GET');
 expect(strpos($ctrl, "get('f_dev.php?action=activity')") !== false, 'poll GET stays on the read endpoint');
 expect(strpos($ctrl, "get('f_dev.php?action=board_health')") !== false, 'health read stays on board_health');
+require_once $root . '/overlay/var/www/inc/board-health.php';
+$health_fan = tempnam(sys_get_temp_dir(), 'board-health-');
+file_put_contents($health_fan, '{"fan":0}');
+$device = array('ASC' => 2, 'Enabled' => 'Y', 'EffectivePool' => -1, 'Status' => 'Sick',
+    'Temperature' => 56, 'MHS 5s' => 82.25, 'MHS av' => 103.5, 'Accepted' => 17,
+    'Rejected' => 2, 'Hardware Errors' => 3, 'Last Share Time' => 950);
+$normalized = array();
+foreach ($device as $key => $value) $normalized[str_replace(' ', '', $key)] = $value;
+$health = bs_board_health_snapshot(array('DEVS' => array($normalized)), true, $health_fan, 1000);
+expect($health === bs_board_health_snapshot(array('DEVS' => array($device)), false, $health_fan, 1000),
+    'Status and direct Health generate the same shape and values');
+expect($health['boards'][0]['mhs5s'] === 82.25 && $health['boards'][0]['status'] === 'Sick',
+    'Status snapshot uses driver health before idle presentation overrides');
+expect($health['boards'][0]['fan'] === 0 && $health['boards'][0]['last_share_age'] === 50,
+    'zero commanded fan and last-share age are preserved');
+unlink($health_fan);
+$health = bs_board_health_snapshot(array('DEVS' => array(array('ASC' => 0))), false, $health_fan, 1000);
+expect($health['boards'][0]['fan'] === null && $health['boards'][0]['last_share_age'] === -1,
+    'missing fan and share remain unavailable');
+expect(bs_board_health_snapshot(null, true, $health_fan, 1000) ===
+    array('ok' => false, 'boards' => array(), 'generated_at' => 1000), 'no driver rows stays unavailable');
+$board_status_source = file_get_contents($root . '/overlay/var/www/f_status.php');
+expect(strpos($board_status_source, 'bs_board_health_snapshot($devs') < strpos($board_status_source, '$route_idle'),
+    'Status shares the snapshot before altering display data');
 expect(strpos($html, 'ng-switch-when="activity"') === false, 'activity is not a separate panel');
 expect(strpos($html, 'ng-switch-when="boards"') !== false, 'unified boards panel exists');
 expect(strpos($html, 'devMinerRestart()') === false, 'restart is not exposed through the raw miner API');
@@ -514,7 +538,7 @@ $js_at = strpos($index, 'ng/dev-activity.js');
 $ctrl_at = strpos($index, 'ng/controllers.js');
 expect($js_at !== false && $ctrl_at !== false && $js_at < $ctrl_at, 'activity helper loads before the controller');
 expect(strpos($app, '20260930-ui-backup') !== false, 'partial cache tag bumped');
-expect(strpos($index, 'ng/controllers.js?v=pool-catalog-status-1') !== false, 'controller cache tag bumped');
-expect(strpos($index, 'blakestream-dark.css?v=collector-wait-1') !== false, 'css cache tag bumped');
+expect(strpos($index, 'ng/controllers.js?v=idle-clock-1') !== false, 'controller cache tag bumped');
+expect(strpos($index, 'blakestream-dark.css?v=pool-text-1') !== false, 'css cache tag bumped');
 
 echo "ok\n";

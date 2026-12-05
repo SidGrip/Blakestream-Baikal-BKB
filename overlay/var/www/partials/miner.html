@@ -211,7 +211,7 @@
             <label class="bs-clock-title bs-clock-scope">
               <input type="radio" name="clockScope" ng-checked="bsClockMode === 'global'"
                      ng-click="bsSelectClockMode('global')" aria-label="Global clock, all boards">
-              Global <span class="bs-clock-control-state">All boards</span>
+              Global <span class="bs-clock-control-state">{{bsClockActiveBoards().length === 3 ? 'All boards' : 'Active boards'}}</span>
             </label>
             <button type="button" class="btn btn-default bs-clock-default"
                     aria-label="Default global clock" ng-click="bsDefaultClock('global')"
@@ -235,7 +235,7 @@
               </label>
             </div>
           </div>
-          <small class="bs-clock-board-state">Total / {{bsClockGHsText('global', false)}} per board</small>
+          <small class="bs-clock-board-state">Total / {{bsClockGHsText('global', false)}} per active board</small>
         </div>
 
         <div class="bs-clock-control-group bs-board-clock-group"
@@ -254,14 +254,17 @@
                     ng-disabled="!bsMinerOptionsReady()">Default</button>
           </div>
           <div class="bs-linked-board-grid">
-            <div class="bs-linked-board" ng-repeat="board in [0, 1, 2]">
+            <div class="bs-linked-board" ng-repeat="board in [0, 1, 2]"
+                 ng-class="{'bs-clock-control-inactive': bsClockBoardIdle(board)}">
               <strong>Board {{board}}</strong>
               <div class="bs-linked-clock-pair" ng-if="bsClockMode === 'individual'">
                 <label class="bs-clock-index"><span>Index</span>
-                  <input type="number" class="form-control" min="8" max="32" step="1"
+                  <input ng-if="!bsClockBoardIdle(board)" type="number" class="form-control" min="8" max="32" step="1"
                          aria-label="Board {{board}} clock index" ng-model="bsBoardClockIndex['board' + board]"
                          ng-change="bsLinkedClockChanged(board, 'clock_index')"
                          ng-disabled="!bsMinerOptionsReady()" required>
+                  <input ng-if="bsClockBoardIdle(board)" type="text" class="form-control"
+                         aria-label="Board {{board}} idle clock index" value="&mdash;" disabled>
                 </label>
                 <div class="bs-clock-readouts" role="group" aria-label="Board {{board}} baseline estimates">
                   <label><span>Est. GH/s</span>
@@ -274,8 +277,10 @@
               </div>
               <div class="bs-linked-clock-pair" ng-if="bsClockMode === 'global'">
                 <label class="bs-clock-index"><span>Index</span>
-                  <input type="number" class="form-control" ng-model="bsGlobalClockIndex.index"
+                  <input ng-if="!bsClockBoardIdle(board)" type="number" class="form-control" ng-model="bsGlobalClockIndex.index"
                          aria-label="Board {{board}} clock index" disabled>
+                  <input ng-if="bsClockBoardIdle(board)" type="text" class="form-control"
+                         aria-label="Board {{board}} idle clock index" value="&mdash;" disabled>
                 </label>
                 <div class="bs-clock-readouts" role="group" aria-label="Board {{board}} baseline estimates">
                   <label><span>Est. GH/s</span>

@@ -69,7 +69,9 @@ class PruneTests(unittest.TestCase):
                              'measured-rates-status.json', 'measured-rates.lock',
                              'measured-rates-command.lock', 'accepted-work-rates.json',
                              'network-events.log', 'system-events.log', 'cooling-events.log',
-                             'lighttpd-error.log', 'diagnostic-log-state.json', 'diagnostic-logs.lock'):
+                             'lighttpd-error.log', 'diagnostic-log-state.json', 'diagnostic-logs.lock',
+                             'clock-history.json', 'clock-history-sd-buffer.json',
+                             'clock-history-legacy-' + 'a' * 64 + '.json'):
                     (target / name).write_text('private fixture')
                 (target / 'other-history.json').write_text('keep')
             subprocess.check_call(['bash', str(ROOT / 'scripts/prune-rootfs.sh'), tmp])

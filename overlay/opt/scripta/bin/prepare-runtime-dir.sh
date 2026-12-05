@@ -111,8 +111,6 @@ for protected_path in \
     "$miner_runtime_dir/scripta-runtime-miner.conf" \
     "$miner_runtime_dir/scripta-runtime-poolmap.json" \
     "$miner_runtime_dir/miner-api-hang.count" \
-    "$miner_runtime_dir/sgminer.log" \
-    "$miner_log_dir/sgminer.log" \
     "$control_runtime_dir/fan-control-state.json" \
     "$control_runtime_dir/temp-state.json" \
     "$firmware_runtime_dir/bkb-firmware-progress.log" \
@@ -122,12 +120,15 @@ for protected_path in \
     "$firmware_runtime_dir/bkb-firmware-result.env" \
     "$firmware_runtime_dir/bkb-firmware-phase" \
     "$firmware_runtime_dir/bkb-firmware-abort" \
+    "$firmware_runtime_dir/bkb-firmware-verify-cleanup" \
     "$security_log_dir/ssh.log" \
     "$firstboot_state_dir/result.json" \
     "$firstboot_log_dir/firmware-firstboot.log"
 do
     sanitize_root_file "$protected_path" root:www-data 0640
 done
+sanitize_root_file "$miner_runtime_dir/sgminer.log" root:www-data 0660
+sanitize_root_file "$miner_log_dir/sgminer.log" root:www-data 0660
 sanitize_root_file "$firmware_runtime_dir/bkb-firmware-result-applied" root:www-data 0660
 sanitize_root_file "$firmware_runtime_dir/bkb-firmware-start.lock" root:root 0600
 sanitize_root_file "$miner_runtime_dir/sgminer.log.lock" root:root 0600

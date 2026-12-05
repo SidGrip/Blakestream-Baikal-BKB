@@ -338,53 +338,56 @@
 
   <!-- ============================== NETWORK ============================== -->
   <div ng-switch-when="network">
-    <p>
-      <button class="btn btn-default btn-sm" ng-click="devProbeRun()" ng-disabled="devProbeRunning">
-        <i class="fa fa-spinner fa-spin" ng-show="devProbeRunning"></i> {{devProbeRunning ? 'Probing…' : 'Probe all pools'}}
+    <div class="bs-probe-toolbar">
+      <button type="button" class="btn btn-default btn-sm" ng-click="devProbeRun()" ng-disabled="devProbeRunning">
+        <i class="fa fa-spinner fa-spin" ng-show="devProbeRunning" aria-hidden="true"></i>
+        {{devProbeRunning ? 'Probing…' : 'Probe endpoints'}}
       </button>
-      <span class="bs-dev-meta" ng-show="devProbeUpdated">
-        — last run {{devProbeUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+      <span class="bs-dev-meta" role="status">
+        <span ng-if="devProbeRunning && devProbePending">{{devProbePending}} of {{devProbeResults.length}} remaining</span>
+        <span ng-if="devProbeUpdated">
+          {{devProbeResults.length}} {{devProbeResults.length === 1 ? 'endpoint' : 'endpoints'}} ·
+          {{1000*devProbeUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+        </span>
+        <span ng-if="devProbeLoaded && !devProbeResults.length && !devProbeRunning">No pool endpoints configured.</span>
       </span>
-    </p>
-    <div class="table-responsive bs-probe-table" ng-show="devProbeResults.length">
-    <table class="table table-bordered table-right table-hover">
-      <thead>
-        <tr>
-          <th class="text-left">Pools</th>
-          <th class="text-left">Host</th>
-          <th>Port</th>
-          <th>TCP</th>
-          <th>ICMP</th>
-          <th>Min (ms)</th>
-          <th>Avg (ms)</th>
-          <th>Max (ms)</th>
-          <th>Jitter (ms)</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr ng-repeat="r in devProbeResults track by r.key">
-          <td class="text-left"><div ng-repeat="name in r.names track by $index">{{name}}</div></td>
-          <td class="text-left">{{r.host}}</td>
-          <td>{{r.port}}</td>
-          <td colspan="6" class="bs-probe-loading" ng-if="r.probing">
-            <i class="fa fa-spinner fa-spin"></i> probing {{r.host}}&hellip;
-          </td>
-          <td class="bs-probe-flip" ng-if="!r.probing" ng-class="{success: r.tcp.ok, danger: r.tcp && !r.tcp.ok}">{{r.tcp.ok ? 'OK' : r.tcp.error}}</td>
-          <td class="bs-probe-flip" ng-if="!r.probing" ng-class="{success: r.icmp.ok, warning: r.icmp.blocked}">{{r.icmp.ok ? ('OK ' + (r.icmp.avg|number:0) + ' ms') : (r.icmp.blocked ? 'blocked' : 'n/a')}}</td>
-          <td class="bs-probe-flip" ng-if="!r.probing">{{r.latency.count ? (r.latency.min|number:1) : 'n/a'}}</td>
-          <td class="bs-probe-flip" ng-if="!r.probing">{{r.latency.count ? (r.latency.avg|number:1) : 'n/a'}}</td>
-          <td class="bs-probe-flip" ng-if="!r.probing">{{r.latency.count ? (r.latency.max|number:1) : 'n/a'}}</td>
-          <td class="bs-probe-flip" ng-if="!r.probing" ng-class="{warning: r.latency.count && r.latency.jitter > 20, danger: r.latency.count && r.latency.jitter > 50}">{{r.latency.count ? (r.latency.jitter|number:1) : 'n/a'}}</td>
-        </tr>
-      </tbody>
-    </table>
     </div>
-    <p class="help-block">
-      <em>Min/Avg/Max/Jitter</em> are the round-trip latency of a TCP connect to
-      the stratum port (the latency that actually matters for mining), in ms.
-      <em>TCP</em> shows whether that port is reachable. <em>ICMP</em> is a plain
-      ping; <em>blocked</em> means the pool answers stratum TCP but not ICMP.
-    </p>
+    <div class="table-responsive bs-probe-table" ng-show="devProbeResults.length">
+      <table class="table table-hover" aria-label="Pool endpoint probe results">
+        <thead>
+          <tr>
+            <th scope="col">Endpoint</th>
+            <th scope="col">Stratum TCP</th>
+            <th scope="col" class="bs-probe-number">Avg (ms)</th>
+            <th scope="col" class="bs-probe-number">Min–max (ms)</th>
+            <th scope="col" class="bs-probe-number">Jitter (ms)</th>
+            <th scope="col" class="bs-probe-number">Ping</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr ng-repeat="r in devProbeResults track by r.key">
+            <th scope="row" class="bs-probe-endpoint">
+              <span class="bs-probe-name">{{r.name === r.host ? r.endpoint : r.name}}</span>
+              <small ng-if="r.name !== r.host" class="bs-probe-address">{{r.endpoint}}</small>
+              <small ng-if="r.profileCount > 1" class="bs-probe-profiles">{{r.profileCount}} profiles</small>
+            </th>
+            <td>
+              <span ng-if="r.probing" class="bs-probe-badge">Testing…</span>
+              <span ng-if="r.probeFailed" class="bs-probe-badge bs-probe-failed">Probe failed</span>
+              <span ng-if="r.tcp" class="bs-probe-badge"
+                    ng-class="r.tcp.ok ? 'bs-probe-ok' : 'bs-probe-failed'">{{r.tcp.ok ? 'Reachable' : (r.tcp.error || 'Unreachable')}}</span>
+            </td>
+            <td class="bs-probe-number">{{r.latency.count ? (r.latency.avg|number:1) : '—'}}</td>
+            <td class="bs-probe-number"><span ng-if="r.latency.count">{{r.latency.min|number:1}}–{{r.latency.max|number:1}}</span><span ng-if="!r.latency.count">—</span></td>
+            <td class="bs-probe-number" ng-class="{'bs-probe-jitter-high': r.latency.count && r.latency.jitter > 50,
+                                                  'bs-probe-jitter-warn': r.latency.count && r.latency.jitter > 20 && r.latency.jitter <= 50}">
+              {{r.latency.count ? (r.latency.jitter|number:1) : '—'}}
+            </td>
+            <td class="bs-probe-number">{{r.icmp.ok ? ((r.icmp.avg|number:0) + ' ms') : (r.icmp.blocked ? 'No reply' : '—')}}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <!-- ============================== API CONSOLE ============================== -->
@@ -420,90 +423,101 @@
   </div>
 
   <!-- ============================== FIRMWARE ============================== -->
-  <div ng-switch-when="firmware">
-    <div class="bs-fw-card">
-      <div class="bs-fw-identity">
+  <div ng-switch-when="firmware" class="bs-fw-panel">
+    <div class="bs-fw-card bs-fw-identity">
+      <div>
+        <h4>Installed bridge firmware</h4>
         <span class="bs-fw-badge"
-              ng-show="devFirmware.status.last_identity"
-              ng-class="{'bs-fw-stock': devFirmware.status.last_identity.identity=='STOCK', 'bs-fw-unknown': devFirmware.status.last_identity.identity=='UNKNOWN', 'bs-fw-custom': devFirmware.status.custom_active || devFirmware.status.custom_legacy}">
-          {{devFirmware.status.last_identity.identity}}
+              ng-class="{'bs-fw-stock': devFirmware.status.last_identity.identity=='STOCK', 'bs-fw-unknown': !devFirmware.status.last_identity || devFirmware.status.last_identity.identity=='UNKNOWN'}">
+          {{devFirmware.status.last_identity.identity || (devFirmware.statusError ? 'Unavailable' : (devFirmware.status ? 'Unverified' : 'Checking…'))}}
         </span>
-        <span class="text-muted" ng-hide="devFirmware.status.last_identity">bridge-chip firmware unknown — click Verify</span>
-        <span class="bs-dev-meta" ng-show="devFirmware.status.last_identity">
-          md5 {{devFirmware.status.last_identity.chip_md5}} · read {{1000*devFirmware.status.last_identity.at|bsTzDate:'HH:mm:ss':bsTzNonce}}
+        <span class="bs-fw-meta" ng-show="devFirmware.status.last_identity.at">
+          Verified {{1000*devFirmware.status.last_identity.at|bsTzDate:'HH:mm:ss':bsTzNonce}}
         </span>
-        <button class="btn btn-default btn-sm" ng-click="devFirmwareVerify()" ng-disabled="devFwBusy() || devFirmware.status.recovery_required">
-          {{devFirmware.verifying ? 'Reading chip…' : 'Verify chip'}}
-        </button>
+        <div class="bs-fw-fingerprint" ng-if="devFirmware.status.last_identity.chip_md5">
+          <span>Firmware fingerprint</span>
+          <code>{{devFirmware.status.last_identity.chip_md5}}</code>
+        </div>
       </div>
-      <div class="alert alert-danger" ng-show="devFirmware.status.recovery_required">
-        <strong>Bridge recovery required.</strong> The last write did not leave a read-back-verified application.
-        Mining is locked out and the bridge remains in DFU. Validate and flash the staged stock or V1 image below to recover.
-      </div>
-      <p class="help-block">
-        Enabling adjustable clocks is a <strong>one-time flash</strong> of the V1 firmware (below); after that the everyday <strong>Adjustable Clocks</strong> toggle and clock changes are software-only — no further flashing.<br>
-        Restoring stock firmware is the explicit flash that removes the capability.<br>
-        Writes touch only the chip's application area (never the ROM bootloader), take a pre-flash backup, and read-back-verify — reversible.
+      <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareVerify()" ng-disabled="!devFirmware.status || devFwBusy() || devFirmware.status.recovery_required">
+        {{devFirmware.verifying ? 'Reading chip…' : 'Verify chip'}}
+      </button>
+      <p class="bs-fw-error" role="alert" ng-show="devFirmware.verifyError">{{devFirmware.verifyError}}</p>
+      <p class="bs-fw-meta bs-fw-canceled" role="status" ng-show="devFirmware.verifyCanceled">
+        <i class="fa fa-info-circle" aria-hidden="true"></i>
+        <strong>Bridge read canceled.</strong> Firmware is unchanged and the miner is running.
+      </p>
+      <p class="bs-fw-error" role="alert" ng-show="devFirmware.statusError">
+        {{devFirmware.statusError}} <button type="button" class="btn btn-link btn-xs" ng-click="devFirmwareStatus()">Retry</button>
       </p>
     </div>
 
-    <div class="bs-fw-terminal" ng-show="devFwBusy()">
-      <div class="bs-fw-terminal-head">
-        <i class="fa fa-spinner fa-spin"></i> DFU in progress — {{devFwProgress.elapsed}}s elapsed · mining paused, do not power off
-      </div>
-      <div class="bs-fw-terminal-timing">{{devFirmwareTimingText()}}</div>
-      <pre class="bs-fw-terminal-body">{{devFwProgress.text || 'starting DFU…'}}</pre>
-    </div>
-    <div class="bs-fw-power-warning" ng-show="devFwBusy()">DO NOT POWER OFF</div>
-
-    <h4>Preflight</h4>
-    <table class="table table-bordered bs-fw-checks">
-      <tbody>
-        <tr ng-repeat="c in devFirmware.status.checks">
-          <td class="text-left">{{c.name}}</td>
-          <td class="text-left" ng-class="{'text-success': c.ok, 'text-danger': !c.ok}">{{c.ok ? 'OK' : 'FAIL'}} — {{c.detail}}</td>
-        </tr>
-      </tbody>
-    </table>
-
-    <div class="bs-fw-write bs-fw-revert" ng-hide="devFirmware.status.last_identity.identity=='STOCK' &amp;&amp; !devFirmware.status.recovery_required">
-      <h4>Revert controller chip to stock firmware</h4>
-      <p class="help-block">1. dry run (validates the staged stock image, writes nothing) · 2. type <code>REVERT</code> · 3. flash stock firmware. Estimated total: {{devFirmwareRuntimeLabel('revert')}}, including backup, write, readback and restart. Timing updates after a successful run on this miner.</p>
-      <p>
-        <button class="btn btn-default btn-sm" ng-click="devFirmwareDryRun()" ng-disabled="(!devFirmware.status.ready &amp;&amp; !devFirmware.status.recovery_required) || devFwBusy()">1. Dry run</button>
-        <span class="text-success" ng-show="devFirmware.dryOk"> ✓ {{devFirmware.dryMsg}}</span>
-      </p>
-      <p ng-show="devFirmware.dryOk">
-        2. <input type="text" ng-model="devFirmware.confirmText" placeholder="type REVERT" class="bs-fw-confirm">
-        <button class="btn btn-danger btn-sm" ng-click="devFirmwareRevert()"
-                ng-disabled="devFirmware.confirmText!='REVERT' || devFwBusy()">
-          {{devFirmware.reverting ? 'Flashing…' : '3. Flash stock now'}}
-        </button>
-      </p>
-      <span class="text-danger" ng-show="devFirmware.error">{{devFirmware.error}}</span>
-      <pre class="bs-dev-log-pane" ng-show="devFirmware.output">{{devFirmware.output}}</pre>
+    <div class="alert alert-danger" ng-show="devFirmware.status.recovery_required">
+      <strong>Bridge recovery required.</strong> Mining is paused and the bridge is held in DFU.
+      Validate and flash a staged image below to recover.
     </div>
 
-    <div class="bs-fw-write bs-fw-enable" ng-hide="devFirmware.status.custom_active &amp;&amp; !devFirmware.status.recovery_required">
-      <h4>{{devFirmware.status.custom_legacy ? 'Upgrade adjustable-clock firmware to V1' : 'Enable adjustable clocks — flash custom firmware (V1)'}}</h4>
-      <div class="bs-fw-blocked" ng-hide="devFirmware.status.encoder_ready">
-        <i class="fa fa-ban"></i> <strong>Blocked:</strong> the validated sgminer clock mapping and bridge-global coordinator are not deployed yet. Flashing V1 now would mis-drive the clocks. Deploy the matching binary and this unlocks — you can still dry-run to validate the staged image.
-      </div>
-      <p class="help-block">1. dry run (validates the staged V1 image, writes nothing) · 2. type <code>ENABLE</code> · 3. flash custom firmware. Estimated total: {{devFirmwareRuntimeLabel('flash-custom')}}, including backup, write, readback and restart. Timing updates after a successful run on this miner. After this the Adjustable Clocks toggle and clock changes are software-only — no further flashing.</p>
-      <p>
-        <button class="btn btn-default btn-sm" ng-click="devFirmwareDryRunCustom()" ng-disabled="!devFirmware.status.custom_present || devFwBusy()">1. Dry run</button>
-        <span class="text-success" ng-show="devFirmware.dryCustomOk"> ✓ {{devFirmware.dryCustomMsg}}</span>
-      </p>
-      <p ng-show="devFirmware.dryCustomOk">
-        2. <input type="text" ng-model="devFirmware.enableText" placeholder="type ENABLE" class="bs-fw-confirm">
-        <button class="btn btn-primary btn-sm" ng-click="devFirmwareFlashCustom()"
-                ng-disabled="devFirmware.enableText!='ENABLE' || devFwBusy() || !devFirmware.status.encoder_ready">
-          {{devFirmware.flashingCustom ? 'Flashing…' : '3. Flash V1 now'}}
-        </button>
-      </p>
-      <span class="text-danger" ng-show="devFirmware.enableError">{{devFirmware.enableError}}</span>
-      <pre class="bs-dev-log-pane" ng-show="devFirmware.enableOutput">{{devFirmware.enableOutput}}</pre>
+    <section class="bs-fw-card" ng-if="devFirmware.status">
+      <h4>Preflight checks</h4>
+      <ul class="bs-fw-checks list-unstyled">
+        <li ng-repeat="c in devFirmware.status.checks">
+          <span class="bs-fw-check-state" ng-class="c.ok ? 'bs-fw-check-ok' : 'bs-fw-error'">
+            <i class="fa" ng-class="c.ok ? 'fa-check' : 'fa-exclamation-circle'" aria-hidden="true"></i>
+            {{c.ok ? 'Pass' : 'Check'}}
+          </span>
+          <strong>{{c.name}}</strong>
+          <small class="bs-fw-meta" ng-if="c.detail && c.detail !== 'OK'">{{c.detail}}</small>
+        </li>
+      </ul>
+    </section>
+
+    <div class="bs-fw-actions" ng-if="devFirmware.status">
+      <section class="bs-fw-card bs-fw-revert" ng-hide="devFirmware.status.last_identity.identity=='STOCK' &amp;&amp; !devFirmware.status.recovery_required">
+        <h4>Restore stock firmware</h4>
+        <p>Return the bridge to factory firmware and remove adjustable-clock support.</p>
+        <p class="bs-fw-meta">Estimated time {{devFirmwareRuntimeLabel('revert')}}</p>
+        <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareDryRun()" ng-disabled="(!devFirmware.status.ready &amp;&amp; !devFirmware.status.recovery_required) || devFwBusy()">Validate stock image</button>
+        <p class="bs-fw-check-ok bs-fw-result" role="status" ng-show="devFirmware.dryOk">{{devFirmware.dryMsg}}</p>
+        <div class="bs-fw-confirmation" ng-show="devFirmware.dryOk">
+          <label for="bs-fw-revert-confirm">Type <code>REVERT</code> to confirm</label>
+          <div class="bs-fw-confirm-controls">
+            <input type="text" id="bs-fw-revert-confirm" ng-model="devFirmware.confirmText" class="form-control input-sm bs-fw-confirm" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn btn-danger btn-sm" ng-click="devFirmwareRevert()"
+                    ng-disabled="devFirmware.confirmText!='REVERT' || devFwBusy()">
+              {{devFirmware.reverting ? 'Flashing…' : 'Flash stock firmware'}}
+            </button>
+          </div>
+        </div>
+        <p class="bs-fw-error bs-fw-result" role="alert" ng-show="devFirmware.error">{{devFirmware.error}}</p>
+        <pre class="bs-dev-log-pane" ng-show="devFirmware.output">{{devFirmware.output}}</pre>
+      </section>
+
+      <section class="bs-fw-card bs-fw-enable" ng-hide="devFirmware.status.custom_active &amp;&amp; !devFirmware.status.recovery_required">
+        <h4>{{devFirmware.status.custom_legacy ? 'Update to Adjustable Clocks V1' : 'Install Adjustable Clocks V1'}}</h4>
+        <p>Flash V1 once. After that, turn Adjustable Clocks on or off in Settings.</p>
+        <p class="bs-fw-meta">Estimated time {{devFirmwareRuntimeLabel('flash-custom')}}</p>
+        <p class="bs-fw-error" ng-hide="devFirmware.status.encoder_ready">
+          V1 requires the matching sgminer clock encoder. Image validation is still available.
+        </p>
+        <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareDryRunCustom()" ng-disabled="!devFirmware.status.custom_present || devFwBusy()">Validate V1 image</button>
+        <p class="bs-fw-check-ok bs-fw-result" role="status" ng-show="devFirmware.dryCustomOk">{{devFirmware.dryCustomMsg}}</p>
+        <div class="bs-fw-confirmation" ng-show="devFirmware.dryCustomOk">
+          <label for="bs-fw-enable-confirm">Type <code>ENABLE</code> to confirm</label>
+          <div class="bs-fw-confirm-controls">
+            <input type="text" id="bs-fw-enable-confirm" ng-model="devFirmware.enableText" class="form-control input-sm bs-fw-confirm" autocomplete="off" spellcheck="false">
+            <button type="button" class="btn btn-danger btn-sm" ng-click="devFirmwareFlashCustom()"
+                    ng-disabled="devFirmware.enableText!='ENABLE' || devFwBusy() || !devFirmware.status.encoder_ready">
+              {{devFirmware.flashingCustom ? 'Flashing…' : 'Flash V1 firmware'}}
+            </button>
+          </div>
+        </div>
+        <p class="bs-fw-error bs-fw-result" role="alert" ng-show="devFirmware.enableError">{{devFirmware.enableError}}</p>
+        <pre class="bs-dev-log-pane" ng-show="devFirmware.enableOutput">{{devFirmware.enableOutput}}</pre>
+      </section>
     </div>
+    <p class="bs-fw-note" ng-if="devFirmware.status">
+      Validation checks the staged image. Flashing pauses mining, backs up the bridge, and verifies the write.
+    </p>
   </div>
 
 </div>

@@ -24,6 +24,7 @@ META=$RUNDIR/bkb-firmware-meta.env
 RESULT=$RUNDIR/bkb-firmware-result.env
 PHASE=$RUNDIR/bkb-firmware-phase
 ABORT=$RUNDIR/bkb-firmware-abort
+VERIFY_CLEANUP=$RUNDIR/bkb-firmware-verify-cleanup
 APPLIED=$RUNDIR/bkb-firmware-result-applied
 START_LOCK=$RUNDIR/bkb-firmware-start.lock
 RECOVERY_DIR=/var/lib/blakestream-firstboot
@@ -90,7 +91,7 @@ fw_cleanup_if_stale() {
         mt="$(stat -c '%Y' "$LOCK" 2>/dev/null || echo 0)"
         age=$((now - mt))
         if [ "$age" -gt 1200 ]; then
-            rm -f "$LOCK" "$PIDFILE" "$META" "$PHASE" "$ABORT" 2>/dev/null || true
+            rm -f "$LOCK" "$PIDFILE" "$META" "$PHASE" "$ABORT" "$VERIFY_CLEANUP" 2>/dev/null || true
         fi
     fi
 }
@@ -189,7 +190,7 @@ fw_restart_miner() {
 
 fw_job_finish() {
     fw_set_phase done
-    rm -f "$LOCK" "$PIDFILE" "$ABORT" 2>/dev/null || true
+    rm -f "$LOCK" "$PIDFILE" "$ABORT" "$VERIFY_CLEANUP" 2>/dev/null || true
 }
 
 fw_job_recovery_hold() {
@@ -219,7 +220,7 @@ fw_start_job() {
         echo '{"ok":false,"error":"a firmware operation is already in progress"}'
         exit 1
     fi
-    rm -f "$LOCK" "$PIDFILE" "$META" "$RESULT" "$PHASE" "$ABORT" "$APPLIED" 2>/dev/null || true
+    rm -f "$LOCK" "$PIDFILE" "$META" "$RESULT" "$PHASE" "$ABORT" "$VERIFY_CLEANUP" "$APPLIED" 2>/dev/null || true
     : > "$APPLIED" || exit 1
     chown root:www-data "$APPLIED"
     chmod 0660 "$APPLIED"
@@ -250,15 +251,19 @@ fw_run_verify_job() {
     chmod 0640 "$PIDFILE"
     fw_set_phase read
     out="$(mktemp "$RUNDIR/.chip-readback.tmp.XXXXXX")" || exit 1
-    "$PY" -u "$DFU" backup "$out" >> "$PROG" 2>&1
+    BKB_VERIFY_ABORT="$ABORT" BKB_VERIFY_CLEANUP="$VERIFY_CLEANUP" \
+        "$PY" -u "$DFU" backup "$out" >> "$PROG" 2>&1
     rc=$?
-    if [ -f "$ABORT" ]; then
-        fwprog_note "Abort requested; read stopped before any firmware write."
+    if [ "$rc" -eq 130 ] || [ "$rc" -eq 131 ]; then
+        message="Bridge read canceled"
+        if [ "$rc" -eq 131 ]; then
+            message="Bridge read canceled, but normal mode or mining could not be confirmed"
+        fi
         rm -f -- "$out"
         finished="$(date +%s)"
-        fw_result_write verify 0 130 "$started" "$finished" "" "aborted"
+        fw_result_write verify 0 "$rc" "$started" "$finished" "" "$message"
         fw_job_finish
-        exit 130
+        exit "$rc"
     fi
     if [ "$rc" -eq 0 ] && [ -s "$out" ]; then
         chip_md5="$(md5sum "$out" | cut -d' ' -f1)"
@@ -417,6 +422,10 @@ case "${1:-}" in
     fi
     if [ "$op" != "verify" ]; then
         echo '{"ok":false,"error":"firmware writes cannot be aborted"}'
+        exit 1
+    fi
+    if [ -f "$VERIFY_CLEANUP" ]; then
+        echo '{"ok":false,"error":"The read has already ended. Waiting for the miner to restart."}'
         exit 1
     fi
     : > "$ABORT" || exit 1

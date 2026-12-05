@@ -4,6 +4,7 @@
   "bridge_chip_md5": "18babe0c4c67d9146e230f9dc423f2f2",
   "compatible_bridge_chip_md5": [],
   "compatible_host_sha256": [
+    "f2689c80285511497083584af3e9898187aec6793c92052629565d771e7faa89",
     "a42166a885922776533ac8a9051104e8758489dbecd791a8cb297840b7c97a4a",
     "bcba6b0c851f4fea6afc43a6b48a7e1d5d20f5ec97153a880f2beb075cf23f2f"
   ],

@@ -179,22 +179,22 @@
         <span ng-if="d.EstimatedHashrate!=null">{{d.EstimatedHashrate|mhs}}h/s</span><span ng-if="d.EstimatedHashrate==null">&mdash;</span>
       </td>
       <td ng-if="!bsBoardDisabled(d.ID)">
-        <span class="bs-tip bs-rate-detail" tabindex="0"
+        <span class="bs-tip bs-rate-detail" tabindex="0" ng-if="d.Accepted15mMeasuring || d.Accepted15m!=null"
               data-tip="{{bsAcceptedCoverage(d, '15m')}}"
               aria-label="Accepted {{d.Accepted15mMeasuring ? 'Measuring' : (d.Accepted15m==null ? 'Unavailable' : (d.Accepted15m|mhs)+'h/s')}}. {{(d.Accepted15mSeconds||0)/60|number:1}} of 15 min available">
           <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m!=null">{{d.Accepted15m|mhs}}h/s</span>
           <span ng-if="d.Accepted15mMeasuring" class="text-muted">Measuring&hellip;</span>
-          <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m==null">&mdash;</span>
         </span>
+        <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m==null">&mdash;</span>
       </td>
       <td ng-if="!bsBoardDisabled(d.ID)">
-        <span class="bs-tip bs-rate-detail" tabindex="0"
+        <span class="bs-tip bs-rate-detail" tabindex="0" ng-if="d.Accepted1hMeasuring || d.Accepted1h!=null"
               data-tip="{{bsAcceptedCoverage(d, '1h')}}"
               aria-label="Accepted {{d.Accepted1hMeasuring ? 'Measuring' : (d.Accepted1h==null ? 'Unavailable' : (d.Accepted1h|mhs)+'h/s')}}. {{(d.Accepted1hSeconds||0)/60|number:1}} of 60 min available">
           <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h!=null">{{d.Accepted1h|mhs}}h/s</span>
           <span ng-if="d.Accepted1hMeasuring" class="text-muted">Measuring&hellip;</span>
-          <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h==null">&mdash;</span>
         </span>
+        <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h==null">&mdash;</span>
       </td>
       <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="d.Accepted"></td>
       <td ng-if="!bsBoardDisabled(d.ID)" ng-class="{danger:d.Rejected/d.TotalShares > .1&&d.MHS5s>0}">
@@ -290,8 +290,8 @@
   <thead>
     <tr>
       <th class="text-center bs-pools-bid-col"><span class="bs-tip bs-tip-down bs-tip-left" tabindex="0" data-tip="Board IDs routing to this pool">ID</span></th>
-      <th>URL</th>
-      <th>User</th>
+      <th class="bs-pool-text-cell bs-pool-url-cell">URL</th>
+      <th class="bs-pool-text-cell bs-pool-user-cell">User</th>
       <th>Status</th>
       <th>Active</th>
       <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="GetWorks">GW</span></th>
@@ -314,12 +314,20 @@
       <td class="text-center bs-pools-bid-col">
         <span ng-repeat="bid in row.boards" class="bs-board-chip">{{bid}}</span>
       </td>
-      <td class='text-left ellipsis'>
-        <span ng-bind="row.p.URL|cleanPoolUrl"></span>
+      <td class="text-left bs-pool-text-cell bs-pool-url-cell">
+        <span class="bs-pool-text" tabindex="0">
+          <span class="bs-pool-text-short" ng-bind="row.p.URL|cleanPoolUrl:true"></span>
+          <span class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.URL|cleanPoolUrl"></span>
+        </span>
         <span ng-show="row.role === 'failover'" class="text-warning"> (failover)</span>
         <span ng-show="row.role === 'disabled'" class="text-muted"> (disabled)</span>
       </td>
-      <td ng-bind="row.p.User" class='text-left ellipsis'></td>
+      <td class="text-left bs-pool-text-cell bs-pool-user-cell">
+        <span class="bs-pool-text" tabindex="0">
+          <span class="bs-pool-text-short" ng-bind="row.p.User"></span>
+          <span class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.User"></span>
+        </span>
+      </td>
       <td ng-bind="row.p.Status" class='text-left' ng-class="{success:row.p.Status=='Alive',danger:row.p.Status!='Alive'}"></td>
       <td class='text-left ellipsis' ng-class="{success:row.p.StratumActive,danger:!row.p.StratumActive}">{{row.p.StratumActive ? 'True' : 'False'}}</td>
 
@@ -337,7 +345,7 @@
         <button type="button"
                 ng-click="bsSwitchAllToPool(row.p)"
                 data-tip="Assign all 3 boards to this pool"
-                class="btn btn-default btn-sm bs-switch-btn bs-tip">&#10003;</button>
+                class="btn btn-default btn-sm bs-switch-btn bs-tip bs-tip-right">&#10003;</button>
       </td>
     </tr>
   </tbody>

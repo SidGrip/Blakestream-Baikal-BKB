@@ -17,7 +17,13 @@ $saved = array('categories' => array(array('pools' => array(
 )), array('pools' => array(pool_fixture('AT1', 'www.at1.blakecoin.com:3334')))));
 $endpoints = bs_probe_endpoints_from_saved($saved);
 probe_expect(count($endpoints) === 4, 'one endpoint per canonical host/port across categories');
-probe_expect($endpoints[0]['names'] === array('AT1', 'AT1 copy', 'AT1 copy 2'), 'all distinct names grouped');
+probe_expect($endpoints[0]['name'] === 'AT1' && $endpoints[0]['profile_count'] === 4 &&
+    !isset($endpoints[0]['names']), 'one label and a count include all profiles, even repeated names');
+$many = array_fill(0, 1000, pool_fixture('Duplicate worker', 'same.example:3334'));
+array_unshift($many, pool_fixture('', 'same.example:3334'));
+$large = bs_probe_endpoints_from_saved(array('categories' => array(array('pools' => $many))));
+probe_expect(count($large) === 1 && $large[0]['profile_count'] === 1001 &&
+    $large[0]['name'] === 'Duplicate worker' && strlen(json_encode($large)) < 250, 'many profiles keep a bounded endpoint entry');
 probe_expect($endpoints[1]['port'] === 3335, 'different port remains separate');
 probe_expect($endpoints[3]['host'] === '2001:db8::1', 'native IPv6 normalization');
 probe_expect(bs_probe_select($endpoints, '0') === $endpoints[0], 'numeric selector supported');

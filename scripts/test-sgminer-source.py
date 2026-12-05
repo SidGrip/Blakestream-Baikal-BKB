@@ -73,7 +73,7 @@ class BundledSourceTests(unittest.TestCase):
             ['git', '-C', source, 'ls-tree', '-r', 'HEAD']))
 
         apply = ['bash', ROOT / 'sgminer-build/apply-patches.sh', '--src', source]
-        self.assertIn('applied 36 patches; checksums match', self.run_command(apply))
+        self.assertIn('applied 37 patches; checksums match', self.run_command(apply))
         api = (source / 'api.c').read_text()
         self.assertNotIn('{"save",   dosave', api)
         policy = json.loads((ROOT / 'overlay/opt/scripta/policy/miner-options.json').read_text())

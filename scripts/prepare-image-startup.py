@@ -66,6 +66,9 @@ def prepare(root):
 
     links = {
         'etc/systemd/system/ntp.service': '/dev/null',
+        'etc/systemd/system/apt-daily.timer': '/dev/null',
+        'etc/systemd/system/apt-daily.service': '/dev/null',
+        'etc/systemd/system/timers.target.wants/apt-daily.timer': '/dev/null',
         'etc/systemd/system/sendmail.service': '/dev/null',
         'etc/systemd/system/shellinabox.service': '/dev/null',
         'etc/systemd/system/dnsmasq.service': '/dev/null',

@@ -143,6 +143,8 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('miner_runtime_dir=/run/blakestream-miner', prepare_runtime)
         self.assertIn('prepare_sealed_dir "$miner_runtime_dir" root:www-data 0750', prepare_runtime)
         self.assertIn('prepare_sealed_dir "$firmware_runtime_dir" root:www-data 0750', prepare_runtime)
+        self.assertIn('sanitize_root_file "$miner_runtime_dir/sgminer.log" root:www-data 0660', prepare_runtime)
+        self.assertIn('sanitize_root_file "$miner_log_dir/sgminer.log" root:www-data 0660', prepare_runtime)
         self.assertIn('bkb-firmware-start.lock" root:root 0600', prepare_runtime)
         self.assertIn('firmware-recovery-required" 0600', prepare_runtime)
         self.assertIn('validate_critical_root_file "$firstboot_state_dir/firmware-recovery-required" 0600', prepare_runtime)
@@ -284,7 +286,7 @@ class PackagingTests(unittest.TestCase):
                           'test ! -e "$image.xz"\n'
                           'cp "$image" "$image.xz"\n')
             xz.chmod(0o755)
-            image = root / 'Blakestream-GaintB-v2.2.img'
+            image = root / 'Blakestream-GaintB-v2.3.img'
             image.write_bytes(b'test image, not flashable')
             env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ['PATH'],
                        BKB_IMAGE_OUT=str(root), BKB_XZ_THREADS='2', BKB_XZ_PRESET='6',
@@ -294,13 +296,13 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual((root / 'args').read_text().splitlines(),
                              ['-T2', '-6', '-k', str(image)])
             expected = hashlib.sha256(image.read_bytes()).hexdigest()
-            checksum = root / 'Blakestream-GaintB-v2.2.img.xz.sha256'
+            checksum = root / 'Blakestream-GaintB-v2.3.img.xz.sha256'
             self.assertEqual(checksum.read_text(),
-                             expected + '  Blakestream-GaintB-v2.2.img.xz\n')
+                             expected + '  Blakestream-GaintB-v2.3.img.xz\n')
             again = subprocess.run(args, cwd='/', env=env, stdout=subprocess.PIPE)
             self.assertNotEqual(again.returncode, 0)
             self.assertEqual(checksum.read_text(),
-                             expected + '  Blakestream-GaintB-v2.2.img.xz\n')
+                             expected + '  Blakestream-GaintB-v2.3.img.xz\n')
             env['BKB_XZ_THREADS'] = '0'
             invalid = subprocess.run(args, cwd='/', env=env, stderr=subprocess.PIPE)
             self.assertNotEqual(invalid.returncode, 0)
@@ -309,7 +311,7 @@ class PackagingTests(unittest.TestCase):
     def test_repack_contract(self):
         script = (ROOT / 'scripts/05-repack.sh').read_text()
         self.assertNotIn('--delete', script)
-        self.assertIn('Blakestream-GaintB-v2.2.img', script)
+        self.assertIn('Blakestream-GaintB-v2.3.img', script)
         self.assertIn('PARTIAL_IMG="${OUT_IMG}.partial"', script)
         self.assertIn('scripts/prune-rootfs.sh', script)
         self.assertIn('clock-profiles.json', script)

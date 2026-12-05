@@ -6,7 +6,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
-IMG="${BKB_IMAGE_OUT:-${HERE}/build}/Blakestream-GaintB-v2.2.img"
+IMG="${BKB_IMAGE_OUT:-${HERE}/build}/Blakestream-GaintB-v2.3.img"
 THREADS="${BKB_XZ_THREADS:-2}"
 PRESET="${BKB_XZ_PRESET:-9}"
 if [[ ! "$THREADS" =~ ^[1-9][0-9]*$ || ! "$PRESET" =~ ^[0-9]$ ]]; then

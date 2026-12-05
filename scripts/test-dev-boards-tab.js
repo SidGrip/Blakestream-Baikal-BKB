@@ -170,14 +170,24 @@ function mockHttp() {
 
 var healthSrc = sliceBetween(ctrl, 'var devHealthGen = 0;', 'function devActivityApply');
 function healthHarness(tab) {
+  var updateStatus;
   var $scope = {
     devTab: tab,
+    $watch: function(name, update) {
+      assert.strictEqual(name, 'bsStatusReceivedAt');
+      updateStatus = update;
+    },
     devBoards: {rows: [{id: 0, enabled: true}], updated: 0, error: 'old', loading: false}
   };
   var $http = mockHttp();
   var api = new Function('$scope', '$http', healthSrc + '\n$scope.devBoardsLoad = devBoardsLoad;\nreturn {drop: devHealthDrop, destroy: function () { devToolsDestroyed = true; }};');
   var handle = api($scope, $http);
-  return {$scope: $scope, $http: $http, drop: handle.drop, destroy: handle.destroy};
+  return {$scope: $scope, $http: $http, drop: handle.drop, destroy: handle.destroy,
+    status: function(snapshot, age) {
+      $scope.status = {boardHealth: snapshot};
+      $scope.bsStatusReceivedAt = Date.now() - (age || 0);
+      updateStatus();
+    }};
 }
 function deliver(http, index, payload, failed) {
   var rec = http.calls[index];
@@ -221,10 +231,40 @@ assert.strictEqual(left.$scope.devBoards.loading, false);
 var raced = healthHarness('boards');
 raced.$scope.devBoardsLoad();
 raced.$scope.devBoardsLoad();
+assert.strictEqual(raced.$http.calls.length, 1, 'slow fallback reads do not overlap');
+raced.status({ok: true, boards: [{id: 4}], generated_at: 2});
 deliver(raced.$http, 0, {ok: true, boards: [{id: 8}], generated_at: 1});
-assert.strictEqual(raced.$scope.devBoards.rows[0].id, 0, 'older health read does not paint');
-deliver(raced.$http, 1, {ok: true, boards: [{id: 4}], generated_at: 2});
 assert.strictEqual(raced.$scope.devBoards.rows[0].id, 4);
+
+var shared = healthHarness('logs');
+shared.status({ok: true, boards: [{id: 1}], generated_at: 3});
+assert.strictEqual(shared.$scope.devBoards.rows[0].id, 0, 'inactive Boards leaves its view alone');
+shared.$scope.devTab = 'boards';
+shared.$scope.devBoardsLoad();
+assert.strictEqual(shared.$http.calls.length, 0, 'opening Boards uses the existing live Status sample');
+assert.strictEqual(shared.$scope.devBoards.rows[0].id, 1);
+shared.status({ok: true, boards: [{id: 2}], generated_at: 4});
+assert.strictEqual(shared.$scope.devBoards.rows[0].id, 2, 'new Status sample updates Health between Activity polls');
+shared.status({ok: false, boards: [], generated_at: 5});
+shared.$scope.devBoardsLoad();
+assert.strictEqual(shared.$http.calls.length, 0, 'a recent unavailable snapshot needs no second query');
+assert.strictEqual(shared.$scope.devBoards.error, 'no board data');
+assert.strictEqual(shared.$scope.devBoards.rows[0].id, 2, 'unavailable keeps the last good rows and their timestamp');
+shared.status({ok: true, boards: [{id: 9}], generated_at: 1});
+shared.$scope.devBoardsLoad();
+assert.strictEqual(shared.$http.calls.length, 0);
+assert.strictEqual(shared.$scope.devBoards.rows[0].id, 2, 'older Status cannot overwrite fresher health');
+shared.status({ok: true, boards: [{id: 9}], generated_at: 1}, 30000);
+shared.$scope.devBoardsLoad();
+assert.strictEqual(shared.$http.calls.length, 1, 'stale Status falls back to a live Health request');
+
+var manual = healthHarness('boards');
+manual.status({ok: true, boards: [{id: 1}], generated_at: 3});
+manual.$scope.devBoardsLoad(true);
+manual.$scope.devBoardsLoad();
+assert.strictEqual(manual.$http.calls.length, 1, 'manual Refresh requests Health once');
+deliver(manual.$http, 0, {ok: true, boards: [{id: 2}], generated_at: 4});
+assert.strictEqual(manual.$scope.devBoards.rows[0].id, 2, 'refresh applies the direct response');
 
 var dead = healthHarness('boards');
 dead.$scope.devBoardsLoad();
@@ -290,9 +330,10 @@ poller.destroy();
 assert.ok(timers.length > 0 && timers[timers.length - 1].cancelled === true || timers.some(function (timer) { return timer.cancelled; }));
 
 assert.ok(app.indexOf("?v=" + tag) !== -1);
-assert.ok(index.indexOf('ng/app.js?v=https-terminal-1') !== -1);
-assert.ok(index.indexOf('ng/controllers.js?v=pool-catalog-status-1') !== -1);
-assert.ok(index.indexOf('css/blakestream-dark.css?v=collector-wait-1') !== -1);
+assert.ok(app.indexOf('partials/clock-history.html?v=idle-board-2') !== -1);
+assert.ok(index.indexOf('ng/app.js?v=pool-address-1') !== -1);
+assert.ok(index.indexOf('ng/controllers.js?v=idle-clock-1') !== -1);
+assert.ok(index.indexOf('css/blakestream-dark.css?v=pool-text-1') !== -1);
 assert.ok(index.indexOf('ng/dev-activity.js?v=clock-index-1') !== -1);
 assert.ok(css.indexOf('.bs-activity-health') !== -1);
 assert.ok(css.indexOf('width: 7.5rem;') !== -1 && css.indexOf('width: 127.5rem;') !== -1);

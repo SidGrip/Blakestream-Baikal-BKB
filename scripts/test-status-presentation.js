@@ -56,6 +56,13 @@ assert(!/bs-device-clock-toggle[^>]*data-tip/.test(html));
 assert(!/bs-device-clock-cell[\s\S]*?<\/td>/.exec(html)[0].includes('data-tip'));
 assert(!html.includes('data-tip="Source:'));
 assert(/<div class="bs-pools-wrapper">\s*<table/.test(html), 'pool table scrolls within the dashboard');
+assert.equal((html.match(/class="bs-pool-text" tabindex="0"/g) || []).length, 2);
+assert(html.includes('class="bs-pool-text-short" ng-bind="row.p.URL|cleanPoolUrl:true"'));
+assert(html.includes('class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.URL|cleanPoolUrl"'));
+assert(html.includes('class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.User"'));
+assert(!html.includes('bs-pools-scrollbar'));
+assert(/<button[^>]*ng-click="bsSwitchAllToPool\(row\.p\)"[^>]*class="[^"]*bs-tip-right/.test(html),
+  'the rightmost Pools action tooltip opens inward');
 assert(!/bs-hashrate-graph[^>]+ng-if/.test(html));
 assert(!/bs-range-tabs[^>]+ng-if/.test(html));
 assert(!html.includes('data-tip="HW errors:') && !html.includes('data-tip="Rejected:'));

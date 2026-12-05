@@ -36,7 +36,22 @@ requests.at(-1).success({ok: true, running: true, op: 'revert', elapsed: 190,
 assert(parent.bsConfirmMsg.includes('190s elapsed'), 'server elapsed avoids client clock skew');
 assert(parent.bsConfirmMsg.includes('Estimate exceeded; waiting for completion.'));
 assert(parent.bsConfirmMsg.includes('Reading &lt;chip&gt;'), 'terminal output escaped');
+assert(parent.bsConfirmMsg.includes('DO NOT POWER OFF'), 'progress dialog owns the power warning');
 assert.equal(parent.bsConfirmShowCancel, false, 'flash cannot be aborted');
+parent.bsSettingsFirmwareOverlayClose();
+
+parent.devFwProgress = {cancelable: true, op: 'verify', text: 'Reading'};
+parent.settingsFirmware.overlay = true;
+const beforeAbort = requests.length;
+parent.devFirmwareAbort();
+parent.devFirmwareAbort();
+assert.equal(requests.length, beforeAbort + 1, 'one abort request even with repeated clicks');
+assert.equal(requests.at(-1).url, 'f_dev.php?action=firmware_abort');
+assert.equal(parent.bsConfirmShowCancel, false, 'Abort is hidden while the request is pending');
+assert(parent.bsConfirmMsg.includes('Canceling read.'));
+requests.at(-1).success({ok: true});
+assert.equal(requests.length, beforeAbort + 1, 'abort does not start a competing poller');
+assert(parent.devFwProgress.abortRequested);
 parent.bsSettingsFirmwareOverlayClose();
 
 const child = Object.create(parent), shared = parent.devFirmware;
@@ -58,5 +73,29 @@ for (const [op, invoke] of [['revert', 'devFirmwareRevert'], ['flash-custom', 'd
 }
 assert.equal(closed, 6, 'all completion and failure callbacks use the exported close action');
 assert.equal(saved.length, 4, 'write completion and failure reconcile the saved settings baseline');
+child.devFirmwareStatus();
+requests.at(-1).error();
+assert(child.devFirmware.statusError, 'failed status read has visible feedback');
+child.devFirmwareStatus();
+requests.at(-1).success({ok: true, ready: true});
+assert.equal(child.devFirmware.statusError, '', 'status retry clears the error');
+assert.equal(child.devFirmware.verifyError, 'fixture failure', 'verify failures stay next to the verify control');
+child.devFirmwareVerify();
+assert.equal(child.devFirmware.verifyError, '', 'verification retry clears the old error');
+callback.fail({result: {ok: false, exit_code: 130, message: 'Bridge read canceled'}});
+assert.equal(child.devFirmware.verifyCanceled, true, 'clean cancellation is informational');
+assert.equal(child.devFirmware.verifyError, '');
+child.devFirmwareVerify();
+assert.equal(child.devFirmware.verifyCanceled, false, 'new verify clears the cancellation notice');
+const template = fs.readFileSync(path.join(root, 'overlay/var/www/partials/dev-tools.html'), 'utf8');
+assert(!template.includes('bs-fw-terminal'), 'progress terminal appears only in the dialog');
+assert(!template.includes('bs-fw-power-warning'), 'power warning appears only in the dialog');
+assert(template.includes('<span>Firmware fingerprint</span>'));
+assert(!template.includes('<details class="bs-fw-fingerprint"'), 'fingerprint is always visible');
+for (const [kind, text, dryOk] of [['revert', 'REVERT', 'dryOk'], ['enable', 'ENABLE', 'dryCustomOk']]) {
+  assert(template.includes('ng-show="devFirmware.' + dryOk + '"'));
+  assert(template.includes('for="bs-fw-' + kind + '-confirm">Type <code>' + text + '</code> to confirm'));
+  assert(template.includes("!='" + text + "' || devFwBusy()"));
+}
 assert(source.includes('former 400 preset.<br>Nominal MHz'), 'warning has the requested line break');
 console.log('PASS firmware timing, elapsed ticker, parent/child state, completion callbacks and warning layout');

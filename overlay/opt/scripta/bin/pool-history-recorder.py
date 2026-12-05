@@ -3,9 +3,9 @@
 """
 pool-history-recorder.py - Blakestream-GaintB pool history snapshot recorder.
 
-Polls sgminer's pools API every 5 minutes (via /etc/cron.d/blakestream-pool-history)
-and appends a sample to the Settings -> Persist History -> Pool target. Trims
-samples older than the configured retention window (default 7 days).
+Polls sgminer's pools API every 5 minutes and saves samples to the selected
+RAM or SD target. Samples are grouped into hourly summaries. The original
+samples within each hour are kept for exact rolling-window cutoffs.
 
 Each saved pool gets its own bucket keyed by pool ID. We map sgminer-API pools
 back to saved-pools.json entries by matching the cleaned URL (strip
@@ -53,7 +53,8 @@ VAR = runtime_var_dir()
 SAVED_POOLS = os.path.join(ETC, 'saved-pools.json')
 HISTORY = os.path.join(VAR, 'pool-history.json')
 RETENTION_DAYS = 7
-SAMPLE_INTERVAL_SEC = 300  # used for trim sanity, not for sleeping
+HOUR_SECONDS = 3600
+HISTORY_VERSION = 2
 
 
 def drop_stale_copy():
@@ -69,9 +70,6 @@ def drop_stale_copy():
         os.remove(os.path.join(other, 'pool-history.json'))
     except OSError:
         pass
-
-
-drop_stale_copy()
 
 
 def load_json(path, default):
@@ -169,7 +167,71 @@ def index_saved_by_url(saved):
     return out
 
 
+def compact_sample(sample):
+    # Timestamp, four cumulative counters, status and best share.
+    return [sample['t'], sample['a'], sample['r'], sample['da'], sample['dr'],
+            sample.get('st', ''), sample.get('best', 0)]
+
+
+def hour_start(timestamp):
+    return timestamp - timestamp % HOUR_SECONDS
+
+
+def summarize_hour(samples):
+    first = samples[0]
+    previous = first
+    positive = [0, 0, 0, 0]
+    for sample in samples[1:]:
+        for i in range(4):
+            positive[i] += max(0, sample[i + 1] - previous[i + 1])
+        previous = sample
+    return {'start': hour_start(first[0]), 'count': len(samples),
+            'first': first, 'last': previous, 'positive': positive,
+            'samples': json.dumps(samples, separators=(',', ':'))}
+
+
+def migrate_history(history):
+    version = history.get('version')
+    if version == HISTORY_VERSION:
+        return
+    if version not in (None, 1):
+        raise ValueError('Unsupported pool history version')
+    for bucket in history['pools'].values():
+        hours = []
+        current = []
+        for sample in bucket.pop('samples', []):
+            if 't' not in sample:
+                continue
+            row = compact_sample(sample)
+            if current and hour_start(current[0][0]) != hour_start(row[0]):
+                hours.append(summarize_hour(current))
+                current = []
+            current.append(row)
+        if current:
+            hours.append(summarize_hour(current))
+        bucket['hours'] = hours
+    history['version'] = HISTORY_VERSION
+
+
+def update_hours(hours, samples, cutoff):
+    start = hour_start(samples[0][0])
+    if hours and hours[-1]['start'] == start:
+        samples = json.loads(hours.pop()['samples']) + samples
+    hours.append(summarize_hour(samples))
+    retained = []
+    cutoff_hour = hour_start(cutoff)
+    for hour in hours:
+        if hour['start'] > cutoff_hour:
+            retained.append(hour)
+        elif hour['start'] == cutoff_hour:
+            rows = [row for row in json.loads(hour['samples']) if row[0] >= cutoff]
+            if rows:
+                retained.append(summarize_hour(rows))
+    return retained
+
+
 def main():
+    drop_stale_copy()
     saved = load_json(SAVED_POOLS, default={'categories': []})
     saved_by_url = index_saved_by_url(saved)
     if not saved_by_url:
@@ -182,9 +244,11 @@ def main():
     history = load_json(HISTORY, default={'pools': {}, 'updated': 0})
     if 'pools' not in history:
         history['pools'] = {}
+    migrate_history(history)
 
     now = int(time.time())
     cutoff = now - (RETENTION_DAYS * 86400)
+    samples_by_pool = {}
 
     for sg in sg_pools:
         url = clean_pool_url(sg.get('URL', ''))
@@ -202,7 +266,7 @@ def main():
                 'category': cat_name,
                 'algo': saved_pool.get('algo', ''),
                 'url': url,
-                'samples': [],
+                'hours': [],
             }
             history['pools'][pool_id] = bucket
         else:
@@ -221,10 +285,11 @@ def main():
             'dr': float(sg.get('Difficulty Rejected', 0) or 0),
             'best': float(sg.get('Best Share', 0) or 0),
         }
-        bucket['samples'].append(sample)
+        samples_by_pool.setdefault(pool_id, []).append(compact_sample(sample))
 
-        # Trim samples older than retention window
-        bucket['samples'] = [s for s in bucket['samples'] if s.get('t', 0) >= cutoff]
+    for pool_id, samples in samples_by_pool.items():
+        bucket = history['pools'][pool_id]
+        bucket['hours'] = update_hours(bucket['hours'], samples, cutoff)
 
     history['updated'] = now
     write_json_atomic(HISTORY, history)

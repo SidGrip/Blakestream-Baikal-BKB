@@ -19,7 +19,7 @@ if ( isset($_SESSION['_logged_']) and ($_SESSION['_logged_'] === true) )  {
 <html lang="en" ng-app="Scripta">
 <head>
   <meta charset="utf-8">
-  <title>Blakestream-GaintB v2.2 &mdash; Sign In</title>
+  <title>Blakestream-GaintB v2.3 &mdash; Sign In</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Blakestream miner controller">
   <meta name="author" content="Blakestream">
@@ -166,7 +166,9 @@ if ( isset($_SESSION['_logged_']) and ($_SESSION['_logged_'] === true) )  {
     <div class="container text-center">
       <hr />
       <p>
-        <a href='http://www.lateralfactory.com/scripta/' target='_blank' rel='noopener noreferrer'>Scripta</a> by <a href='http://www.lateralfactory.com' target='_blank' rel='noopener noreferrer'>Lateral Factory</a>, modified by Baikal Miner, rebranded as <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.2</a> &mdash; GPLv3
+        <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.3</a>
+        &middot; Based on Baikal&rsquo;s fork of <a href='http://www.lateralfactory.com/' target='_blank' rel='noopener noreferrer'>Lateral Factory</a>&rsquo;s <a href='http://www.lateralfactory.com/scripta/' target='_blank' rel='noopener noreferrer'>Scripta</a>
+        &middot; GPLv3
       </p>
     </div>
   </footer>

@@ -1,12 +1,17 @@
 <h3>
   Pool History
   <small>
-    <a href ng-click="bsLoadPoolHistory(1)">1h</a> -
-    <a href ng-click="bsLoadPoolHistory(24)">24h</a> -
-    <a href ng-click="bsLoadPoolHistory(168)">7d</a>
-    -
-    <a href ng-click="bsLoadPoolHistory(bsHistoryWindow || 24)">refresh</a>
-    <span ng-show="bsHistoryWindow"> &mdash; window: {{bsHistoryWindow}}h</span>
+    <a href ng-click="bsLoadPoolHistory(1)"
+       ng-class="{'bs-history-window-current': bsHistoryWindow === 1}"
+       ng-attr-aria-current="{{bsHistoryWindow === 1}}">1h</a> -
+    <a href ng-click="bsLoadPoolHistory(24)"
+       ng-class="{'bs-history-window-current': bsHistoryWindow === 24}"
+       ng-attr-aria-current="{{bsHistoryWindow === 24}}">24h</a> -
+    <a href ng-click="bsLoadPoolHistory(168)"
+       ng-class="{'bs-history-window-current': bsHistoryWindow === 168}"
+       ng-attr-aria-current="{{bsHistoryWindow === 168}}">7d</a> -
+    <a href ng-click="bsLoadPoolHistory()">refresh</a>
+    <span ng-show="bsHistoryWindow"> &mdash; window: {{bsHistoryWindow === 168 ? '7d' : bsHistoryWindow + 'h'}}</span>
     <span ng-show="bsHistoryUpdated"> &mdash; updated {{1000*bsHistoryUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
   </small>
   <span class="pull-right bs-history-controls">

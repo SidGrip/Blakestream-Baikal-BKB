@@ -1,12 +1,17 @@
 <h3>
   Failover History
   <small>
-    <a href ng-click="bsLoadFailoverHistory(1)">1h</a> -
-    <a href ng-click="bsLoadFailoverHistory(24)">24h</a> -
-    <a href ng-click="bsLoadFailoverHistory(168)">7d</a>
-    -
-    <a href ng-click="bsLoadFailoverHistory(bsFailoverWindow || 24)">refresh</a>
-    <span ng-show="bsFailoverWindow"> &mdash; window: {{bsFailoverWindow}}h</span>
+    <a href ng-click="bsLoadFailoverHistory(1)"
+       ng-class="{'bs-history-window-current': bsFailoverWindow === 1}"
+       ng-attr-aria-current="{{bsFailoverWindow === 1}}">1h</a> -
+    <a href ng-click="bsLoadFailoverHistory(24)"
+       ng-class="{'bs-history-window-current': bsFailoverWindow === 24}"
+       ng-attr-aria-current="{{bsFailoverWindow === 24}}">24h</a> -
+    <a href ng-click="bsLoadFailoverHistory(168)"
+       ng-class="{'bs-history-window-current': bsFailoverWindow === 168}"
+       ng-attr-aria-current="{{bsFailoverWindow === 168}}">7d</a> -
+    <a href ng-click="bsLoadFailoverHistory()">refresh</a>
+    <span ng-show="bsFailoverWindow"> &mdash; window: {{bsFailoverWindow === 168 ? '7d' : bsFailoverWindow + 'h'}}</span>
     <span ng-show="bsFailoverUpdated"> &mdash; updated {{1000*bsFailoverUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
   </small>
   <span class="pull-right bs-history-controls">

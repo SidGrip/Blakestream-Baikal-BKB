@@ -54,9 +54,12 @@ $fields = bs_status_estimate_fields($normal, $dev, $baseline, null);
 expect_estimate($fields['EstimatedHashrate'] === 61321.0 && $fields['EstimateSource'] === 'Model', 'normal model unchanged');
 foreach (array('Enabled' => 'N', 'EffectivePool' => -1) as $key => $value) {
     $idle = $dev; $idle[$key] = $value;
+    expect_estimate(bs_status_device_idle($idle), 'disabled and unrouted boards are idle');
     $fields = bs_status_estimate_fields($stat, $idle, $baseline, $personal);
     expect_estimate($fields['EstimatedHashrate'] === 0, 'idle boards cannot display an active hashrate');
 }
+expect_estimate(!bs_status_device_idle($dev), 'pool zero is an active route');
+expect_estimate(!bs_status_device_idle(array('Enabled' => 'Y')), 'missing route on older telemetry does not imply idle');
 $source = file_get_contents(__DIR__ . '/../overlay/var/www/f_status.php');
 $start = strpos($source, '$devices = 0;');
 $end = strpos($source, '$r[\'status\'][\'fanControl\']', $start);

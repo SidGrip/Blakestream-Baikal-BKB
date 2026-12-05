@@ -501,17 +501,24 @@ class FirmwareContainerTests(unittest.TestCase):
 
     def test_read_cancel_preserves_settings(self):
         before = (ETC / 'miner.options.json').read_bytes()
+        self.fault('slow-read')
         self.assertTrue(self.request('firmware_verify', {})[1]['started'])
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not any(event['kind'] == 'read' for event in self.events()):
+            time.sleep(0.05)
+        self.assertEqual([event['kind'] for event in self.events()], ['read'])
         code, aborted = self.request('firmware_abort', {})
         self.assertEqual(code, 200)
         self.assertTrue(aborted['ok'], aborted)
         result = self.finish()
         self.assertFalse(result['ok'])
         self.assertEqual(int(result['exit_code']), 130)
+        self.assertEqual(result['message'], 'Bridge read canceled')
         self.assertEqual((ETC / 'miner.options.json').read_bytes(), before)
         self.assertEqual(digest(STATE / 'flash.bin'), STOCK)
         self.assertFalse((ETC / 'bkb-firmware-runtime.json').exists())
         self.assertFalse(any(event['kind'] == 'write' for event in self.events()))
+        self.assertEqual([event['kind'] for event in self.events()], ['read'])
         self.assert_permissions(cleared=False)
 
     def test_gpio_model_requires_configured_reset_pulse(self):
@@ -764,6 +771,85 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual((marker.stat().st_uid, marker.stat().st_gid,
                           stat.S_IMODE(marker.stat().st_mode), marker.stat().st_nlink),
                          (0, 0, 0o600, 1))
+
+    def test_sgminer_log_clear_survives_prepare_runtime_dir(self):
+        ram_log = Path('/run/blakestream-miner/sgminer.log')
+        sd_log = Path('/var/log/blakestream-miner/sgminer.log')
+        put(ram_log, 'ram log entry\n', 0, 33, 0o660)
+        put(sd_log, 'sd log entry\n', 0, 33, 0o660)
+        command(['/opt/scripta/bin/prepare-runtime-dir.sh'])
+        for path in (ram_log, sd_log):
+            st = path.stat()
+            self.assertEqual((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)), (0, 33, 0o660), str(path))
+            parent_st = path.parent.stat()
+            self.assertEqual((parent_st.st_uid, parent_st.st_gid, stat.S_IMODE(parent_st.st_mode)),
+                             (0, 33, 0o750), str(path.parent))
+
+        # 1. log_clear for sgminer on both RAM and SD
+        for target, path in (('RAM', ram_log), ('SD', sd_log)):
+            put(path, 'clear me via log_clear\n', 0, 33, 0o660)
+            command(['/opt/scripta/bin/prepare-runtime-dir.sh'])
+            code, body = self.request('log_clear', {'source': 'sgminer', 'target': target})
+            self.assertEqual(code, 200, (target, body))
+            self.assertTrue(body.get('ok'), (target, body))
+            self.assertEqual(path.stat().st_size, 0, str(path))
+
+        # 2. storage_clear on both sgminer.log files
+        for path in (ram_log, sd_log):
+            put(path, 'clear me via storage_clear\n', 0, 33, 0o660)
+            command(['/opt/scripta/bin/prepare-runtime-dir.sh'])
+            code, body = self.request('storage_clear', {'path': str(path)})
+            self.assertEqual(code, 200, (str(path), body))
+            self.assertTrue(body.get('ok'), (str(path), body))
+            self.assertEqual(path.stat().st_size, 0, str(path))
+
+        # 3. storage_clear_all on RAM and SD
+        code, storage = self.request('storage')
+        self.assertEqual(code, 200)
+        dev_csrf = storage['csrf']
+        for side, path in (('RAM', ram_log), ('SD', sd_log)):
+            put(path, 'clear me via clear_all\n', 0, 33, 0o660)
+            command(['/opt/scripta/bin/prepare-runtime-dir.sh'])
+            code, body = self.request('storage_clear_all', {'side': side, 'csrf': dev_csrf})
+            self.assertEqual(code, 200, (side, body))
+            self.assertTrue(body.get('ok'), (side, body))
+            self.assertEqual(body.get('errors'), [], (side, body))
+            self.assertEqual(path.stat().st_size, 0, str(path))
+
+    def test_clear_recovery_fsync_failure_stays_held_and_recovers(self):
+        recovery = FIRSTBOOT_STATE / 'firmware-recovery-required'
+        for case_name, control in (
+                ('verified-flash', {'fault_clear_fsync_once': True}),
+                ('verified-rollback', {'fault': 'write-failure', 'fault_clear_fsync_once': True})):
+            with self.subTest(case=case_name):
+                self.seed_firmware('stock')
+                put(STATE / 'state.json', {'reads': 0, 'writes': 0, 'app_polls': 0})
+                put(STATE / 'miner-starts.jsonl', '')
+                put(STATE / 'control.json', control)
+                self.start('custom')
+                failed = self.finish()
+                self.assertFalse(failed['ok'], failed)
+                self.assertEqual(int(failed['exit_code']), 9, failed)
+                self.assertNotIn('FLASH OK + VERIFIED', failed['_progress'])
+                self.assertTrue(recovery.is_file())
+                self.assertEqual(stat.S_IMODE(recovery.stat().st_mode), 0o600)
+                self.assertTrue(self.request('firmware_status')[1]['recovery_required'])
+                self.assertFalse((FW / 'BRIDGE_GLOBAL_V1_READY').exists())
+                self.assertEqual(self.miner_start_attempts(), [])
+                self.assertIn('0483:df11', command(['lsusb']).stdout)
+                self.assertEqual((STATE / 'gpio/PA18/data').read_text().strip(), '0')
+                self.assert_permissions(mining=False)
+
+                # Explicit confirmed recovery clears the hold and restores normal mining.
+                put(STATE / 'control.json', {})
+                self.start('revert')
+                recovered = self.finish()
+                self.assertTrue(recovered['ok'], recovered)
+                self.assertFalse(recovery.exists())
+                self.assertIn('0483:5740', command(['lsusb']).stdout)
+                self.assertGreaterEqual(len(self.miner_start_attempts()), 1)
+                self.assert_permissions(mining=True)
+                self.stop_miner()
 
     def test_screen_permissions_before_mining_and_live_session_preservation(self):
         repair = '/opt/scripta/bin/repair-system-perms.sh'

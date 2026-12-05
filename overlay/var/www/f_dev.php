@@ -38,6 +38,7 @@ require_once __DIR__ . '/inc/measured-rates.php';
 require_once __DIR__ . '/inc/web-auth.php';
 require_once __DIR__ . '/inc/diagnostic-logs.php';
 require_once __DIR__ . '/inc/sgminer-api-policy.php';
+require_once __DIR__ . '/inc/board-health.php';
 if (!isset($_SESSION['dev_csrf']) || !dev_activity_csrf_well_formed($_SESSION['dev_csrf'])) {
     $minted = dev_activity_csrf_mint();
     if ($minted !== '') $_SESSION['dev_csrf'] = $minted;
@@ -278,7 +279,7 @@ function dev_recorder_specs() {
         'clock' => array(
             'id' => 'clock',
             'name' => 'Clock History',
-            'cron_sec' => 60,
+            'cron_sec' => 600,
             'script' => '/opt/scripta/bin/clock-history-recorder.py',
             'paths' => array(
                 '/opt/scripta/var/clock-history.json',
@@ -462,6 +463,16 @@ function storage_recorder_files($files, $prefix) {
     return $files;
 }
 
+function storage_clock_archives($directory) {
+    $rows = array();
+    foreach (glob($directory . '/clock-history-legacy-*.json') ?: array() as $path) {
+        if (!preg_match('/^clock-history-legacy-[a-f0-9]{64}\.json$/D', basename($path)) ||
+                is_link($path) || !is_file($path)) continue;
+        $rows[] = storage_stat(basename($path), $path);
+    }
+    return $rows;
+}
+
 function storage_report() {
     global $dev_activity_csrf;
     $SGMINER_CAP = 4194304; // mirrors capped-log-writer.py DEFAULT_MAX_BYTES (4 MiB)
@@ -484,8 +495,10 @@ function storage_report() {
         storage_stat('clock-history.json', '/opt/scripta/var/clock-history.json'),
         storage_stat('lighttpd/access.log', '/var/log/lighttpd/access.log'),
     );
-    $ram = storage_recorder_files($ram, '/run/blakestream/');
-    $sd = storage_recorder_files($sd, '/opt/scripta/var/');
+    $ram = array_merge(storage_recorder_files($ram, '/run/blakestream/'),
+        storage_clock_archives('/run/blakestream'));
+    $sd = array_merge(storage_recorder_files($sd, '/opt/scripta/var/'),
+        storage_clock_archives('/opt/scripta/var'));
     // Mark files whose RAM/SD location is user-configurable + their current target,
     // so the storage view can show a per-row RAM/SD selector.
     $cfg = @json_decode(@file_get_contents('/opt/scripta/etc/scripta.conf'), true);
@@ -705,6 +718,7 @@ function firmware_job_paths() {
         'phase' => $base . '/bkb-firmware-phase',
         'progress' => $base . '/bkb-firmware-progress.log',
         'abort' => $base . '/bkb-firmware-abort',
+        'verify_cleanup' => $base . '/bkb-firmware-verify-cleanup',
         'applied' => $base . '/bkb-firmware-result-applied',
         'recovery' => '/var/lib/blakestream-firstboot/firmware-recovery-required',
     );
@@ -825,7 +839,7 @@ function firmware_job_state($SCRIPTA_CONF) {
     $result = null;
     if (!$running) $result = firmware_job_apply_result($SCRIPTA_CONF);
     $abort_requested = file_exists($p['abort']);
-    $cancelable = ($running && $op === 'verify' && !$abort_requested);
+    $cancelable = ($running && $op === 'verify' && !$abort_requested && !file_exists($p['verify_cleanup']));
     return array(
         'ok' => true,
         'running' => $running,
@@ -915,30 +929,8 @@ function sgminer_api_call($command, $parameter = '') {
 }
 
 function board_health_rows() {
-    $devs = sgminer_api_call('devs');
-    $rows = array();
-    if (!is_array($devs) || !isset($devs['DEVS']) || !is_array($devs['DEVS'])) return $rows;
-    $fanState = @json_decode(@file_get_contents('/run/blakestream-control/fan-control-state.json'), true);
-    $fan = (is_array($fanState) && isset($fanState['fan'])) ? (int) $fanState['fan'] : null;
-    $now = time();
-    foreach ($devs['DEVS'] as $d) {
-        if (!isset($d['ASC'])) continue;
-        $ls = isset($d['Last Share Time']) ? (int) $d['Last Share Time'] : 0;
-        $rows[] = array(
-            'id' => (int) $d['ASC'],
-            'enabled' => (isset($d['Enabled']) && $d['Enabled'] === 'Y'),
-            'status' => isset($d['Status']) ? $d['Status'] : '',
-            'temp' => isset($d['Temperature']) ? (float) $d['Temperature'] : 0,
-            'mhs5s' => isset($d['MHS 5s']) ? (float) $d['MHS 5s'] : 0,
-            'mhsav' => isset($d['MHS av']) ? (float) $d['MHS av'] : 0,
-            'accepted' => isset($d['Accepted']) ? (int) $d['Accepted'] : 0,
-            'rejected' => isset($d['Rejected']) ? (int) $d['Rejected'] : 0,
-            'hw' => isset($d['Hardware Errors']) ? (int) $d['Hardware Errors'] : 0,
-            'last_share_age' => $ls ? max(0, $now - $ls) : -1,
-            'fan' => $fan,
-        );
-    }
-    return $rows;
+    $snapshot = bs_board_health_snapshot(sgminer_api_call('devs'));
+    return $snapshot['boards'];
 }
 
 // Mask pool worker logins/passwords before a config goes into a shared bundle.
@@ -1281,7 +1273,7 @@ function zip_add_sgminer_target_logs($zip, $target, $base_name) {
 }
 
 function hashrate_history_target($cfg) {
-    $target = (is_array($cfg) && isset($cfg['userChartsSaveTo'])) ? $cfg['userChartsSaveTo'] : 'SD';
+    $target = (is_array($cfg) && isset($cfg['userChartsSaveTo'])) ? $cfg['userChartsSaveTo'] : 'RAM';
     return normalize_log_target($target);
 }
 
@@ -1356,7 +1348,8 @@ function probe_one_pool($p) {
         if (preg_match('#=\s*([\d\.]+)/([\d\.]+)/([\d\.]+)#', $ping_out, $m)) { $icmp['avg'] = (float) $m[2]; $icmp['ok'] = true; }
     }
     if (!$icmp['ok'] && $reachable) $icmp['blocked'] = true;
-    return array('name' => $p['name'], 'names' => $p['names'], 'key' => $p['key'], 'host' => $host, 'port' => $port,
+    return array('name' => $p['name'], 'profile_count' => $p['profile_count'],
+                 'key' => $p['key'], 'host' => $host, 'port' => $port,
                  'tcp' => $tcp, 'latency' => $latency, 'icmp' => $icmp);
 }
 
@@ -1679,8 +1672,11 @@ case 'recorder_run':
     $before = recorder_file_status($spec['paths']);
     $prepare = '/opt/scripta/bin/prepare-runtime-dir.sh';
     $prefix = file_exists($prepare) ? '/usr/bin/sudo -n ' . escapeshellarg($prepare) . ' 2>&1 && ' : '';
-    $extra_arg = ($spec['id'] === 'clock') ? ' --force' : '';
-    $cmd = $prefix . 'PYTHONDONTWRITEBYTECODE=1 /usr/bin/python ' . escapeshellarg($script) . $extra_arg . ' 2>&1';
+    $runner = in_array($spec['id'], array('clock', 'pool'), true)
+        ? '/usr/bin/flock -n /tmp/blakestream-combined-history.lock /usr/bin/python '
+        : '/usr/bin/python ';
+    $extra_arg = $spec['id'] === 'clock' ? ' --force' : '';
+    $cmd = $prefix . 'PYTHONDONTWRITEBYTECODE=1 ' . $runner . escapeshellarg($script) . $extra_arg . ' 2>&1';
     $output = '';
     $exit = -1;
     $proc = @proc_open($cmd, array(1 => array('pipe', 'w'), 2 => array('pipe', 'w')), $pipes);
@@ -1853,8 +1849,7 @@ case 'diagnostics_zip':
     exit;
 
 case 'board_health':
-    $rows = board_health_rows();
-    echo json_encode(array('ok' => (count($rows) > 0), 'boards' => $rows, 'generated_at' => time()));
+    echo json_encode(bs_board_health_snapshot(sgminer_api_call('devs')));
     break;
 
 case 'storage':

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Portable V2.2 QA entry point. Run it from any working directory.
+# Portable V2.3 QA entry point. Run it from any working directory.
 # Default phases need no miner, network, root, stock dump, or sgminer source.
 # Optional phases fail closed when their prerequisites are missing. A phase
 # that was not requested is reported as not run; that is not a pass.
@@ -34,7 +34,7 @@ Default phases (no arguments):
 
 Optional phases, each a failure if its tools or inputs are missing:
   network           Offline network transaction, filesystem and real D-Bus type tests
-  source-baseline    Offline source bundle restoration and all 36 patches (git, patch)
+  source-baseline    Offline source bundle restoration and all 37 patches (git, patch)
   native             ASan/UBSan diagnostic helper tests (patched sgminer tree, gcc)
   native-tsan        ThreadSanitizer concurrency test (x86_64 setarch -R)
   driver             Host harness that includes driver-baikalu.c
@@ -176,6 +176,7 @@ phase_contract_python() {
     "${PY_BIN}" "${ROOT}/scripts/test-controller-memory.py"
     "${PY_BIN}" "${ROOT}/scripts/test-capped-log-writer.py"
     "${PY_BIN}" "${ROOT}/scripts/test-clock-history-memory.py"
+    "${PY_BIN}" "${ROOT}/scripts/test-pool-history.py"
     "${PY_BIN}" "${ROOT}/scripts/test-diagnostic-log-recorder.py"
     "${PY_BIN}" "${ROOT}/scripts/test-temp-watchdog.py"
     "${PY_BIN}" "${ROOT}/scripts/test-clock-baseline-export.py"

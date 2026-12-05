@@ -109,6 +109,17 @@ try {
     check_baseline(bs_clock_baseline_read($path) === null, 'oversized file excluded');
     $bundled = bs_clock_baseline_read(__DIR__ . '/../overlay/opt/scripta/etc/clock-baseline.json');
     check_baseline(is_array($bundled) && count($bundled['rows']) === 25, 'bundled baseline remains readable');
+    $live = array('DiagHostSha256' => $bundled['compatible_host_sha256'][0],
+        'ChipCount' => 64, 'Algo' => 'blake256r8', 'CommandVerified' => true, 'SentClockIndex' => 27);
+    check_baseline(bs_clock_baseline_editor_reference($bundled, $live, $identity), 'known development bridge can preview');
+    check_baseline(bs_clock_baseline_estimate($bundled, $live, $identity) === null, 'preview does not certify the live estimate');
+    check_baseline(bs_clock_baseline_estimate($bundled, $live, $release) !== null, 'release estimate still available');
+    $unknown = array('identity' => 'CUSTOM V1', 'chip_md5' => str_repeat('f', 32));
+    check_baseline(!bs_clock_baseline_editor_reference($bundled, $live, $unknown), 'unknown bridge excluded');
+    foreach (array('ChipCount' => 56, 'Algo' => 'x11', 'DiagHostSha256' => str_repeat('f', 64)) as $field => $value) {
+        $other = array_replace($live, array($field => $value));
+        check_baseline(!bs_clock_baseline_editor_reference($bundled, $other, $identity), 'preview rejects ' . $field);
+    }
     echo "PASS bounded lab baseline, provenance, algorithm, host and firmware compatibility\n";
 } finally {
     unlink($path);

@@ -15,6 +15,7 @@ import tempfile
 import time
 
 RAM = '/run/blakestream'
+CONTROL = '/run/blakestream-control'
 SD = '/opt/scripta/var'
 CONFIG = '/opt/scripta/etc/scripta.conf'
 STATE = RAM + '/diagnostic-log-state.json'
@@ -478,8 +479,8 @@ def main():
             if config is None:
                 raise IOError('settings unavailable')
             result = collect(config, state, boot_id, records,
-                             read_json(RAM + '/fan-control-state.json', {}),
-                             read_json(RAM + '/temp-state.json', {}), oversized)
+                             read_json(CONTROL + '/fan-control-state.json', {}),
+                             read_json(CONTROL + '/temp-state.json', {}), oversized)
             atomic_write(STATE, json.dumps(result).encode('utf-8'))
             return 0
         except (IOError, OSError, ValueError):

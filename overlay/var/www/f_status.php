@@ -32,6 +32,11 @@ function bs_status_chip_fields($stat) {
   );
 }
 
+function bs_status_device_idle($dev) {
+  return (isset($dev['Enabled']) && $dev['Enabled'] === 'N') ||
+      (isset($dev['EffectivePool']) && (int)$dev['EffectivePool'] < 0);
+}
+
 function bs_status_estimate_fields($stat, $dev, $baseline, $personal) {
   $custom = !empty($stat['ExperimentalClock']);
   $fields = array(
@@ -48,8 +53,7 @@ function bs_status_estimate_fields($stat, $dev, $baseline, $personal) {
     $fields['EstimatedHashrate'] = $personal['ghs'] * 1000.0;
     $fields['EstimateSource'] = 'Your history';
   }
-  if ((isset($dev['Enabled']) && $dev['Enabled'] === 'N') ||
-      (isset($dev['EffectivePool']) && (int)$dev['EffectivePool'] < 0)) {
+  if (bs_status_device_idle($dev)) {
     $fields['EstimatedHashrate'] = 0;
   }
   return $fields;
@@ -81,6 +85,7 @@ include('inc/cgminer.inc.php');
 include_once('inc/accepted-work.php');
 include_once('inc/measured-rates.php');
 include_once('inc/clock-baseline.php');
+require_once __DIR__ . '/inc/board-health.php';
 
 function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-control/fan-control-state.json',
     $settings_path = '/opt/scripta/etc/scripta.conf', $now = null) {
@@ -215,6 +220,8 @@ function bs_pool_algo_label($pool) {
 
 // Miner data
 $devs=cgminer('devs');
+// Preserve the live driver fields before Status substitutes its idle display.
+$r['status']['boardHealth'] = bs_board_health_snapshot($devs['data'], true);
 $pools=array('data' => array());
 $stats=array('data' => array());
 $miner_api_ok = !empty($devs['data']['DEVS']);
@@ -257,7 +264,9 @@ if($miner_api_ok){
 
   foreach ($r['status']['devs'] as $id => $dev) {
       $stat = isset($stats['data']['STATS'][$id]) ? $stats['data']['STATS'][$id] : array();
+      $idle = bs_status_device_idle($dev);
       $r['status']['devs'][$id]['ClockBaselineCompatible'] = bs_clock_baseline_matches($clock_baseline, $stat, $clock_baseline_identity);
+      $r['status']['devs'][$id]['ClockBaselineEditorReference'] = bs_clock_baseline_editor_reference($clock_baseline, $stat, $clock_baseline_identity);
       $algo = isset($stat["Algo"]) ? $stat["Algo"] : '-';
       $pool_algo_no = null;
       if (isset($dev['EffectivePool']) && (int)$dev['EffectivePool'] >= 0) {
@@ -290,7 +299,7 @@ if($miner_api_ok){
           $r['status']['devs'][$id][$key] = $value;
       }
       if (isset($accepted_rates[$board_id]) &&
-          !bs_accepted_context_matches($accepted_rates[$board_id], $stat, $dev)) {
+          ($idle || !bs_accepted_context_matches($accepted_rates[$board_id], $stat, $dev))) {
           unset($accepted_rates[$board_id]);
       }
       $rate15 = isset($accepted_rates[$board_id]['15m']) ? $accepted_rates[$board_id]['15m'] : array('valid' => false);
@@ -303,9 +312,9 @@ if($miner_api_ok){
       $r['status']['devs'][$id]['AcceptedWorkHashrate']=!empty($rate15['valid']) ? $rate15['ghs'] * 1000.0 : null;
       $r['status']['devs'][$id]['AcceptedWorkHashrate15m']=!empty($rate15['valid']) ? $rate15['ghs'] * 1000.0 : null;
       $r['status']['devs'][$id]['AcceptedWorkHashrate1h']=!empty($rate1h['valid']) ? $rate1h['ghs'] * 1000.0 : null;
-      $r['status']['devs'][$id]['Accepted15mMeasuring']=empty($rate15['valid']);
-      $r['status']['devs'][$id]['Accepted1hMeasuring']=empty($rate1h['valid']);
-      $r['status']['devs'][$id]['Algo']=$algo;
+      $r['status']['devs'][$id]['Accepted15mMeasuring']=!$idle && empty($rate15['valid']);
+      $r['status']['devs'][$id]['Accepted1hMeasuring']=!$idle && empty($rate1h['valid']);
+      $r['status']['devs'][$id]['Algo']=$idle ? 'None' : $algo;
   }
 }
 else{
@@ -333,7 +342,7 @@ else{
       'Chips'          => 0,
       'StartupSuccessCount' => null,
       'Clock'          => 0,
-      'Algo'           => '-',
+      'Algo'           => 'None',
     );
   }
 }

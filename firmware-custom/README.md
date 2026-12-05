@@ -1,9 +1,8 @@
 # BK-B Bridge Firmware V1
 
-The bridge firmware release is **V1**. The controller software release is
-**Blakestream-GaintB V2.2**. This repository contains the current firmware and
-stock rollback image; historical experimental images remain in the original
-development archive.
+This tree builds the **Blakestream-GaintB V2.3** controller software and
+includes the **V1** bridge firmware and stock rollback image. Historical
+experimental images remain in the original development archive.
 
 ## Command Contract
 

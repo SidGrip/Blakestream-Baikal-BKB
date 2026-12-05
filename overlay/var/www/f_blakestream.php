@@ -513,7 +513,7 @@ function clock_sample_profile_matches($sample, $profile_key) {
     return isset($profile['key']) && $profile['key'] === $profile_key;
 }
 
-function clock_aggregate_board($board_id, $samples) {
+function clock_aggregate_board($board_id, $samples, $include_live_rates = true) {
     if ($samples instanceof BSClockHistorySamples) {
         $first = $samples->at(0);
         $latest = $samples->at(count($samples) - 1);
@@ -565,7 +565,7 @@ function clock_aggregate_board($board_id, $samples) {
     $shares = $delta_a + $delta_r;
     // Legacy raw logs are not synchronized measurement evidence. Only display
     // the current reducer windows when this history view is on that context.
-    $current_rates = bs_accepted_rates_by_board();
+    $current_rates = $include_live_rates ? bs_accepted_rates_by_board() : array();
     $current = isset($current_rates[$board_id]) ? $current_rates[$board_id] : array();
     $matching = isset($latest['t']) && abs(time() - $latest['t']) <= 120;
     foreach (array('pid', 'hs', 'ds', 'cg', 're', 'ee', 'xp', 'pi', 'scc', 'ep') as $key) {
@@ -864,69 +864,25 @@ switch ($action) {
         break;
 
     case 'load_pool_history':
-        // Returns aggregated stats per pool over the configured window
-        // (defaults: last 24 hours). Use ?hours=N to override.
+        session_write_close();
         $hours = isset($_GET['hours']) ? max(1, (int)$_GET['hours']) : 24;
         $cutoff = time() - ($hours * 3600);
-        $hist = read_json_file($POOL_HISTORY, array('pools' => array(), 'updated' => 0));
-        $out = array();
-        if (isset($hist['pools']) && is_array($hist['pools'])) {
-            foreach ($hist['pools'] as $key => $pool) {
-                $samples = isset($pool['samples']) ? $pool['samples'] : array();
-                // Filter to the time window
-                $window = array();
-                foreach ($samples as $s) {
-                    if (isset($s['t']) && $s['t'] >= $cutoff) {
-                        $window[] = $s;
-                    }
-                }
-                if (empty($window)) continue;
-                $first = $window[0];
-                $last = end($window);
-                // Sum positive segment-deltas. sgminer's counters reset to 0
-                // on restart, so a single (last - first) goes negative if a
-                // restart happened mid-window. Walk pairwise and only count
-                // forward progress; skip the negative jump at each reset.
-                $delta_a = 0; $delta_r = 0; $delta_da = 0; $delta_dr = 0;
-                $prev = null;
-                foreach ($window as $s) {
-                    if ($prev !== null) {
-                        $da = $s['a']  - $prev['a'];   if ($da > 0) $delta_a  += $da;
-                        $dr = $s['r']  - $prev['r'];   if ($dr > 0) $delta_r  += $dr;
-                        $dda = $s['da'] - $prev['da']; if ($dda > 0) $delta_da += $dda;
-                        $ddr = $s['dr'] - $prev['dr']; if ($ddr > 0) $delta_dr += $ddr;
-                    }
-                    $prev = $s;
-                }
-                $out[] = array(
-                    'id' => $key,
-                    'name' => isset($pool['name']) ? $pool['name'] : $key,
-                    'category' => isset($pool['category']) ? $pool['category'] : '',
-                    'algo' => isset($pool['algo']) ? $pool['algo'] : '',
-                    'url' => isset($pool['url']) ? $pool['url'] : '',
-                    'window_hours' => $hours,
-                    'sample_count' => count($window),
-                    'accepted' => $delta_a,
-                    'rejected' => $delta_r,
-                    'diff_accepted' => $delta_da,
-                    'diff_rejected' => $delta_dr,
-                    'last_status' => isset($last['st']) ? $last['st'] : '',
-                    'last_best' => isset($last['best']) ? $last['best'] : 0,
-                    'first_seen' => $first['t'],
-                    'last_seen' => $last['t'],
-                );
-            }
-        }
-        // Sort by accepted shares descending
-        usort($out, function($a, $b) {
-            return $b['accepted'] - $a['accepted'];
-        });
-        $response = array('pools' => $out, 'window_hours' => $hours, 'updated' => isset($hist['updated']) ? $hist['updated'] : 0);
+        require_once __DIR__ . '/inc/pool-history.php';
+        $response = bs_pool_history_view(read_json_file($POOL_HISTORY, array()), $hours, $cutoff);
         break;
 
     case 'clear_pool_history':
-        $empty = array('pools' => (object) array(), 'updated' => time());
-        if (!write_json_file($POOL_HISTORY, $empty)) {
+        $lock = @fopen('/tmp/blakestream-combined-history.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX | LOCK_NB)) {
+            if (is_resource($lock)) fclose($lock);
+            http_response_code(503);
+            $response = array('error' => 'Pool recorder is busy. Try again shortly.');
+            break;
+        }
+        $empty = array('version' => 2, 'pools' => (object) array(), 'updated' => time());
+        $cleared = write_json_file($POOL_HISTORY, $empty);
+        fclose($lock);
+        if (!$cleared) {
             http_response_code(500);
             $response = array('error' => 'failed to write ' . $POOL_HISTORY);
             break;
@@ -1018,17 +974,11 @@ switch ($action) {
         exit;
 
     case 'clear_clock_history':
-        $empty = array(
-            'version' => 1,
-            'updated' => time(),
-            'step_seconds' => 60,
-            'max_age_seconds' => 7 * 86400,
-            'boards' => array(),
-        );
+        require_once __DIR__ . '/inc/clock-history-stream.php';
         $write_paths = $CLOCK_HISTORY_PERSIST_SD
             ? array($CLOCK_HISTORY_SD_BUFFER, $CLOCK_HISTORY_SD)
             : array($CLOCK_HISTORY_RAM);
-        if (!write_json_files($write_paths, $empty)) {
+        if (!bs_clock_history_clear_all($write_paths, time())) {
             http_response_code(500);
             $response = array('error' => 'failed to write clock history');
             break;

@@ -330,7 +330,119 @@ function bs_clock_history_runs($history, $refs) {
     return $runs;
 }
 
+// The recorder puts version first so old large files can stay on the
+// streaming compatibility path without allocating their complete contents.
+function bs_clock_history_read_runs($path) {
+    $handle = @fopen($path, 'rb');
+    if ($handle === false) return null;
+    try {
+        if (fread($handle, 13) !== '{"version":3,') return null;
+        $raw = stream_get_contents($handle, 1024 * 1024 + 1, 0);
+    } finally {
+        fclose($handle);
+    }
+    $data = strlen($raw) <= 1024 * 1024 ? json_decode($raw, true) : null;
+    if (!is_array($data) || !isset($data['version']) || $data['version'] !== 3 ||
+            !isset($data['runs']) || !is_array($data['runs'])) {
+        throw new RuntimeException('Invalid clock run history');
+    }
+    if (!isset($data['updated']) || !is_int($data['updated']) || count($data['runs']) > 256) {
+        throw new RuntimeException('Invalid clock run metadata');
+    }
+    $data['runs'] = array_values($data['runs']);
+    foreach ($data['runs'] as $run) {
+        if (!isset($run['id'], $run['start_ts'], $run['end_ts'], $run['boards']) ||
+                !is_string($run['id']) || !is_int($run['start_ts']) || !is_int($run['end_ts']) ||
+                !is_array($run['boards']) || count($run['boards']) > 3) {
+            throw new RuntimeException('Invalid clock run');
+        }
+        foreach ($run['boards'] as $row) {
+            if (!isset($row['id'], $row['summary']) || !is_int($row['id']) || !is_array($row['summary'])) {
+                throw new RuntimeException('Invalid clock board summary');
+            }
+            foreach (array('count', 'min_temp', 'max_temp', 'sum_temp', 'sum_mhs',
+                           'accepted_delta', 'rejected_delta', 'hw_delta') as $key) {
+                if (!isset($row['summary'][$key]) || !is_numeric($row['summary'][$key])) {
+                    throw new RuntimeException('Invalid clock board total');
+                }
+            }
+        }
+    }
+    return $data;
+}
+
+function bs_clock_run_board($row) {
+    $summary = $row['summary'];
+    $count = max(1, $summary['count']);
+    // Reuse the existing board column mapping. The run already contains the
+    // accumulated measurements and the rate windows from its last refresh.
+    $sample = $row;
+    foreach (array('summary', 'rate_15m', 'rate_1h') as $key) unset($sample[$key]);
+    $board = clock_aggregate_board($row['id'], array($sample), false);
+    foreach (array('min_temp', 'max_temp', 'accepted_delta', 'rejected_delta', 'hw_delta') as $key) {
+        $board[$key] = $summary[$key];
+    }
+    $board['sample_count'] = $summary['count'];
+    $board['avg_temp'] = round($summary['sum_temp'] / $count, 1);
+    $board['avg_mhs5s'] = round($summary['sum_mhs'] / $count, 1);
+    $shares = $summary['accepted_delta'] + $summary['rejected_delta'];
+    $board['reject_pct'] = $shares ? round($summary['rejected_delta'] * 100 / $shares, 3) : 0;
+    $enabled = !array_key_exists('en', $row) || !empty($row['en']);
+    $board['enabled'] = $enabled;
+    foreach (array('15m', '1h') as $window) {
+        $rate = $enabled && isset($row['rate_' . $window]) ? $row['rate_' . $window] : null;
+        $board['accepted_' . $window] = $rate === null ? null : $rate * 1000.0;
+        $board['accepted_' . $window . '_measuring'] = $enabled && $rate === null;
+    }
+    return $board;
+}
+
+function bs_clock_run_view($data, $hours, $cutoff, $storage, $path) {
+    $view = array('runs' => array(), 'window_hours' => $hours, 'step_seconds' => 600,
+        'updated' => $data['updated'], 'storage' => $storage, 'read_path' => $path);
+    for ($i = count($data['runs']) - 1; $i >= 0; $i--) {
+        $run = $data['runs'][$i];
+        if ($run['end_ts'] < $cutoff || empty($run['boards'])) continue;
+        $profile_row = $run['boards'][0];
+        foreach ($run['boards'] as $candidate) {
+            if (!array_key_exists('en', $candidate) || !empty($candidate['en'])) {
+                $profile_row = $candidate;
+                break;
+            }
+        }
+        $profile = clock_sample_profile($profile_row);
+        $run['run_key'] = $run['id'];
+        $run['profile_key'] = $profile['key'];
+        foreach (array('clock', 'experimental', 'recover', 'cutoff', 'fan', 'fan_mode') as $key) {
+            $run[$key] = $profile[$key];
+        }
+        $run['active'] = $i === count($data['runs']) - 1;
+        $run['duration_seconds'] = max(0, $run['end_ts'] - $run['start_ts']);
+        $run['sample_count'] = 0;
+        foreach ($run['boards'] as $bid => $row) {
+            $run['boards'][$bid] = bs_clock_run_board($row);
+            $run['boards'][$bid]['first_seen'] = $run['start_ts'];
+            $run['sample_count'] += $row['summary']['count'];
+        }
+        unset($run['clocks']);
+        $view['runs'][] = $run;
+    }
+    return $view;
+}
+
 function bs_clock_history_emit($path, $hours, $cutoff, $storage) {
+    try {
+        $runs = bs_clock_history_read_runs($path);
+        if ($runs !== null) {
+            echo bs_clock_history_json(bs_clock_run_view($runs, $hours, $cutoff, $storage, $path));
+            return;
+        }
+    } catch (RuntimeException $e) {
+        error_log('clock-history: ' . $e->getMessage());
+        http_response_code(500);
+        echo '{"ok":false,"error":"Clock history could not be read"}';
+        return;
+    }
     $history = new BSClockHistory($path, $cutoff);
     $step = max(1, (int)$history->field('step_seconds', 60));
     $updated = (int)$history->field('updated', 0);
@@ -586,11 +698,35 @@ function bs_clock_history_replace($paths, $writer, $unchanged, $renamer = 'renam
     return $success;
 }
 
+function bs_clock_run_clear($data, $paths, $start, $end, $run_key, $now) {
+    $removed = 0;
+    $last = count($data['runs']) - 1;
+    $kept = array();
+    foreach ($data['runs'] as $i => $run) {
+        // Run IDs identify a particular occurrence of a clock configuration.
+        if ($i < $last && $run['id'] === $run_key && $run['start_ts'] === $start &&
+                $run['end_ts'] === $end) {
+            $removed += count($run['boards']);
+        } else {
+            $kept[] = $run;
+        }
+    }
+    if (!$removed) return array('ok' => true, 'removed_samples' => 0);
+    $data['runs'] = $kept;
+    $data['updated'] = $now;
+    $ok = bs_clock_history_replace($paths, function($out) use ($data) {
+        bs_clock_history_write($out, bs_clock_history_json($data));
+    }, function() { return true; });
+    return $ok ? array('ok' => true, 'removed_samples' => $removed) : false;
+}
+
 function bs_clock_history_clear($path, $paths, $start, $end, $profile_key, $run_key, $now) {
     $lock = @fopen('/tmp/blakestream-combined-history.lock', 'c');
     if ($lock === false) return false;
     if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return false; }
     try {
+        $runs = bs_clock_history_read_runs($path);
+        if ($runs !== null) return bs_clock_run_clear($runs, $paths, $start, $end, $run_key, $now);
         $history = new BSClockHistory($path, $run_key === '' ? null : $start, $end);
         if (!$history->valid) return false;
         $targets = $run_key === '' ? array() : bs_clock_history_target_times($history, $run_key);
@@ -602,6 +738,22 @@ function bs_clock_history_clear($path, $paths, $start, $end, $profile_key, $run_
     } catch (RuntimeException $e) {
         error_log('clock-history: ' . $e->getMessage());
         return false;
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
+}
+
+
+function bs_clock_history_clear_all($paths, $now) {
+    $lock = @fopen('/tmp/blakestream-combined-history.lock', 'c');
+    if ($lock === false) return false;
+    if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return false; }
+    try {
+        $empty = array('version' => 3, 'step_seconds' => 600, 'updated' => $now, 'runs' => array());
+        return bs_clock_history_replace($paths, function($out) use ($empty) {
+            bs_clock_history_write($out, bs_clock_history_json($empty));
+        }, function() { return true; });
     } finally {
         flock($lock, LOCK_UN);
         fclose($lock);

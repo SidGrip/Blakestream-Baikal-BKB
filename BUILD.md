@@ -1,7 +1,7 @@
-# Building Blakestream-GaintB V2.2
+# Building Blakestream-GaintB V2.3
 
-The public release is V2.2. Bridge firmware v1 is the experimental STM32
-clock patch shipped inside that release, not a separate product version.
+This tree builds the V2.3 controller image. The image includes the optional
+STM32 V1 bridge firmware.
 Architecture, what the bridge echo does and does not prove, and the hardware
 checks that are still open are in [TECHNICAL-GUIDE.md](TECHNICAL-GUIDE.md).
 Day-to-day tests are in [QA.md](QA.md). The sgminer checkout and ARM build are
@@ -31,8 +31,8 @@ instead of being skipped. See [QA.md](QA.md).
 | Path | Role |
 | --- | --- |
 | `overlay/` | Files copied over the factory rootfs. The image build uses this tree as it is. |
-| `sgminer-build/sgminer.patched` and `overlay/opt/scripta/bin/sgminer` | Reference ARMv7 host binary, sha256 `a42166a885922776533ac8a9051104e8758489dbecd791a8cb297840b7c97a4a`. This build includes the restricted B-group API verbs from patches 0036–0037. Do not replace it with a local rebuild unless you are publishing a new binary. |
-| `sgminer-build/patches/` | 36 numbered patches, `0001`–`0002` and `0004`–`0037`, on upstream `3cde8deca53f83ac65bc685b988166bd17930753`. `patches/rejected/0003` is not applied. |
+| `sgminer-build/sgminer.patched` and `overlay/opt/scripta/bin/sgminer` | Reference ARMv7 host binary, sha256 `f2689c80285511497083584af3e9898187aec6793c92052629565d771e7faa89`. This build includes patches 0036–0038 (restricted B-group API verbs and active-board global clock fallback). Do not replace it with a local rebuild unless you are publishing a new binary. |
+| `sgminer-build/patches/` | 37 numbered patches, `0001`–`0002` and `0004`–`0038`, on upstream `3cde8deca53f83ac65bc685b988166bd17930753`. `patches/rejected/0003` is not applied. |
 | `sgminer-build/vendor/sgminer-baikal.bundle` | Complete pinned upstream source and original history, restored offline after SHA-256 verification. No upstream GitHub checkout is required. |
 | `firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin` | Reference v1 image, sha256 `d2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a`. |
 | `overlay/opt/scripta/firmware/stock.bin` | Included stock rollback image, also usable as the bridge build input. Identity is in `firmware-custom/STOCK-BRIDGE.txt`. |
@@ -97,7 +97,7 @@ An existing input with a mismatched size or hash is not overwritten. Override
 mount points with `BKB_MNT_BOOT`, `BKB_MNT_ROOT`, and `BKB_MNT_RW`. Image output defaults to
 `build/` and can be moved with `BKB_IMAGE_OUT`.
 
-The output is `Blakestream-GaintB-v2.2.img`, its `.img.xz` compressed copy,
+The output is `Blakestream-GaintB-v2.3.img`, its `.img.xz` compressed copy,
 and a `.sha256` file for each. Checksum entries contain filenames, not paths
 on the build machine. Verify with `sha256sum -c` inside the output directory.
 The repacker refuses an existing output and uses `.img.partial` until the
@@ -169,6 +169,7 @@ are preserved.
 | 0035 | Consistent clock-index API and configuration names; numeric values and wire behavior unchanged. |
 | 0036 | Removes the root miner API's arbitrary-path `save` command from dispatch. |
 | 0037 | Replaces generic loopback `ascset` access with exact trace and 20–100% fan verbs. |
+| 0038 | Falls back to per-board `dest=0` global clock application for active boards when 1–2 boards are idle, preserving `dest=1` when all 3 boards are active. |
 
 `apply-patches.sh` is the command that applies them. Do not hand-merge the
 series into one diff.

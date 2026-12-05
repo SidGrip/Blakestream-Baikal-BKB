@@ -2,7 +2,7 @@
 const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm');
 const source = fs.readFileSync(path.join(__dirname, '../overlay/var/www/ng/controllers.js'), 'utf8');
 const start = source.indexOf('  var bsViewDefaults =');
-const body = source.slice(start, source.indexOf('  // Settings', start));
+const body = source.slice(start, source.indexOf('\n  // Settings', start));
 function createViews(storage = {}, login = 'login-one', blocked = false) {
   const events = {}, scope = {
     $on(name, callback) { events[name] = callback; },
@@ -37,9 +37,15 @@ if (require.main === module) {
   refreshed.$on('bsViewTabsReset', () => reset++);
   refreshed.bsObserveMinerSession('boot:101:300');
   assert.equal(reset, 1);
-  assert.equal(refreshed.bsViewTab('miner'), 'pools');
+  assert.equal(refreshed.bsViewTab('miner'), 'clocks', 'clock save restart keeps Clocks & Fan selected');
+  assert.equal(createViews(storage).bsViewTab('miner'), 'clocks', 'reload after restart keeps Clocks & Fan');
   assert.equal(refreshed.bsViewTab('settings'), 'scripta');
   refreshed.bsRememberViewTab('miner', 'sgminer');
+  refreshed.bsRememberViewTab('dev', 'firmware');
+  refreshed.bsObserveMinerSession('boot:102:400');
+  assert.equal(refreshed.bsViewTab('miner'), 'sgminer', 'advanced settings stay open after a restart');
+  assert.equal(refreshed.bsViewTab('dev'), 'firmware', 'bridge job restart keeps Firmware selected');
+  assert.equal(createViews(storage).bsViewTab('dev'), 'firmware', 'dashboard reload keeps Firmware selected');
   assert.equal(createViews(storage, 'new-login').bsViewTab('miner'), 'pools');
   const blocked = createViews({}, 'login-one', true);
   blocked.bsRememberViewTab('miner', 'clocks');

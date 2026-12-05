@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 05-repack.sh — Build the output Blakestream-GaintB-v2.2.img by:
+# 05-repack.sh — Build the output Blakestream-GaintB-v2.3.img by:
 #   1. Copying the original .img to build/
 #   2. Mounting the copy's rootfs partition read-write via loop device
 #   3. rsync'ing firmware-modified/rootfs/ over the mounted rootfs
@@ -19,7 +19,7 @@ fi
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_IMG="${BKB_FACTORY_IMG:-${HERE}/firmware-original/PiZero_GB_180105_V1.0.img}"
 OUT_DIR="${BKB_IMAGE_OUT:-${HERE}/build}"
-OUT_IMG="${OUT_DIR}/Blakestream-GaintB-v2.2.img"
+OUT_IMG="${OUT_DIR}/Blakestream-GaintB-v2.3.img"
 PARTIAL_IMG="${OUT_IMG}.partial"
 ROOTFS_SRC="${HERE}/firmware-modified/rootfs"
 MNT="${BKB_MNT_RW:-/mnt/baikal-rw}"

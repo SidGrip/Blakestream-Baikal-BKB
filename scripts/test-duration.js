@@ -24,3 +24,14 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../overlay/var/www/ng/f
   [NaN, 'loading'], [Infinity, 'loading'], ['invalid', 'loading']
 ].forEach(([input, expected]) => assert.strictEqual(filters.duration(input), expected, String(input)));
 console.log('PASS duration boundaries and long controller uptimes');
+
+const pool = 'stratum+tcp://www.at1.blakecoin.com:3334';
+assert.strictEqual(filters.cleanPoolUrl('http://quota:2;' + pool, true), 'at1.blakecoin.com:3334');
+assert.strictEqual(filters.cleanPoolUrl('http://quota:2;' + pool), pool);
+assert.strictEqual(filters.cleanPoolUrl('quota:1;STRATUM+TCP://[::1]:3334', true), '[::1]:3334');
+assert.strictEqual(filters.cleanPoolUrl('stratum+tcp://pool.mainsite.com:3334', true), 'pool.mainsite.com:3334');
+assert.strictEqual(filters.cleanPoolUrl('stratum+tcp://www2.mainsite.com:3334', true), 'www2.mainsite.com:3334');
+assert.strictEqual(filters.cleanPoolUrl('WWW.mainsite.com:3334', true), 'mainsite.com:3334');
+assert.strictEqual(filters.cleanPoolUrl('pool.example:3334', true), 'pool.example:3334');
+assert.strictEqual(filters.cleanPoolUrl(null, true), null);
+console.log('PASS compact pool address and full overlay preserve host and port');

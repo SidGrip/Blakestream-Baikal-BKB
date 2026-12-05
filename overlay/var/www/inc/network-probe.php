@@ -54,19 +54,22 @@ function bs_probe_endpoints_from_saved($saved) {
             $hp = bs_probe_parse_endpoint(isset($pool['url']) ? $pool['url'] : '');
             if ($hp === null) continue;
             $name = isset($pool['name']) && is_string($pool['name']) ? trim($pool['name']) : '';
-            if ($name === '') $name = $hp['host'];
             $key = bs_probe_endpoint_key($hp['host'], $hp['port']);
             if (isset($index_by_key[$key])) {
                 $i = $index_by_key[$key];
-                if (!in_array($name, $out[$i]['names'], true)) $out[$i]['names'][] = $name;
-                $out[$i]['name'] = implode(', ', $out[$i]['names']);
+                $out[$i]['profile_count']++;
+                if ($out[$i]['name'] === '' && $name !== '') $out[$i]['name'] = $name;
                 continue;
             }
             $index_by_key[$key] = count($out);
             $out[] = array('index' => count($out), 'key' => $key, 'name' => $name,
-                'names' => array($name), 'host' => $hp['host'], 'port' => $hp['port']);
+                'profile_count' => 1, 'host' => $hp['host'], 'port' => $hp['port']);
         }
     }
+    foreach ($out as &$endpoint) {
+        if ($endpoint['name'] === '') $endpoint['name'] = $endpoint['host'];
+    }
+    unset($endpoint);
     return $out;
 }
 

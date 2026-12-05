@@ -139,7 +139,7 @@ if (isset($argv[1]) && $argv[1] === '--worker') {
     session_id('clock-test-' . getmypid());
     $token = str_repeat('c', 64);
     session_start(); $_SESSION['_logged_'] = $cfg['auth']; $_SESSION['web_csrf'] = $token; session_write_close();
-    $mutation = $cfg['action'] === 'clear_clock_run';
+    $mutation = in_array($cfg['action'], array('clear_clock_run', 'clear_clock_history'), true);
     $_SERVER['REQUEST_METHOD'] = $mutation ? 'POST' : 'GET';
     $_SERVER['HTTP_HOST'] = 'miner.test';
     if ($mutation) $_SERVER['HTTP_X_BKB_CSRF'] = $token;
@@ -403,3 +403,77 @@ flock($lock, LOCK_UN); fclose($lock);
 clock_expect(hash_file('sha256', $a) === $before, 'busy lock never writes');
 echo "PASS staging, rollback, generation guards, atomic-file commits, recorder/second-clear lock\n";
 echo "PASS clock history endpoint regressions\n";
+
+$board = clock_row($now - 120, 400, 120);
+$board['id'] = 0;
+$board['summary'] = array('count' => 3, 'min_temp' => 35, 'max_temp' => 45,
+    'sum_temp' => 120.0, 'sum_mhs' => 180000.0, 'accepted_delta' => 60,
+    'rejected_delta' => 2, 'hw_delta' => 1);
+$board['rate_15m'] = 60;
+$old = array('id' => 'clock-first', 'start_ts' => $now - 7200,
+    'end_ts' => $now - 60, 'boards' => array($board));
+$new = $old;
+$new['id'] = 'clock-second';
+$new['start_ts'] = $old['end_ts'];
+$new['end_ts'] = $now;
+$new['boards'][0]['t'] = $now;
+$new['boards'][0]['scc'] = 27;
+$new['boards'][0]['pi'] = 27;
+$new['boards'][0]['xp'] = 1;
+$doc = array('version' => 3, 'step_seconds' => 600, 'updated' => $now,
+    'runs' => array($old, $new));
+foreach (array(false, true) as $sd) {
+    clock_install(json_encode($doc), $sd);
+    $view = json_decode(clock_worker(array('hours' => 1))['body'], true);
+    clock_expect(count($view['runs']) === 2 && $view['runs'][0]['active'] &&
+        !$view['runs'][1]['active'], 'one-hour window includes runs that started earlier');
+    $frozen = $view['runs'][1]['boards'][0];
+    clock_expect($frozen['accepted_delta'] === 60 && $frozen['avg_temp'] === 40 &&
+        $frozen['accepted_15m'] === 60000 && count($frozen['samples']) === 1,
+        'closed run preserves telemetry totals and rate snapshot');
+    $clear = array('action' => 'clear_clock_run', 'payload' => array(
+        'start_ts' => $new['start_ts'], 'end_ts' => $new['end_ts'], 'run_key' => $new['id']));
+    clock_expect(json_decode(clock_worker($clear)['body'], true)['removed_samples'] === 0,
+        'active run cannot be selectively cleared');
+    $clear['payload'] = array('start_ts' => $old['start_ts'], 'end_ts' => $old['end_ts'],
+        'run_key' => $old['id']);
+    clock_expect(json_decode(clock_worker($clear)['body'], true)['removed_samples'] === 1,
+        'clear removes only the selected occurrence');
+    $view = json_decode(clock_worker()['body'], true);
+    clock_expect(count($view['runs']) === 1 && $view['runs'][0]['run_key'] === $new['id'],
+        'other run survives');
+    $cleared = clock_worker(array('action' => 'clear_clock_history'));
+    clock_expect(json_decode($cleared['body'], true)['ok'], 'clear all new history');
+    clock_expect(json_decode(clock_worker()['body'], true)['runs'] === array(), 'cleared history empty');
+}
+
+$idle_board = $board;
+$idle_board['id'] = 2;
+$idle_board['en'] = 0;
+$idle_board['cv'] = 0;
+$idle_board['scc'] = 0;
+$idle_board['rate_15m'] = null;
+$idle_board['rate_1h'] = null;
+$active_measuring = $board;
+$active_measuring['id'] = 0;
+$active_measuring['en'] = 1;
+$active_measuring['rate_15m'] = null;
+$active_measuring['rate_1h'] = null;
+$idle_doc = array('version' => 3, 'step_seconds' => 600, 'updated' => $now,
+    'runs' => array(array('id' => 'clock-idle', 'start_ts' => $now - 600,
+        'end_ts' => $now, 'boards' => array($active_measuring, $idle_board))));
+clock_install(json_encode($idle_doc), false);
+$idle_view = json_decode(clock_worker(array('hours' => 1))['body'], true);
+clock_expect(count($idle_view['runs']) === 1 && count($idle_view['runs'][0]['boards']) === 2, 'idle run loads cleanly');
+$b0 = $idle_view['runs'][0]['boards'][0];
+$b2 = $idle_view['runs'][0]['boards'][1];
+clock_expect($b0['enabled'] === true && $b0['accepted_15m_measuring'] === true && $b0['accepted_1h_measuring'] === true,
+    'active board without rate stays measuring');
+clock_expect($b2['enabled'] === false && $b2['accepted_15m'] === null && $b2['accepted_1h'] === null &&
+    $b2['accepted_15m_measuring'] === false && $b2['accepted_1h_measuring'] === false,
+    'idle board does not show measuring in clock history');
+$tpl = file_get_contents(__DIR__ . '/../overlay/var/www/partials/clock-history.html');
+clock_expect(strpos($tpl, '!b.accepted_15m_measuring && b.accepted_15m!=null') !== false &&
+    strpos($tpl, '!b.accepted_1h_measuring && b.accepted_1h!=null') !== false,
+    'clock-history template renders dash for idle board null rates');
+echo "PASS event history endpoint, frozen summaries, overlapping windows and clears\n";

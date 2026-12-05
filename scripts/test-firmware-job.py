@@ -200,10 +200,10 @@ fw_job_recovery_hold() { touch recovery-held finished; }
                         durable_dir.index('_fsync_dir(path)'))
         self.assertLess(durable_dir.index('_fsync_dir(path)'),
                         durable_dir.index('_fsync_dir(parent)'))
-        upload = flasher[flasher.index('def dfu_upload_verified(out):'):
+        upload = flasher[flasher.index('def dfu_upload_verified('):
                          flasher.index('\ndef readback_md5')]
         self.assertLess(upload.index('ensure_durable_root_dir(parent)'),
-                        upload.index('dfu_upload(first)'))
+                        upload.index('dfu_upload(first, abort_path)'))
 
     def test_explicit_recovery_environment_records_preexisting_state(self):
         flasher = (ROOT / 'overlay/opt/scripta/firmware/dfu_flash.py').read_text()
@@ -213,6 +213,16 @@ fw_job_recovery_hold() { touch recovery-held finished; }
         self.assertIn("if recovery_env in ('0', '1'):", selection)
         self.assertIn("recovery_mode = (recovery_env == '1')", selection)
         self.assertIn('else:\n        recovery_mode = recovery_required_present()', selection)
+
+    def test_clear_recovery_failure_exits_9_before_flash_ok(self):
+        flasher = (ROOT / 'overlay/opt/scripta/firmware/dfu_flash.py').read_text()
+        body = flasher[flasher.index('def do_flash('):flasher.index('\nUSAGE =')]
+        try_part, finally_part = body.split('\n    finally:\n', 1)
+        self.assertIn('clear_recovery_required()', try_part)
+        self.assertNotIn('clear_recovery_required()', finally_part)
+        self.assertLess(try_part.index('clear_recovery_required()'),
+                        try_part.index('FLASH OK + VERIFIED:'))
+        self.assertIn('rc = 9', try_part[try_part.index('clear_recovery_required()'):])
 
     def test_legacy_synchronous_verbs_are_denied(self):
         for args in (('verify',), ('revert', '--confirm'), ('flash-custom', '--confirm')):

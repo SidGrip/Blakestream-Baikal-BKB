@@ -1,4 +1,4 @@
-# Blakestream-GaintB v2.2
+# Blakestream-GaintB v2.3
 
 Custom Orange Pi controller software for the **Baikal BK-B Multi (Giant B)**,
 with per-board pool routing, same-algorithm failover, adjustable Index controls,
@@ -6,10 +6,10 @@ accepted-work monitoring, and a light/dark Scripta dashboard.
 
 Website: [Blakestream](https://blakestream.io/)
 
-**[Download Blakestream-GaintB-v2.2.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.2/Blakestream-GaintB-v2.2.img.xz)**
+**[Download Blakestream-GaintB-v2.3.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.3/Blakestream-GaintB-v2.3.img.xz)**
 
-Controller release **V2.2** and optional STM32 bridge firmware **V1** have
-separate version numbers. Writing the SD image does not flash the bridge.
+This tree builds controller **V2.3**. The optional STM32 bridge firmware is
+**V1**. Writing the SD image does not flash the bridge.
 The image starts without configured pools; add your own pool and worker.
 
 - [Installation](#install)
@@ -71,13 +71,13 @@ must not be reused as measured results for other algorithms.
 
 ### 1. Download
 
-Direct download: **[Blakestream-GaintB-v2.2.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.2/Blakestream-GaintB-v2.2.img.xz)**.
+Direct download: **[Blakestream-GaintB-v2.3.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.3/Blakestream-GaintB-v2.3.img.xz)**.
 
 Before flashing, compare the file's SHA-256 with the
-[checksum supplied with the v2.2 release](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.2/Blakestream-GaintB-v2.2.img.xz.sha256):
+[checksum supplied with the v2.3 release](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.3/Blakestream-GaintB-v2.3.img.xz.sha256):
 
 ```bash
-sha256sum Blakestream-GaintB-v2.2.img.xz
+sha256sum Blakestream-GaintB-v2.3.img.xz
 ```
 
 Computing a hash alone does not verify the file; compare it with the expected
@@ -90,7 +90,7 @@ You need an SD card of **at least 8 GB** and a card reader.
 **Option A — [BalenaEtcher](https://etcher.balena.io/) / [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (graphical)**
 
 - In Etcher, choose **Flash from file**, select
-  `Blakestream-GaintB-v2.2.img.xz`, select the SD card, then **Flash**.
+  `Blakestream-GaintB-v2.3.img.xz`, select the SD card, then **Flash**.
 - In Raspberry Pi Imager, choose **Use Custom**, select the downloaded image,
   select the SD card, and write it. Skip Raspberry Pi OS customization; configure
   the BK-B through its own dashboard after boot.
@@ -104,8 +104,8 @@ Identify the SD card with `lsblk` and unmount its mounted partitions first.
 not a partition path, before running it.**
 
 ```bash
-xz -dk Blakestream-GaintB-v2.2.img.xz
-sudo dd if=Blakestream-GaintB-v2.2.img of=/dev/sdX bs=4M status=progress conv=fsync
+xz -dk Blakestream-GaintB-v2.3.img.xz
+sudo dd if=Blakestream-GaintB-v2.3.img of=/dev/sdX bs=4M status=progress conv=fsync
 sync
 ```
 
@@ -211,9 +211,10 @@ Dark mode is the first-visit default; a saved light-mode choice is retained.
 The icon beside Logout identifies the miner's default-route connection as
 Ethernet or Wi-Fi; it is not an Internet or pool-health test.
 
-**History:** Pool History, Failover History, and Clock History retain their
-separate views. Graph interval and point-count controls are under Settings >
-Scripta.
+**History:** Clock History starts a new run when a board’s clock changes.
+The current run refreshes telemetry every 10 minutes. Previous runs keep their
+last saved values. Pool History and Failover History have separate views.
+Graph interval and point-count controls are under Settings > Scripta.
 
 **Network:** Settings > Network shows the current mode, address/prefix, gateway,
 and DNS. Dynamic (DHCP) is the initial choice without a saved profile; a router

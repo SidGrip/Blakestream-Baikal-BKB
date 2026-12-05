@@ -4,11 +4,40 @@ import sys
 
 if os.path.isfile('/etc/bkb-firmware-qa-container'):
     import __builtin__
+    import errno
     import json
     import time
 
     original_open = __builtin__.open
     original_sleep = time.sleep
+    original_unlink = os.unlink
+    original_fsync = os.fsync
+    recovery_unlinked = [False]
+
+    def fixture_unlink(path):
+        if path == '/var/lib/blakestream-firstboot/firmware-recovery-required':
+            recovery_unlinked[0] = True
+        return original_unlink(path)
+
+    def fixture_fsync(fd):
+        if recovery_unlinked[0]:
+            try:
+                target = os.readlink('/proc/self/fd/%d' % fd)
+            except OSError:
+                target = ''
+            if target == '/var/lib/blakestream-firstboot':
+                try:
+                    with original_open('/run/qa-hardware/control.json', 'r') as ctl_f:
+                        ctl = json.load(ctl_f)
+                except Exception:
+                    ctl = {}
+                if ctl.get('fault_clear_fsync_once'):
+                    ctl['fault_clear_fsync_once'] = False
+                    with original_open('/run/qa-hardware/control.json', 'w') as ctl_f:
+                        json.dump(ctl, ctl_f)
+                    recovery_unlinked[0] = False
+                    raise OSError(errno.EIO, 'injected recovery-clear dir fsync failure')
+        return original_fsync(fd)
 
     class GPIOFile(object):
         def __init__(self, handle, pin, node):
@@ -38,3 +67,5 @@ if os.path.isfile('/etc/bkb-firmware-qa-container'):
 
     __builtin__.open = fixture_open
     time.sleep = fixture_sleep
+    os.unlink = fixture_unlink
+    os.fsync = fixture_fsync

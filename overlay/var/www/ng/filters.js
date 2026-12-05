@@ -41,14 +41,14 @@ angular.module('Scripta.filters', [])
  *   "http://stratum+tcp://...:3334"                       -> "stratum+tcp://...:3334"
  */
 .filter('cleanPoolUrl', function() {
-  return function(url) {
+  return function(url, compact) {
     if (!url) return url;
     var s = url;
     // Strip leading http:// (sgminer adds this when it doesn't recognize the scheme)
     s = s.replace(/^https?:\/\//, '');
     // Strip leading quota:N; that we put in the URL prefix to set load-balance weight
     s = s.replace(/^quota:\d+;/, '');
-    return s;
+    return compact ? s.replace(/^stratum\+tcp:\/\//i, '').replace(/^www\./i, '') : s;
   };
 })
 

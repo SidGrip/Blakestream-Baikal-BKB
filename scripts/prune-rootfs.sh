@@ -271,7 +271,8 @@ for dir in opt/scripta/var run/blakestream; do
         -o -name 'measured-rates*.lock' -o -name 'accepted-work-rates.json' \
         -o -name 'network-events.log' -o -name 'system-events.log' \
         -o -name 'cooling-events.log' -o -name 'lighttpd-error.log' \
-        -o -name 'diagnostic-log-state.json' -o -name 'diagnostic-logs.lock' \) \
+        -o -name 'diagnostic-log-state.json' -o -name 'diagnostic-logs.lock' \
+        -o -name 'clock-history*.json' -o -name '.clock-history-*' \) \
         -print -delete
 done
 

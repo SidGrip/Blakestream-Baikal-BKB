@@ -110,6 +110,11 @@ function bs_fan_request_settings($old, $new, $now = null) {
   return $new;
 }
 
+function bs_valid_timezone($timezone) {
+  return is_string($timezone) && $timezone !== '' &&
+    in_array($timezone, timezone_identifiers_list(DateTimeZone::ALL_WITH_BC), true);
+}
+
 if (!defined('BKB_SETTINGS_LIB_ONLY')) {
 bs_secure_session_start();
 
@@ -225,6 +230,11 @@ elseif ($settingsAction === 'settings') {
     foreach ($newdata as $key => $value) {
       $r['data'][$key]=$value;
     }
+    if (array_key_exists('userTimezone', $r['data']) && !bs_valid_timezone($r['data']['userTimezone'])) {
+      $savedTz = isset($oldSettings['userTimezone']) && bs_valid_timezone($oldSettings['userTimezone'])
+        ? $oldSettings['userTimezone'] : 'UTC';
+      $r['data']['userTimezone'] = $savedTz;
+    }
     $r['data'] = bs_fan_request_settings($oldSettings, bs_normalize_fan_settings($r['data']));
     $savedLogTarget = isset($oldSettings['userDevLogTarget']) && is_string($oldSettings['userDevLogTarget'])
       ? strtoupper($oldSettings['userDevLogTarget']) : '';
@@ -266,7 +276,7 @@ elseif ($settingsAction === 'settings') {
   }
 
   if(isset($r['data']['userTimezone'])){
-    date_default_timezone_set($r['data']['userTimezone']);
+    date_default_timezone_set(bs_valid_timezone($r['data']['userTimezone']) ? $r['data']['userTimezone'] : 'UTC');
     $r['data']['date'] = date('Y-m-d H:i:s');
   }
 }
@@ -395,17 +405,22 @@ elseif ($settingsAction === 'options') {
 // date_default_timezone_set and Intl.DateTimeFormat on the JS side.
 elseif ($settingsAction === 'timezone') {
   $timezone = json_decode($settingsPayload);
-  ini_set( 'date.timezone', $timezone );
-  putenv('TZ=' . $timezone);
-  date_default_timezone_set($timezone);
-  $settings = json_decode(@file_get_contents($configScripta), true);
-  if (!is_array($settings)) $settings = array();
-  $settings['userTimezone'] = $timezone;
-  if (!write_config_file($configScripta, json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
-    $r['info'][]=array('type' => 'error', 'text' => 'Timezone save failed: ' . $configScripta);
+  if (!bs_valid_timezone($timezone)) {
+    http_response_code(400);
+    $r['info'][]=array('type' => 'error', 'text' => 'Invalid timezone');
   } else {
-    $r['data']['date'] = date('Y-m-d H:i:s');
-    $r['info'][]=array('type' => 'info', 'text' => 'Timezone is '.$timezone );
+    ini_set( 'date.timezone', $timezone );
+    putenv('TZ=' . $timezone);
+    date_default_timezone_set($timezone);
+    $settings = json_decode(@file_get_contents($configScripta), true);
+    if (!is_array($settings)) $settings = array();
+    $settings['userTimezone'] = $timezone;
+    if (!write_config_file($configScripta, json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
+      $r['info'][]=array('type' => 'error', 'text' => 'Timezone save failed: ' . $configScripta);
+    } else {
+      $r['data']['date'] = date('Y-m-d H:i:s');
+      $r['info'][]=array('type' => 'info', 'text' => 'Timezone is '.$timezone );
+    }
   }
 }
 

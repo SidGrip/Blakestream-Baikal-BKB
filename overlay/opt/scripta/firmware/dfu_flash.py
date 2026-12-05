@@ -73,7 +73,7 @@ def quiet_call(argv, env=None):
     except OSError:
         return 127
 
-def enter_dfu():
+def enter_dfu(abort_path=None):
     print "Putting the bridge chip into update (DFU) mode..."
     cfg_output()
     w('PA18', 'data', 0)                                  # BOOT0 -> bootloader (inverted)
@@ -81,6 +81,7 @@ def enter_dfu():
     time.sleep(1.0)
     reset_usb("STM32F407")
     for i in range(12):
+        check_read_abort(abort_path)
         time.sleep(1)
         if lsusb_has("df11"):
             print "  Update mode ready (%ds)." % (i + 1); return True
@@ -295,7 +296,41 @@ def restore_gpio():
     finally:
         cfg_restore()
 
-def dfu_upload(out):
+class ReadAborted(Exception):
+    pass
+
+
+def check_read_abort(abort_path):
+    if abort_path and os.path.isfile(abort_path):
+        raise ReadAborted()
+
+
+def run_dfu_upload(argv, null, abort_path):
+    if not abort_path:
+        return subprocess.call(argv, stdout=null, stderr=subprocess.STDOUT)
+    check_read_abort(abort_path)
+    transfer = Popen(argv, stdout=null, stderr=subprocess.STDOUT)
+    try:
+        while transfer.poll() is None:
+            check_read_abort(abort_path)
+            time.sleep(0.2)
+        check_read_abort(abort_path)
+        return transfer.returncode
+    finally:
+        if transfer.poll() is None:
+            try: transfer.terminate()
+            except OSError: pass
+            for unused in range(5):
+                if transfer.poll() is not None:
+                    break
+                time.sleep(0.2)
+            if transfer.poll() is None:
+                try: transfer.kill()
+                except OSError: pass
+            transfer.wait()
+
+
+def dfu_upload(out, abort_path=None):
     print("Reading the chip (1 MB)...")
     ensure_dir_for(out)
     if not secure_output_parent(out) or os.path.islink(out):
@@ -308,9 +343,8 @@ def dfu_upload(out):
         staging = tempfile.mkdtemp(prefix='.dfu-upload-', dir=os.path.dirname(os.path.abspath(out)))
         uploaded = os.path.join(staging, 'flash.bin')
         with open(os.devnull, 'wb') as null:
-            rc = subprocess.call(['dfu-util', '-a', '0', '-d', DFU, '-U', uploaded,
-                                  '-s', FLASH_ADDR + ':' + FLASH_LEN],
-                                 stdout=null, stderr=subprocess.STDOUT)
+            rc = run_dfu_upload(['dfu-util', '-a', '0', '-d', DFU, '-U', uploaded,
+                                 '-s', FLASH_ADDR + ':' + FLASH_LEN], null, abort_path)
         if rc != 0:
             print("  Read FAILED (dfu-util rc=%d)." % rc)
             return False
@@ -348,7 +382,7 @@ def dfu_download(img):
                              stderr=subprocess.STDOUT)
     return rc == 0
 
-def dfu_upload_verified(out):
+def dfu_upload_verified(out, abort_path=None):
     """Read the chip twice and require byte-identical, sane results before the
     backup is trusted. A flaky/partial read therefore fails SAFE (caller aborts
     rather than writing with a bad rollback source). The previous published
@@ -368,9 +402,9 @@ def dfu_upload_verified(out):
     os.close(fd1); os.close(fd2)
     published = False
     try:
-        if not dfu_upload(first):
+        if not dfu_upload(first, abort_path):
             return (False, 'first read failed')
-        if not dfu_upload(second):
+        if not dfu_upload(second, abort_path):
             return (False, 'second read failed')
         if md5(first) != md5(second):
             return (False, 'two reads disagree (unstable read)')
@@ -387,6 +421,7 @@ def dfu_upload_verified(out):
             os.fsync(fd)
         finally:
             os.close(fd)
+        check_read_abort(abort_path)
         os.rename(first, out)
         published = True
         _fsync_dir(parent)
@@ -432,16 +467,39 @@ def rollback_to(backup, fail_rc):
     return 9
 
 def do_backup(out):
+    abort_path = os.environ.get('BKB_VERIFY_ABORT')
+    completing = os.environ.get('BKB_VERIFY_CLEANUP')
     ensure_dir_for(out)
-    stop_miner()
+    paused = False
+    entering_dfu = False
+    rc = 130
     try:
-        if not enter_dfu():
-            return 2
-        ok, why = dfu_upload_verified(out)
-        print "Chip read %s (%s)." % ("complete" if ok else "FAILED", why)
-        return 0 if ok else 3
+        check_read_abort(abort_path)
+        paused = True
+        stop_miner()
+        check_read_abort(abort_path)
+        entering_dfu = True
+        if not enter_dfu(abort_path):
+            rc = 2
+        else:
+            ok, why = dfu_upload_verified(out, abort_path)
+            print "Chip read %s (%s)." % ("complete" if ok else "FAILED", why)
+            rc = 0 if ok else 3
+    except ReadAborted:
+        print "Bridge read canceled. No firmware was written."
     finally:
-        exit_dfu(); start_miner()
+        if completing:
+            try:
+                fd = os.open(completing, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                os.close(fd)
+                os.chmod(completing, 0o644)
+            except IOError:
+                print "WARN: could not record read cleanup state."
+        normal = exit_dfu() if entering_dfu else True
+        running = start_miner() if paused else True
+    if rc == 130 and (not normal or not running):
+        return 131
+    return rc
 
 def do_verify(img, expect_md5=None):
     ok, why = validate_image(img, expect_md5=expect_md5, label='compare image')
@@ -519,41 +577,53 @@ def do_flash(img, confirm, expect_md5=None):
             print "Could not durably publish the firmware recovery hold; refusing to write."
             return 9
         write_started = True
+        verified_safe = False
+        verified_md5 = None
+        rc = 9
         if not dfu_download(img):
             if rollback_available:
                 print "Write failed — rolling back to the safety backup..."
                 rc = rollback_to(PREFLASH_BACKUP, 5)
-                safe_to_boot = (rc != 9)
-                return rc
-            print "Write failed and no verified rollback image is available."
-            return 9
-        print "Verifying the written firmware (reading it back)..."
-        got = readback_md5(rb, tries=3)
-        if got is None:
-            if rollback_available:
-                print "Could not read the chip back — rolling back to the safety backup..."
-                rc = rollback_to(PREFLASH_BACKUP, 6)
-                safe_to_boot = (rc != 9)
-                return rc
-            print "Could not verify the target and no verified rollback image is available."
-            return 9
-        if got != want:
-            if rollback_available:
-                print "Verification mismatch (got %s, expected %s) — rolling back..." % (got, want)
-                rc = rollback_to(PREFLASH_BACKUP, 7)
-                safe_to_boot = (rc != 9)
-                return rc
-            print "Verification mismatch (got %s, expected %s); no verified rollback image is available." % (got, want)
-            return 9
-        safe_to_boot = True
-        print "FLASH OK + VERIFIED: flash contents match the target (md5 %s)." % got
-        return 0
+                verified_safe = (rc != 9)
+            else:
+                print "Write failed and no verified rollback image is available."
+                rc = 9
+        else:
+            print "Verifying the written firmware (reading it back)..."
+            got = readback_md5(rb, tries=3)
+            if got is None:
+                if rollback_available:
+                    print "Could not read the chip back — rolling back to the safety backup..."
+                    rc = rollback_to(PREFLASH_BACKUP, 6)
+                    verified_safe = (rc != 9)
+                else:
+                    print "Could not verify the target and no verified rollback image is available."
+                    rc = 9
+            elif got != want:
+                if rollback_available:
+                    print "Verification mismatch (got %s, expected %s) — rolling back..." % (got, want)
+                    rc = rollback_to(PREFLASH_BACKUP, 7)
+                    verified_safe = (rc != 9)
+                else:
+                    print "Verification mismatch (got %s, expected %s); no verified rollback image is available." % (got, want)
+                    rc = 9
+            else:
+                verified_safe = True
+                verified_md5 = got
+                rc = 0
+        if write_started and verified_safe:
+            if clear_recovery_required():
+                safe_to_boot = True
+                if verified_md5 is not None:
+                    print "FLASH OK + VERIFIED: flash contents match the target (md5 %s)." % verified_md5
+            else:
+                print "Could not durably clear the firmware recovery hold."
+                safe_to_boot = False
+                rc = 9
+        return rc
     finally:
         try: os.remove(rb)
         except OSError: pass
-        if write_started and safe_to_boot and not clear_recovery_required():
-            print "Could not durably clear the firmware recovery hold."
-            safe_to_boot = False
         if safe_to_boot:
             exit_dfu(); start_miner()
         else:

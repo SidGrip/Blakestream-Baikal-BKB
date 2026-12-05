@@ -1,0 +1,46 @@
+--- a/driver-baikalu.c
++++ b/driver-baikalu.c
+@@ -1823,16 +1823,20 @@
+ 
+     for (i = 0; i < info->miner_count; i++) {
+         active[i] = baikal_clock_miner_active(info, i);
+-        if (!active[i] || !info->miners[i].clock_ready)
+-            return;
+-        active_count++;
++        if (active[i]) {
++            if (!info->miners[i].clock_ready)
++                return;
++            active_count++;
++        }
+     }
+-    if (info->miner_count != 3 || active_count != info->miner_count)
++    if (active_count == 0)
+         return;
+ 
+     clock_code = baikal_clock_command_code((uint16_t)info->clock);
+     expected_clock = baikal_bridge_echo_from_command_code(clock_code);
+-    bridge_global = opt_baikal_bridge_global;
++    bridge_global = opt_baikal_bridge_global &&
++                    info->miner_count == 3 &&
++                    active_count == info->miner_count;
+     mutex_lock(&info->clock_lock);
+     if (!info->global_clock_pending || info->global_clock_inflight ||
+             baikal_diag_load_u32(&info->clock_generation) != generation) {
+@@ -1862,6 +1866,8 @@
+             ack[i] = global_ack;
+     } else {
+         for (i = 0; i < info->miner_count; i++) {
++            if (!active[i])
++                continue;
+             ack[i] = baikal_setoption_for_miner_locked(
+                 baikal, i, (uint16_t)info->clock,
+                 to_baikal_algorithm(baikal->algorithm.type),
+@@ -1872,6 +1878,8 @@
+     }
+     for (i = 0; i < info->miner_count; i++) {
+         struct miner_info *miner;
++        if (!active[i])
++            continue;
+         miner = &info->miners[i];
+         readback[i] = baikal_getinfo_for_miner_locked(baikal, i);
+         echo_match[i] = readback[i] && expected_clock > 0 &&

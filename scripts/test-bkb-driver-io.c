@@ -617,6 +617,148 @@ static void check_global_clock_rejection(struct cgpu_info *cg)
     pthread_mutex_destroy(&info->clock_lock);
 }
 
+static void check_global_clock_partial_active_boards(struct cgpu_info *cg)
+{
+    struct baikal_info *info = cg->device_data;
+    struct cgpu_info boards[3];
+    struct thr_info threads[3], *thread_ptrs[3];
+    uint8_t data[] = {22, 145, 7, 240, 64, 64, 145};
+    int i, before;
+
+    memset(boards, 0, sizeof(boards));
+    memset(threads, 0, sizeof(threads));
+    assert(pthread_mutex_init(&info->clock_lock, NULL) == 0);
+    info->clock_mode_global = true;
+    info->experimental_clock_index = false;
+    opt_baikal_experimental_clock_index = false;
+    opt_baikal_bridge_global = true;
+    info->miner_count = 3;
+    info->clock = 400;
+    info->clock_generation = 0;
+    info->clock_verified_generation = 0;
+    info->global_clock_pending = false;
+    info->global_clock_inflight = false;
+    for (i = 0; i < 3; i++) {
+        boards[i] = *cg;
+        boards[i].miner_id = i;
+        boards[i].deven = (i == 2) ? DEV_DISABLED : DEV_ENABLED;
+        boards[i].primary_pool_no = (i == 2) ? -1 : 0;
+        boards[i].effective_pool_no = (i == 2) ? -1 : 0;
+        threads[i].cgpu = &boards[i];
+        thread_ptrs[i] = &threads[i];
+        info->miners[i].thr_id = i;
+        info->miners[i].working = true;
+        info->miners[i].clock_ready = (i != 2);
+        info->miners[i].clock_generation = 0;
+        info->miners[i].sent_clock_code = 0;
+        info->miners[i].command_verified = false;
+        info->miners[i].diag.attempted_clock_code = -1;
+    }
+    mining_thr = thread_ptrs;
+    mining_threads = 3;
+
+    /* With Board 2 idle (DEV_DISABLED), global mode falls back to per-board
+     * dest=0 for active Boards 0 and 1 instead of stalling forever. */
+    baikal_queue_global_clock_generation(info);
+    assert(info->global_clock_pending);
+    assert(info->clock_generation == 1);
+
+    /* If an active board is not clock_ready yet, do not send prematurely. */
+    info->miners[1].clock_ready = false;
+    before = writes;
+    baikal_apply_global_clock_generation(cg);
+    assert(writes == before);
+    assert(info->global_clock_pending);
+    info->miners[1].clock_ready = true;
+
+    capture_tx = 1;
+    captured_tx_n = 0;
+    script_n = script_i = 0;
+    for (i = 0; i < 2; i++) {
+        make_reply_dest(i, BAIKAL_SET_OPTION, 1, 1, NULL, 0);
+        push_reply();
+    }
+    for (i = 0; i < 2; i++) {
+        data[5] = i == 0 ? 56 : 64;
+        make_reply_dest(i, BAIKAL_GET_INFO, 0, 1, data, sizeof(data));
+        push_reply();
+    }
+    baikal_apply_global_clock_generation(cg);
+    assert(script_n == 0);
+    assert(!info->global_clock_pending);
+    assert(!info->global_clock_inflight);
+    assert(info->clock_verified_generation == 1);
+    assert(captured_tx_n == 4);
+    assert(tx_byte(0, 1) == 0 && tx_byte(0, 2) == BAIKAL_SET_OPTION && tx_byte(0, 4) == 0 && tx_byte(0, 6) == 30);
+    assert(tx_byte(1, 1) == 1 && tx_byte(1, 2) == BAIKAL_SET_OPTION && tx_byte(1, 4) == 0 && tx_byte(1, 6) == 30);
+    assert(tx_byte(2, 1) == 0 && tx_byte(2, 2) == BAIKAL_GET_INFO);
+    assert(tx_byte(3, 1) == 1 && tx_byte(3, 2) == BAIKAL_GET_INFO);
+    for (i = 0; i < 2; i++) {
+        assert(info->miners[i].command_verified);
+        assert(info->miners[i].sent_clock_code == 30);
+        assert(info->miners[i].clock_generation == 1);
+        assert(info->miners[i].diag.attempted_clock_code == 30);
+    }
+    assert(!info->miners[2].command_verified);
+    assert(info->miners[2].sent_clock_code == 0);
+    assert(info->miners[2].clock_generation == 0);
+    assert(info->miners[2].diag.attempted_clock_code == -1);
+
+    /* Once Board 2 becomes enabled and ready, the next generation uses
+     * bridge-global dest=1 across all three boards. */
+    boards[2].deven = DEV_ENABLED;
+    boards[2].primary_pool_no = 0;
+    boards[2].effective_pool_no = 0;
+    info->miners[2].clock_ready = true;
+    baikal_queue_global_clock_generation(info);
+    assert(info->clock_generation == 2);
+    captured_tx_n = 0;
+    script_n = script_i = 0;
+    make_reply_dest(0, BAIKAL_SET_OPTION, 1, 1, NULL, 0);
+    push_reply();
+    for (i = 0; i < 3; i++) {
+        data[5] = i == 0 ? 56 : 64;
+        make_reply_dest(i, BAIKAL_GET_INFO, 0, 1, data, sizeof(data));
+        push_reply();
+    }
+    baikal_apply_global_clock_generation(cg);
+    assert(script_n == 0);
+    assert(!info->global_clock_pending);
+    assert(info->clock_verified_generation == 2);
+    assert(captured_tx_n == 4);
+    assert(tx_byte(0, 1) == 0 && tx_byte(0, 2) == BAIKAL_SET_OPTION && tx_byte(0, 4) == 1 && tx_byte(0, 6) == 30);
+    for (i = 0; i < 3; i++) {
+        assert(info->miners[i].command_verified);
+        assert(info->miners[i].sent_clock_code == 30);
+        assert(info->miners[i].clock_generation == 2);
+    }
+
+    /* A disabled board and an enabled board without a route must not
+     * participate in the next clock generation for the remaining board. */
+    boards[0].deven = DEV_DISABLED;
+    boards[1].effective_pool_no = -1;
+    baikal_queue_global_clock_generation(info);
+    captured_tx_n = 0;
+    script_n = script_i = 0;
+    make_reply_dest(2, BAIKAL_SET_OPTION, 1, 1, NULL, 0);
+    push_reply();
+    make_reply_dest(2, BAIKAL_GET_INFO, 0, 1, data, sizeof(data));
+    push_reply();
+    baikal_apply_global_clock_generation(cg);
+    assert(script_n == 0 && captured_tx_n == 2);
+    assert(tx_byte(0, 1) == 2 && tx_byte(0, 2) == BAIKAL_SET_OPTION && tx_byte(0, 4) == 0);
+    assert(tx_byte(1, 1) == 2 && tx_byte(1, 2) == BAIKAL_GET_INFO);
+    assert(!info->global_clock_pending && info->clock_verified_generation == 3);
+    assert(info->miners[0].clock_generation == 2 && info->miners[1].clock_generation == 2);
+    assert(info->miners[2].clock_generation == 3 && info->miners[2].command_verified);
+
+    capture_tx = 0;
+    opt_baikal_bridge_global = false;
+    mining_thr = NULL;
+    mining_threads = 0;
+    pthread_mutex_destroy(&info->clock_lock);
+}
+
 int main(void)
 {
     struct baikal_info info;
@@ -734,6 +876,7 @@ int main(void)
     check_snapshots(&cg);
     check_experimental_clock_index(&cg);
     check_global_clock_rejection(&cg);
+    check_global_clock_partial_active_boards(&cg);
     baikal_diag_trace_free(&info.trace);
     pthread_mutex_destroy(&info.diag_sample_lock);
     pthread_mutex_destroy(&info.diag_lock);

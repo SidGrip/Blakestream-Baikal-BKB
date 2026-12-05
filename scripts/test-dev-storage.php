@@ -10,7 +10,11 @@ function load_section($start, $end) {
 }
 eval(load_section('function dev_recorder_specs()', 'function recorder_file_status('));
 eval(load_section('function normalize_log_target(', 'function sgminer_log_paths_for_target('));
+eval(load_section('function hashrate_history_target(', 'function persist_history_target('));
 expect(sgminer_log_target(array()) === 'RAM', 'missing sgminer destination defaults to RAM');
+expect(hashrate_history_target(array()) === 'RAM', 'missing hashrate destination defaults to RAM');
+expect(hashrate_history_target(array('userChartsSaveTo' => 'SD')) === 'SD', 'explicit SD hashrate destination preserved');
+expect(hashrate_history_target(array('userChartsSaveTo' => 'invalid')) === 'RAM', 'invalid hashrate destination defaults to RAM');
 foreach (array(false, true) as $dev) {
     expect(sgminer_log_target(array('userDev' => $dev, 'userDevLogTarget' => 'SD')) === 'SD', 'SD choice independent of visibility');
 }

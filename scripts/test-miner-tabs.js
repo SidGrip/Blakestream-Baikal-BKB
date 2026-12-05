@@ -16,7 +16,10 @@ const window = {localStorage: {
   setItem: (key, value) => { storage[key] = value; }
 }};
 function controller(browser) {
-  const scope = Object.assign(createViews(storage), {status: {}});
+  const scope = Object.assign(createViews(storage), {
+    status: {},
+    bsDefaultPartialClockMode() { assert.equal(this.bsMinerTab, 'clocks'); }
+  });
   vm.runInNewContext(body, {$scope: scope, $window: browser});
   return scope;
 }
@@ -42,6 +45,13 @@ storage.bsMinerTab = 'clocks';
 assert.equal(controller(window).bsMinerTab, 'sgminer', 'entering Miner remembers its tab');
 storage.bsMinerTab = 'invalid';
 assert.equal(controller(window).bsMinerTab, 'sgminer', 'legacy local storage does not override session tabs');
+const restarted = controller(window);
+restarted.bsObserveMinerSession('boot:1:100');
+restarted.bsSelectMinerTab('clocks');
+restarted.bsObserveMinerSession(null);
+restarted.bsObserveMinerSession('boot:2:200');
+assert.equal(restarted.bsMinerTab, 'clocks', 'restart status must not switch the mounted tab');
+assert.equal(controller(window).bsMinerTab, 'clocks', 'browser refresh reopens Clocks & Fan');
 const unavailable = controller({get localStorage() { throw Error('storage blocked'); }});
 unavailable.bsSelectMinerTab('clocks');
 assert.equal(unavailable.bsMinerTab, 'clocks');

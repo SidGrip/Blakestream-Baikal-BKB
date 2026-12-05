@@ -180,6 +180,33 @@ assert(clockCell && !clockCell[0].includes('data-tip='));
 assert(!clockCell[0].includes(' title='), 'clock values have no native tooltip');
 assert(history.includes('Index {{b.requested_clock_index}}'));
 assert(history.includes('ng-if="!b.experimental"'));
+assert(history.includes('ng-bind="bsClockRunLabel(run)"'));
+assert(!history.includes('Experimental Index'));
+
+var runScope = {status: {clockBaseline: {source: 'lab-example', algorithm: 'blake256r8', rows: [
+  {clock_index: 27, estimated_mhz: 379.3},
+  {clock_index: 28, estimated_mhz: 393.4}
+]}}};
+var labelStart = source.indexOf('  $scope.bsClockRunLabel =');
+var labelEnd = source.indexOf('  var bsScheduleClockHistoryRefresh =', labelStart);
+assert(labelStart >= 0 && labelEnd > labelStart);
+vm.runInNewContext(source.slice(labelStart, labelEnd), {
+  $scope: runScope, angular: {isArray: Array.isArray}
+});
+var board0 = {id: 0, experimental: true, sent_clock_index: 28, requested_clock_index: 27,
+  command_verified: true, configured_clock: 400, reported_clock: 480};
+var board1 = {id: 1, experimental: true, requested_clock_index: 27};
+var defaultBoard = {id: 2, configured_clock: 400, reported_clock: 480};
+assert.strictEqual(runScope.bsClockRunLabel({boards: [board0, board0]}), 'Index 28 | 393 MHz');
+assert.strictEqual(runScope.bsClockRunLabel({boards: [board0, board1, defaultBoard]}),
+  'B0 Index 28 | 393 MHz · B1 Index 27 | 379 MHz · B2 Index 30 | 400 MHz');
+assert.strictEqual(runScope.bsClockRunLabel({boards: [defaultBoard]}), 'Index 30 | 400 MHz');
+assert.strictEqual(runScope.bsClockRunLabel({boards: [board0, Object.assign({}, board1, {enabled:false})]}),
+  'B0 Index 28 | 393 MHz · B1 —');
+assert.strictEqual(runScope.bsClockRunLabel({clock: 400}), 'Index 30 | 400 MHz');
+runScope.status = {};
+assert.strictEqual(runScope.bsClockRunLabel({boards: [board0]}), 'Index 28',
+  'a missing estimate must not substitute the configured or reported MHz');
 
 for (var index = 8; index <= 32; index++) {
   assert.strictEqual(scope.bsNominalFromClockIndex(index), index === 30 ? 400 : null);
@@ -320,6 +347,13 @@ assert.strictEqual(display.bsDeviceClockText({ExperimentalClock:true,SentClockIn
 });
 assert.strictEqual(display.bsDeviceClockText({ExperimentalClock:true,SentClockIndex:0,EstimatedClockMHz:210}), '\u2014');
 assert.strictEqual(display.bsDeviceClockText({Clock:0}), '\u2014');
+for (const view of ['clock', 'clock_index']) {
+  display.bsDeviceClockView = view;
+  assert.strictEqual(display.bsDeviceClockText({Enabled:'N', Clock:400, SentClockIndex:30}), '\u2014');
+  assert.strictEqual(display.bsDeviceClockText({Enabled:'Y', EffectivePool:-1, Clock:400, SentClockIndex:30}), '\u2014');
+  assert.strictEqual(display.bsDeviceClockText({Enabled:'Y', EffectivePool:0, Clock:400, SentClockIndex:30}),
+    view === 'clock' ? '400MHz' : '30');
+}
 storedView = 'invalid';
 assert.strictEqual(statusScope(storage).bsDeviceClockView, 'clock');
 var denied = statusScope({getItem:function() { throw Error('denied'); },setItem:function() { throw Error('denied'); }});
@@ -333,22 +367,22 @@ scope.bsStatusReceivedAt = Date.now();
 scope.bsClockMode = 'global';
 scope.bsGlobalClockIndex.index = 32;
 scope.bsLinkedClockChanged('global', 'clock_index');
-assert.strictEqual(scope.bsClockMHzText('global'), '~440');
-assert.strictEqual(scope.bsClockGHsText('global', true), '~198.0');
-assert.strictEqual(scope.bsClockGHsText('global', false), '~66.0');
-assert.strictEqual(scope.bsClockGHsText(0, false), '~66.0', 'shared example applies to other boards');
+assert.strictEqual(scope.bsClockMHzText('global'), '440');
+assert.strictEqual(scope.bsClockGHsText('global', true), '198.0');
+assert.strictEqual(scope.bsClockGHsText('global', false), '66.0');
+assert.strictEqual(scope.bsClockGHsText(0, false), '66.0', 'shared example applies to other boards');
 assert.strictEqual(scope.bsClockIndexTrialState(0), 'Untested on this board');
 assert.strictEqual(scope.bsClockIndexTrialState(1), 'Preliminary board data');
 var previewRows = scope.bsClockPreview([32, 32, 32], true).split('<br>');
 assert(!previewRows[0].includes('untested on this board'));
 assert(!previewRows[1].includes('untested on this board'), 'confirmation omits board qualification labels');
 assert(!previewRows[2].includes('untested on this board'));
-assert(previewRows[0].includes('Index <b>32</b> ~66.0 GH/s lab estimate / ~440 MHz'), 'compact estimated-rate preview');
+assert(previewRows[0].includes('Index <b>32</b> 66.0 GH/s lab estimate / 440 MHz est.'), 'compact estimated-rate preview');
 assert(!/unverified|confirmed|experimental/.test(previewRows.join('')), 'qualification detail is not repeated in each board row');
 scope.status.clockBaseline.rows[1].estimated_mhz = null;
-assert(scope.bsClockPreview([32, 32, 32], true).includes('~66.0 GH/s lab estimate / MHz unmapped'), 'missing MHz is not invented');
+assert(scope.bsClockPreview([32, 32, 32], true).includes('66.0 GH/s lab estimate / MHz unmapped'), 'missing MHz is not invented');
 scope.status.clockBaseline.rows[1].estimated_mhz = 440;
-assert(scope.bsClockPreview([30, 30, 30], false).includes('~60.0 GH/s lab estimate / 400 MHz'), 'stock anchor remains nominal 400');
+assert(scope.bsClockPreview([30, 30, 30], false).includes('60.0 GH/s lab estimate / 400 MHz'), 'stock anchor remains nominal 400');
 var guide = fs.readFileSync(path.join(root, 'TECHNICAL-GUIDE.md'), 'utf8');
 assert(guide.includes('not a measured all-board result'), 'global extrapolation stays documented');
 assert(guide.includes('`measured_boards`') && guide.includes('`board_windows`') && guide.includes('`hw_errors`'), 'baseline provenance stays documented');
@@ -356,12 +390,16 @@ assert(guide.includes('The **Est. MHz** readout is unverified'), 'frequency cave
 var clockState = scope.bsClockSettingsState(), writeCount = writes.length;
 scope.status.clockBaseline.rows[1].estimated_mhz = 430;
 scope.status.clockBaseline.rows[1].ghs = 64;
-assert.strictEqual(scope.bsClockMHzText('global'), '~430');
+assert.strictEqual(scope.bsClockMHzText('global'), '430');
 assert.strictEqual(scope.bsClockSettingsState(), clockState, 'estimate updates never dirty saved clocks');
 assert.strictEqual(writes.length, writeCount, 'display helpers never write settings');
 scope.status.devs[0].ClockBaselineCompatible = false;
 assert.strictEqual(scope.bsClockGHsText('global', true), 'Unavailable', 'no partial global total');
-assert.strictEqual(scope.bsClockGHsText(1, false), '~64.0');
+scope.status.devs[0].ClockBaselineEditorReference = true;
+assert.strictEqual(scope.bsClockGHsText('global', true), '192.0', 'development reference supports the Global preview');
+assert.strictEqual(scope.bsClockMHzText(0), '430', 'development reference supports the board MHz preview');
+scope.status.devs[0].ClockBaselineEditorReference = false;
+assert.strictEqual(scope.bsClockGHsText(1, false), '64.0');
 scope.bsClockMode = 'individual';
 scope.bsBoardClockIndex = {board0: 30, board1: 32, board2: 16};
 assert.strictEqual(scope.bsClockMHzText(0), '400', 'nominal stock anchor survives missing baseline');
@@ -375,16 +413,40 @@ scope.assignments = {
   '2': {primary: 'primary', failover: null}
 };
 scope.savedPools = {categories: [{pools: [{id: 'primary', algo: 'blake256r8'}]}]};
-assert.strictEqual(scope.bsClockMHzText(1), '~430', 'saved algorithm supports a static lab reference without fresh telemetry');
+assert.strictEqual(scope.bsClockMHzText(1), '430', 'saved algorithm supports a static lab reference without fresh telemetry');
 scope.status.minerUp = false;
 scope.status.devs = [];
 scope.bsClockMode = 'global';
 scope.bsGlobalClockIndex.index = 32;
-assert.strictEqual(scope.bsClockGHsText('global', true), '~192.0', 'baseline survives an API outage');
+assert.strictEqual(scope.bsClockGHsText('global', true), '192.0', 'baseline survives an API outage');
 assert.strictEqual(scope.bsClockCommandState(1), 'Command unavailable', 'reference does not invent a sent command');
 scope.assignments['1'].primary = null;
-assert.strictEqual(scope.bsClockGHsText('global', true), 'Unavailable', 'no global estimate for an unassigned board');
-assert.strictEqual(scope.bsClockGHsText(1, false), 'Unavailable', 'failover alone does not enable a board');
+assert.strictEqual(scope.bsClockGHsText('global', true), '128.0', 'global total includes only assigned boards');
+assert.strictEqual(scope.bsClockGHsText(1, false), '\u2014', 'failover alone does not enable a board');
+assert.strictEqual(scope.bsClockMHzText(1), '\u2014', 'an idle board has no estimated clock');
+assert.strictEqual(scope.bsClockCommandState(1), 'Idle');
+assert(scope.bsClockPreview([32, 30, 32], true).includes('Board 1: Idle'));
+scope.bsMinerTab = 'clocks';
+scope.bsCaptureClockSettingsBaseline();
+var idleDraft = scope.bsBoardClockIndex.board1;
+scope.bsDefaultPartialClockMode();
+assert.strictEqual(scope.bsClockMode, 'individual');
+assert.strictEqual(scope.bsBoardClockIndex.board0, 32);
+assert.strictEqual(scope.bsBoardClockIndex.board2, 32);
+assert.strictEqual(scope.bsBoardClockIndex.board1, idleDraft);
+assert.strictEqual(scope.bsClockSettingsChanged(), false, 'defaulting the view does not dirty clock settings');
+assert.strictEqual(writes.length, writeCount, 'selecting the default view makes no writes');
+scope.bsBoardClockIndex.board0 = 30;
+scope.bsDefaultPartialClockMode();
+assert.strictEqual(scope.bsBoardClockIndex.board0, 30, 'a live update leaves the current edit alone');
+scope.bsBoardClockIndex.board1 = null;
+assert.strictEqual(scope.bsClockIndexValues()[1], scope.bsSavedBoardClockIndex(1),
+  'an incomplete draft for an idle board cannot block an active board save');
+scope.bsBoardClockIndex.board1 = idleDraft;
+scope.bsDefaultClock('individual');
+assert.strictEqual(scope.bsBoardClockIndex.board1, idleDraft, 'individual default preserves the idle board setting');
+scope.bsMinerTab = 'pools';
+scope.bsClockMode = 'global';
 scope.assignments['1'].primary = 'primary';
 scope.savedPools.categories[0].pools[0].algo = 'x11';
 assert.strictEqual(scope.bsClockGHsText('global', true), 'Unavailable', 'no estimate for an unsupported saved algorithm');

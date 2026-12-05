@@ -1,6 +1,6 @@
-# Blakestream-GaintB V2.2 technical guide
+# Blakestream-GaintB V2.3 technical guide
 
-V2.2 is the controller release: the Orange Pi image, sgminer host, and web UI.
+V2.3 covers the Orange Pi controller image, sgminer host, and web UI.
 Bridge firmware V1 is the first release of the STM32 patch for clock
 commands. It is not a second product version. A bridge echo, a synthetic
 hashrate, or a successful `SET_OPTION` ACK does not prove that an ASIC PLL
@@ -328,14 +328,16 @@ an additional Unsaved settings label. Board qualification sublines are omitted;
 measurement provenance and limitations remain in this guide and the baseline
 data, not in estimate tooltips.
 Changing Index refreshes those labels locally; only confirming Save Clock Settings
-applies the requested index. Global previews the same value on each board;
-Individual keeps separate values. Invalid or blank Index inputs cannot be applied.
+applies the requested index. Global previews the same value on each active board.
+With a mix of idle and active boards, Clocks & Fan opens in Individual mode.
+Idle board controls are disabled, and their estimates appear as dashes. Global
+totals use only active boards. Invalid or blank active Index inputs cannot be applied.
 There is no Normal/Custom selector. Estimates are not reverse-mapped into clock
 commands: noisy, non-monotonic rates do not define an unambiguous MHz/GH/s input.
 
 Each heading has a compact **Default** button. It selects that scope and stages
 Index 30 / 400 MHz, without saving, resetting the other scope's draft, or
-changing temperature/fan settings. The individual button resets all three board
+changing temperature/fan settings. The individual button resets active board
 drafts. Scope switches and Default clicks never send clock commands by themselves.
 The backend experimental option is enabled automatically for non-default indices
 and removed when the selected values are all 30; firmware identity and confirmation
@@ -400,7 +402,10 @@ history or live accepted-work measurements. A 56/64 startup count remains
 When live telemetry is absent or stale,
 the editor can still show the published lab reference for a saved pool using
 the baseline algorithm. It does not claim a live rate or confirmed command.
-Incompatible live data and unsupported saved algorithms remain unavailable.
+The known development V1 bridge can also preview the release lab reference in
+Clocks & Fan when the driver, algorithm and chip count match. The live Estimate
+column still requires a compatible measurement context. Unsupported saved
+algorithms and other incompatible live configurations show no estimate.
 These display-only values do not dirty, save or apply
 clock settings, and updating the baseline does not reinterpret saved profiles.
 
@@ -747,10 +752,11 @@ restores clock keys and preserves unrelated user changes; a restore failure is
 reported, not silently declared successful. Keep the private backup available.
 
 On detect, global mode sends one thermal `SET_OPTION` with clock code 0, then
-queues a clock generation for every active board. The generation runs only
-when three boards are present and each one is ready. It retries a limited
-number of times. Individual mode sends that board's clock during detect
-instead of the code-0 placeholder.
+queues a clock generation for every active board. The generation runs once every
+active board is ready, using bridge-global (`dest=1`) when all three boards are
+active and compatible per-board (`dest=0`) for active boards when one or two
+boards are idle/disabled. It retries a limited number of times. Individual mode
+sends that board's clock during detect instead of the code-0 placeholder.
 
 Two transports exist inside global mode:
 
@@ -1251,20 +1257,16 @@ metadata and sample offsets, then streams samples from small decoded batches. Bo
 the same open file so an atomic recorder update cannot mix generations.
 Hour, day and week responses retain their model samples, accepted-work samples,
 null gaps and pool labels without decoding the entire week into PHP arrays.
-Clock History similarly keeps compact sample references for sorting and run
-grouping, decoding bounded batches when aggregating or emitting each board.
-Selective clears share the scheduled collector's lock, stage all destinations,
-and retain rollback copies until replacement succeeds. Invalid source data or
-a detected concurrent replacement makes a selective clear fail without
-overwriting the source. Read-only history requests release the session lock
-before processing so other tabs in the same login can continue polling.
-Clock and board-diagnostics collection share sample field names and repeated
-strings in memory, then encode samples in batches of 128 through `history_json.py`.
-Board diagnostics also packs its retained per-sample counter maps. This avoids
-retaining large dictionaries and a second complete encoded history during each
-save. The JSON schemas, individual samples, seven-day clock history, 18-hour
-board-diagnostics history and storage selections are unchanged. Failed writes
-leave the previous file intact. The diagnostics collector caches its Python 2
+Clock History keeps a bounded list of clock runs. Each run stores the latest
+telemetry and accumulated totals per board. The old sample files still use
+bounded batches when viewed through the legacy endpoint. Selective clears
+share the scheduled collector's lock, stage all destinations, and retain
+rollback copies until replacement succeeds. Invalid source data or concurrent
+replacement makes a selective clear fail. History reads release the session
+lock so other tabs can keep polling.
+The separate board-diagnostics collector packs its retained counter maps and
+writes samples in batches through `history_json.py`. Its 18-hour retention
+and format are unchanged. Failed writes leave the previous file intact. The diagnostics collector caches its Python 2
 monotonic-clock binding to `librt.so.1`, without spawning library-discovery tools;
 `/proc/uptime` remains the fallback. Automatic package updates and independent
 fan, temperature and network rollback checks are not disabled or deferred.
@@ -1295,7 +1297,22 @@ discarded. This is still an estimate, not a guarantee that an allocation will
 succeed. Controller uptime comes from `/proc/uptime`; days do not wrap and
 hours are displayed within a day.
 
+### Pool History
+
+The recorder saves five-minute pool samples and hourly totals in the selected
+RAM or SD file. The 1h, 24h, and 7d views reuse the totals for completed hours
+and read individual samples where the window cuts through an hour. Share
+totals still skip counter decreases at miner restarts. The first recorder run
+after upgrading converts the existing samples in place with an atomic write.
+
 ### Clock-history logs
+
+The recorder checks confirmed clocks each minute and opens a run when the
+clock indices change. Every 10 minutes it replaces the active run’s latest
+telemetry and updates its totals. Previous runs retain their final telemetry.
+The selected RAM or SD target holds up to 256 runs for seven days. When
+upgrading, the original minute samples are archived unchanged on the selected
+target and can be downloaded in Dev Tools.
 
 Dev Tools > Logs defaults clock-history files to a readable UTC timeline. Each
 record identifies the board, mode, requested override, sent clock index, command

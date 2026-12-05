@@ -16,7 +16,7 @@ if ($bsCsrf === '') {
 <html lang="en" ng-app="Scripta">
 <head>
     <meta charset="utf-8">
-    <title>Blakestream-GaintB v2.2</title>
+    <title>Blakestream-GaintB v2.3</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Blakestream miner controller">
     <meta name="author" content="Blakestream">
@@ -32,7 +32,7 @@ if ($bsCsrf === '') {
     <link href="css/theme.css" rel="stylesheet">
     <link href="css/alertify.css" rel="stylesheet">
     <link href='css/css.css' rel="stylesheet" type='text/css'>
-    <link href="css/blakestream-dark.css?v=collector-wait-1" rel="stylesheet">
+    <link href="css/blakestream-dark.css?v=pool-text-1" rel="stylesheet">
     <script src="js/blakestream-theme.js?v=wifi-ui-1"></script>
     <script src="js/blakestream-tooltips.js?v=20260930-clock-compact"></script>
 </head>
@@ -136,7 +136,9 @@ if ($bsCsrf === '') {
         &nbsp;-&nbsp;
         <span class="bs-tip" data-tip="{{bsSysStats.mem_used_mb}}M used of {{bsSysStats.mem_total_mb}}M total">Mem {{bsSysStats.mem_pct}}%</span>
         </span>
-        <a href='http://www.lateralfactory.com/scripta/' target='_blank' rel='noopener noreferrer'>Scripta</a> by <a href='http://www.lateralfactory.com' target='_blank' rel='noopener noreferrer'>Lateral Factory</a>, modified by Baikal Miner, rebranded as <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.2</a> &mdash; GPLv3
+        <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.3</a>
+        &middot; Based on Baikal&rsquo;s fork of <a href='http://www.lateralfactory.com/' target='_blank' rel='noopener noreferrer'>Lateral Factory</a>&rsquo;s <a href='http://www.lateralfactory.com/scripta/' target='_blank' rel='noopener noreferrer'>Scripta</a>
+        &middot; GPLv3
         </p>
     </div>
 </footer>
@@ -157,19 +159,19 @@ if ($bsCsrf === '') {
 <script src="js/app.min.js">
 </script>
 
-<script src="ng/app.js?v=https-terminal-1">
+<script src="ng/app.js?v=pool-address-1">
 </script>
 <script src="ng/services.js?v=20260518-clock-diagnostics">
 </script>
 <script src="ng/dev-activity.js?v=clock-index-1">
 </script>
-<script src="ng/controllers.js?v=pool-catalog-status-1">
+<script src="ng/controllers.js?v=idle-clock-1">
 </script>
 <script src="ng/network-settings.js?v=20260930-ui-backup"></script>
 <script src="ng/wifi-settings.js?v=wifi-password-2"></script>
-<script src="ng/filters.js?v=20260518-clock-diagnostics">
+<script src="ng/filters.js?v=pool-address-1">
 </script>
-<script src="ng/directives.js?v=fan-inputs-1">
+<script src="ng/directives.js?v=pool-url-1">
 </script>
 </body>
 </html>

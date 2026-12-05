@@ -84,18 +84,29 @@ function bs_clock_baseline_identity($paths = null) {
     return null;
 }
 
-function bs_clock_baseline_matches($data, $stat, $identity) {
-    return is_array($data) && is_array($stat) && bkb_firmware_supports_clocks($identity) &&
-        isset($data['bridge_chip_md5']) &&
-        (strtolower($identity['chip_md5']) === $data['bridge_chip_md5'] ||
-         (isset($data['compatible_bridge_chip_md5']) && is_array($data['compatible_bridge_chip_md5']) &&
-          in_array(strtolower($identity['chip_md5']), $data['compatible_bridge_chip_md5'], true))) &&
+function bs_clock_baseline_board_matches($data, $stat) {
+    return is_array($data) && is_array($stat) &&
         isset($stat['DiagHostSha256'], $stat['Algo'], $stat['ChipCount']) &&
         ($stat['DiagHostSha256'] === $data['host_sha256'] ||
          (isset($data['compatible_host_sha256']) && is_array($data['compatible_host_sha256']) &&
           in_array($stat['DiagHostSha256'], $data['compatible_host_sha256'], true))) &&
         (int)$stat['ChipCount'] === 64 &&
         is_string($stat['Algo']) && in_array(strtolower(trim($stat['Algo'])), array('blakecoin', 'blake256r8'), true);
+}
+
+function bs_clock_baseline_matches($data, $stat, $identity) {
+    return bs_clock_baseline_board_matches($data, $stat) && bkb_firmware_supports_clocks($identity) &&
+        isset($data['bridge_chip_md5']) &&
+        (strtolower($identity['chip_md5']) === $data['bridge_chip_md5'] ||
+         (isset($data['compatible_bridge_chip_md5']) && is_array($data['compatible_bridge_chip_md5']) &&
+          in_array(strtolower($identity['chip_md5']), $data['compatible_bridge_chip_md5'], true)));
+}
+
+function bs_clock_baseline_editor_reference($data, $stat, $identity) {
+    // The known development bridge can preview the release lab reference.
+    // The preview does not establish a matching calibration for live status.
+    return bs_clock_baseline_board_matches($data, $stat) &&
+        bkb_firmware_supports_clocks($identity) && !bkb_firmware_is_current($identity);
 }
 
 function bs_clock_baseline_estimate($data, $stat, $identity) {

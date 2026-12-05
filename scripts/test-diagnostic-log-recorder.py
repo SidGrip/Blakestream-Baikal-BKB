@@ -309,6 +309,44 @@ class DiagnosticTests(unittest.TestCase):
                 logs.collect({}, state, 'boot', [self.helper(ok=False, error='different failure')], {}, {})
         self.assertEqual(before, json.dumps(state, sort_keys=True), 'failed write must not suppress retry')
 
+    def test_main_reads_cooling_state_from_control_dir(self):
+        fan_spec = importlib.util.spec_from_file_location('fan_ctl', ROOT / 'overlay/opt/scripta/bin/fan-controller.py')
+        fan_mod = importlib.util.module_from_spec(fan_spec)
+        fan_spec.loader.exec_module(fan_mod)
+        temp_spec = importlib.util.spec_from_file_location('temp_wd', ROOT / 'overlay/opt/scripta/bin/temp-watchdog.py')
+        temp_mod = importlib.util.module_from_spec(temp_spec)
+        temp_spec.loader.exec_module(temp_mod)
+        self.assertEqual(logs.CONTROL + '/fan-control-state.json', fan_mod.STATE)
+        self.assertEqual(logs.CONTROL + '/temp-state.json', temp_mod.STATE)
+
+        ram = self.root / 'ram'
+        ctrl = self.root / 'ctrl'
+        cfg = self.root / 'scripta.conf'
+        ram.mkdir(parents=True, exist_ok=True)
+        ctrl.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps({'userCoolingLogTarget': 'RAM', 'userAutoFan': True}))
+
+        with patch.object(logs, 'RAM', str(ram)), \
+                patch.object(logs, 'CONTROL', str(ctrl)), \
+                patch.object(logs, 'CONFIG', str(cfg)), \
+                patch.object(logs, 'STATE', str(ram / 'diagnostic-log-state.json')), \
+                patch.object(logs, 'LOCK', str(ram / 'diagnostic-logs.lock')), \
+                patch.object(logs, 'permissions', lambda path: None), \
+                patch.object(logs, 'read_journal', lambda cursor: ([], False)):
+            (ctrl / 'fan-control-state.json').write_text(json.dumps(
+                {'enabled': True, 'mode': 'auto', 'fan': 65, 'emergency': False}))
+            (ctrl / 'temp-state.json').write_text(json.dumps({'boards': {'0': {'disabled': False}}}))
+            self.assertEqual(logs.main(), 0)
+            (ctrl / 'fan-control-state.json').write_text(json.dumps(
+                {'enabled': True, 'mode': 'auto', 'fan': 100, 'emergency': True}))
+            (ctrl / 'temp-state.json').write_text(json.dumps(
+                {'boards': {'0': {'disabled': True, 'cutoff_temp': 62.0, 'reason': 'overtemp >= 55C'}}}))
+            self.assertEqual(logs.main(), 0)
+
+        cooling = (ram / 'cooling-events.log').read_text()
+        self.assertIn('Automatic fan: 65%', cooling)
+        self.assertIn('Automatic fan: 100%', cooling)
+
 
 if __name__ == '__main__':
     unittest.main()

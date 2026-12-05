@@ -332,6 +332,10 @@ data. CGI checks run when `php-cgi` is available beside the selected PHP binary;
 they check headers, authentication, output buffering and early session release.
 The optional `--compare CLOCK_JSON PRIOR_ENDPOINT_PHP` mode also checks real
 captured data without accessing a miner.
+Clock-run tests cover the 10-minute telemetry update interval, immediate
+confirmed changes, frozen previous summaries, preservation of legacy files,
+time-window overlap and selective clearing. Measured Rates is still sampled
+on the original cadence.
 
 `test-capped-log-writer.py` injects read, allocation, open, partial-write and trim
 failures. It checks bounded pending bytes, the file-size cap, atomic tail
