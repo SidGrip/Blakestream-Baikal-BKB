@@ -330,10 +330,10 @@ poller.destroy();
 assert.ok(timers.length > 0 && timers[timers.length - 1].cancelled === true || timers.some(function (timer) { return timer.cancelled; }));
 
 assert.ok(app.indexOf("?v=" + tag) !== -1);
-assert.ok(app.indexOf('partials/clock-history.html?v=idle-board-2') !== -1);
-assert.ok(index.indexOf('ng/app.js?v=pool-address-1') !== -1);
-assert.ok(index.indexOf('ng/controllers.js?v=idle-clock-1') !== -1);
-assert.ok(index.indexOf('css/blakestream-dark.css?v=pool-text-1') !== -1);
+assert.ok(app.indexOf('partials/clock-history.html?v=wide-pages-1') !== -1);
+assert.ok(index.indexOf('ng/app.js?v=wide-pages-1') !== -1);
+assert.ok(index.indexOf('ng/controllers.js?v=pool-categories-1') !== -1);
+assert.ok(index.indexOf('css/blakestream-dark.css?v=wide-pages-1') !== -1);
 assert.ok(index.indexOf('ng/dev-activity.js?v=clock-index-1') !== -1);
 assert.ok(css.indexOf('.bs-activity-health') !== -1);
 assert.ok(css.indexOf('width: 7.5rem;') !== -1 && css.indexOf('width: 127.5rem;') !== -1);

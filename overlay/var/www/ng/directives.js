@@ -310,6 +310,44 @@ scope.$watch('live', function (newlist) {
   };
 });
 
+angular.module('Scripta.directives').directive('bsPoolCategoriesFit', ['$window', function($window) {
+  return function(scope, element, attrs) {
+    var list = element[0];
+    var frame = null;
+    var observer;
+    var footerSpace = 64;
+    var minimumHeight = 160;
+
+    function fit() {
+      frame = null;
+      if (!list.getClientRects().length) return;
+      var pageTop = list.getBoundingClientRect().top + $window.pageYOffset;
+      var availableHeight = Math.floor($window.innerHeight - pageTop - footerSpace);
+      var height = Math.max(minimumHeight, availableHeight) + 'px';
+      if (list.style.getPropertyValue('--bs-pool-categories-height') !== height) {
+        list.style.setProperty('--bs-pool-categories-height', height);
+      }
+    }
+
+    function scheduleFit() {
+      if (frame === null) frame = $window.requestAnimationFrame(fit);
+    }
+
+    $window.addEventListener('resize', scheduleFit);
+    if ($window.ResizeObserver) {
+      observer = new $window.ResizeObserver(scheduleFit);
+      observer.observe(list.parentNode);
+    }
+    scope.$watch('bsMinerTab', scheduleFit);
+    scope.$watch(attrs.ngShow, scheduleFit);
+    scope.$on('$destroy', function() {
+      $window.removeEventListener('resize', scheduleFit);
+      if (observer) observer.disconnect();
+      if (frame !== null) $window.cancelAnimationFrame(frame);
+    });
+  };
+}]);
+
 // Angular 1.1.5 has no ngBlur directive.
 angular.module('Scripta.directives').directive('bsCommitOnBlur', function() {
   return function(scope, element, attrs) {

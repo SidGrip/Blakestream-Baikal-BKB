@@ -278,12 +278,60 @@ body.bs-dark .bs-save-new-pool-btn:focus {
     padding-top: 6px;
     padding-bottom: 6px;
 }
+.bs-add-pool-category {
+    margin-bottom: 8px;
+}
+.bs-pool-categories {
+    max-height: 480px;
+    max-height: var(--bs-pool-categories-height, calc(100vh - 18rem));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scrollbar-width: thin;
+}
+.bs-pool-category + .bs-pool-category {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid #d0d8e0;
+}
+body.bs-dark .bs-pool-category + .bs-pool-category {
+    border-color: #37424e;
+}
+.bs-pool-category .list-group {
+    margin-bottom: 0;
+}
 .bs-pools-sidebar .bs-pool-category-title {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    margin-bottom: 6px;
+    margin: 0;
+}
+.bs-pool-category-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 4px 3px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+}
+.bs-pool-category-toggle .fa {
+    flex: 0 0 12px;
+    font-size: 10px;
+}
+.bs-pool-category-toggle:hover,
+.bs-pool-category-toggle:focus-visible {
+    background-color: rgba(79, 195, 247, 0.12);
+}
+.bs-pool-category-toggle:focus-visible,
+.bs-pool-categories:focus-visible {
+    outline: 2px solid #287ca4;
+    outline-offset: -2px;
 }
 .bs-pools-sidebar .bs-pool-category-name {
     min-width: 0;
@@ -336,6 +384,10 @@ body.bs-dark .bs-pools-sidebar .bs-save-order-btn:focus {
     font-size: 12px;
     line-height: 1.1;
     color: #8fa0af;
+}
+.bs-pool-pending-dot {
+    color: #f0ad4e;
+    font-weight: bold;
 }
 .bs-pools-sidebar .bs-pool-move-btn {
     width: 19px;
@@ -1276,14 +1328,15 @@ body.bs-dark .navbar-static-top {
     border-bottom: 0 !important;
 }
 
-.navbar-static-top {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 1030;
+.main-header.scripta-trigger {
+    max-height: none;
 }
-body { padding-top: 50px; }
+@media (min-width: 1200px) {
+    .main-header.scripta-trigger {
+        position: sticky;
+        top: 0;
+    }
+}
 
 /* ========== In-page confirm modal ========== */
 .bs-modal-overlay {
@@ -1498,6 +1551,10 @@ body.bs-dark .bs-modal-actions .bs-modal-no:hover {
     max-width: 100%;
     overflow-x: auto;
 }
+#statusPools th,
+#statusPools td {
+    white-space: nowrap;
+}
 #statusPools .bs-pool-url-cell {
     width: 10em;
     max-width: 10em;
@@ -1545,37 +1602,6 @@ body.bs-dark .bs-pool-text-full {
     border-color: #4fc3f7;
     background: #2d343d;
     color: #e6f3ff;
-}
-@media (max-width: 1100px) {
-    #statusPools {
-        table-layout: fixed;
-    }
-    #statusPools th,
-    #statusPools td {
-        padding-left: 3px;
-        padding-right: 3px;
-        overflow-wrap: anywhere;
-    }
-    #statusPools .bs-pools-bid-col {
-        width: 6%;
-        white-space: normal;
-    }
-    #statusPools .bs-pool-url-cell {
-        width: 14%;
-    }
-    #statusPools .bs-pool-user-cell {
-        width: 11%;
-    }
-    #statusPools .bs-switch-cell {
-        padding-left: 2px !important;
-        padding-right: 2px !important;
-    }
-    #statusPools .bs-switch-btn {
-        width: 100%;
-        min-width: 0;
-        padding-left: 0;
-        padding-right: 0;
-    }
 }
 #statusDevs {
     min-width: 1080px;
@@ -1821,6 +1847,10 @@ body.bs-dark .bs-disabled-banner strong {
     bottom: calc(100% + 8px);
     left: 50%;
     transform: translateX(-50%);
+}
+.bs-tip[data-tip]:hover::after,
+.bs-tip[data-tip]:focus-visible::after,
+.bs-tip-overlay {
     background: #1a1d21;
     color: #e6f3ff;
     border: 1px solid #4fc3f7;
@@ -1841,6 +1871,14 @@ body.bs-dark .bs-disabled-banner strong {
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
     opacity: 0;
     animation: bs-tip-fade 0.15s ease-out 0.25s forwards;
+}
+.bs-tip-overlay {
+    position: fixed;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    overflow: hidden;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
 }
 .bs-tip[data-tip=""]:hover::after, .bs-tip[data-tip=""]:focus-visible::after,
 .bs-tip[data-tip=""]:hover::before, .bs-tip[data-tip=""]:focus-visible::before { display: none; }
@@ -1874,7 +1912,8 @@ body.bs-dark .bs-disabled-banner strong {
     to { opacity: 1; }
 }
 body:not(.bs-dark) .bs-tip[data-tip]:hover::after,
-body:not(.bs-dark) .bs-tip[data-tip]:focus-visible::after {
+body:not(.bs-dark) .bs-tip[data-tip]:focus-visible::after,
+body:not(.bs-dark) .bs-tip-overlay {
     background: #ffffff;
     color: #1a1d21;
     border-color: #4fc3f7;
@@ -2316,10 +2355,26 @@ body.bs-dark .alert-info.bs-history-empty {
     color: #ffffff !important;
     text-align: center;
 }
+.bs-history-heading {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin: 20px 0 10px;
+}
+.bs-history-heading h3 {
+    min-width: 0;
+    margin: 0;
+}
+.bs-history-heading h3 small span {
+    white-space: nowrap;
+}
 .bs-history-controls {
-    display: inline-flex;
+    display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
 }
 .bs-history-window-current {
     color: #145b7a;
@@ -2367,12 +2422,17 @@ body.bs-dark a.bs-history-window-current {
     margin-left: 10px;
     color: #9fb0c2;
 }
-.bs-clock-history-page {
+.bs-wide-page {
     position: relative;
     left: 50%;
     transform: translateX(-50%);
     width: min(1540px, calc(100vw - 48px));
     max-width: calc(100vw - 48px);
+}
+@media (min-width: 1200px) {
+    .bs-wide-page:not(.bs-clock-history-page) {
+        width: 100%;
+    }
 }
 
 .bs-clock-history-data,
@@ -2383,8 +2443,6 @@ body.bs-dark a.bs-history-window-current {
 
 .bs-clock-history-page .bs-history-scroll {
     max-height: none;
-    overflow-y: visible;
-    overflow-x: auto;
 }
 .bs-clock-history-page .bs-history-table {
     min-width: 1320px;
@@ -2403,10 +2461,13 @@ body.bs-dark a.bs-history-window-current {
 }
 .bs-history-scroll {
     max-height: 720px;
-    overflow-y: auto;
-    overflow-x: hidden;
+    overflow: auto;
     border: 1px solid #2d3540;
     border-radius: 3px;
+}
+.bs-history-scroll:focus-visible {
+    outline: 2px solid #287ca4;
+    outline-offset: -2px;
 }
 
 .bs-history-scroll,

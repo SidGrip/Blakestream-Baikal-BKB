@@ -1,21 +1,23 @@
-<div class="bs-clock-history-page">
-<h3>
-  Clock History
-  <small>
-    <a href ng-click="bsLoadClockHistory(1)"
-       ng-class="{'bs-history-window-current': bsClockWindow === 1}"
-       ng-attr-aria-current="{{bsClockWindow === 1}}">1h</a> -
-    <a href ng-click="bsLoadClockHistory(24)"
-       ng-class="{'bs-history-window-current': bsClockWindow === 24}"
-       ng-attr-aria-current="{{bsClockWindow === 24}}">24h</a> -
-    <a href ng-click="bsLoadClockHistory(168)"
-       ng-class="{'bs-history-window-current': bsClockWindow === 168}"
-       ng-attr-aria-current="{{bsClockWindow === 168}}">7d</a> -
-    <a href ng-click="bsLoadClockHistory()">refresh</a>
-    <span ng-show="bsClockWindow"> &mdash; window: {{bsClockWindow === 168 ? '7d' : bsClockWindow + 'h'}}</span>
-    <span ng-show="bsClockUpdated"> &mdash; updated {{1000*bsClockUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
-  </small>
-  <span class="pull-right bs-history-controls">
+<div class="bs-wide-page bs-clock-history-page">
+<div class="bs-history-heading">
+  <h3>
+    Clock History
+    <small>
+      <a href ng-click="bsLoadClockHistory(1)"
+         ng-class="{'bs-history-window-current': bsClockWindow === 1}"
+         ng-attr-aria-current="{{bsClockWindow === 1}}">1h</a> -
+      <a href ng-click="bsLoadClockHistory(24)"
+         ng-class="{'bs-history-window-current': bsClockWindow === 24}"
+         ng-attr-aria-current="{{bsClockWindow === 24}}">24h</a> -
+      <a href ng-click="bsLoadClockHistory(168)"
+         ng-class="{'bs-history-window-current': bsClockWindow === 168}"
+         ng-attr-aria-current="{{bsClockWindow === 168}}">7d</a> -
+      <a href ng-click="bsLoadClockHistory()">refresh</a>
+      <span ng-show="bsClockWindow"> &mdash; window: {{bsClockWindow === 168 ? '7d' : bsClockWindow + 'h'}}</span>
+      <span ng-show="bsClockUpdated"> &mdash; updated {{1000*bsClockUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+    </small>
+  </h3>
+  <div class="bs-history-controls">
     <label class="bs-utc-toggle bs-tip" data-tip="Display times in UTC (matches system logs)">
       <input type="checkbox"
              ng-model="settings.userShowSystemTime"
@@ -32,8 +34,8 @@
             data-tip="Download the latest saved telemetry for each visible clock run as CSV">
       Export CSV
     </button>
-  </span>
-</h3>
+  </div>
+</div>
 
 <p class="help-block" ng-show="settings.userHelp">
   A confirmed clock change starts a new run while Adjustable Clocks is enabled.
@@ -79,7 +81,7 @@
     </button>
   </h4>
 
-  <div class="bs-history-scroll">
+  <div class="bs-history-scroll" tabindex="0" role="region" aria-label="{{run.active ? 'Current' : 'Previous'}} clock run readings">
     <table class="table table-bordered table-right table-hover bs-history-table">
       <thead>
         <tr>

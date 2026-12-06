@@ -188,5 +188,5 @@ ts.devStorageSetTarget(diagnostic);
 targetHarness.take('storage_set_target').fail();
 assert(!diagnostic.saving);
 targetHarness.take('storage');
-assert(read('overlay/var/www/ng/app.js').includes('partials/dev-tools.html?v=firmware-progress-dialog-1'));
+assert(read('overlay/var/www/ng/app.js').includes('partials/dev-tools.html?v=wide-pages-1'));
 console.log('PASS shared Logs viewer, problem-only collector warnings, recovery, snapshots and response races');

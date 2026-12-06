@@ -1993,6 +1993,11 @@ angular.module('Scripta.controllers', [])
   // ============================================================================
 
   $scope.savedPools = {categories: []};
+  $scope.bsCollapsedPoolCategories = Object.create(null);
+  $scope.bsTogglePoolCategory = function(id) {
+    if ($scope.bsCollapsedPoolCategories[id]) delete $scope.bsCollapsedPoolCategories[id];
+    else $scope.bsCollapsedPoolCategories[id] = true;
+  };
   $scope.assignments = {};
   $scope.editingPool = null;
   $scope.newCategoryName = '';

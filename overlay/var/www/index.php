@@ -32,9 +32,9 @@ if ($bsCsrf === '') {
     <link href="css/theme.css" rel="stylesheet">
     <link href="css/alertify.css" rel="stylesheet">
     <link href='css/css.css' rel="stylesheet" type='text/css'>
-    <link href="css/blakestream-dark.css?v=pool-text-1" rel="stylesheet">
+    <link href="css/blakestream-dark.css?v=wide-pages-1" rel="stylesheet">
     <script src="js/blakestream-theme.js?v=wifi-ui-1"></script>
-    <script src="js/blakestream-tooltips.js?v=20260930-clock-compact"></script>
+    <script src="js/blakestream-tooltips.js?v=pool-label-tips-2"></script>
 </head>
 
 
@@ -159,19 +159,19 @@ if ($bsCsrf === '') {
 <script src="js/app.min.js">
 </script>
 
-<script src="ng/app.js?v=pool-address-1">
+<script src="ng/app.js?v=wide-pages-1">
 </script>
 <script src="ng/services.js?v=20260518-clock-diagnostics">
 </script>
 <script src="ng/dev-activity.js?v=clock-index-1">
 </script>
-<script src="ng/controllers.js?v=idle-clock-1">
+<script src="ng/controllers.js?v=pool-categories-1">
 </script>
 <script src="ng/network-settings.js?v=20260930-ui-backup"></script>
 <script src="ng/wifi-settings.js?v=wifi-password-2"></script>
 <script src="ng/filters.js?v=pool-address-1">
 </script>
-<script src="ng/directives.js?v=pool-url-1">
+<script src="ng/directives.js?v=pool-categories-2">
 </script>
 </body>
 </html>

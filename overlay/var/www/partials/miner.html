@@ -5,7 +5,6 @@
   Pools, clock/fan controls and SGMINER options retain their forms across tabs.
 -->
 <style>
-  /* Pool sidebar layout. */
   .bs-pools-sidebar .list-group-item,
   .bs-pools-sidebar .list-group-item:hover,
   .bs-pools-sidebar .list-group-item:focus,
@@ -44,7 +43,7 @@
     </p>
 
     <!-- Add category -->
-    <div class="input-group" style="margin-bottom:8px;">
+    <div class="input-group bs-add-pool-category">
       <input type="text" class="form-control input-sm" placeholder="New category name"
              ng-model="newCategoryName" ng-keyup="$event.keyCode==13 && bsAddCategory()">
       <span class="input-group-btn">
@@ -52,51 +51,59 @@
       </span>
     </div>
 
-    <!-- Categories with their pools -->
-    <div ng-repeat="cat in savedPools.categories track by cat.id" style="margin-bottom:14px;">
-      <h4 class="bs-pool-category-title">
-        <span class="bs-pool-category-name">{{cat.name}}</span>
-        <span class="bs-pool-category-actions">
-          <button type="button" class="btn btn-default btn-xs bs-save-order-btn bs-tip"
-                  ng-click="bsSavePoolOrder(cat)"
-                  ng-show="bsPoolOrderIsDirty(cat.id)"
-                  data-tip="Save this category pool order">Save Order</button>
-          <button class="btn btn-default btn-xs bs-tip"
-                  ng-click="bsRemoveCategory(cat)"
-                  ng-show="cat.pools.length === 0"
-                  data-tip="Delete empty category">&times;</button>
-        </span>
-      </h4>
-      <div class="list-group">
-        <div ng-repeat="pool in cat.pools track by pool.id"
-             class="list-group-item bs-pool-item"
-             ng-class="{active: editingPool && editingPool.id === pool.id, 'bs-pool-dirty': bsPoolHasPendingEdits(pool.id), 'bs-tip': bsPoolHasPendingEdits(pool.id)}"
-             ng-click="bsEditPool(pool, cat)"
-             data-tip="Has pending changes — click Update Pool to save">
-          <span class="bs-pool-reorder" ng-click="$event.stopPropagation(); $event.preventDefault();">
-            <button type="button" class="btn btn-default btn-xs bs-pool-move-btn bs-tip"
-                    ng-click="bsMovePool(cat, $index, -1, $event)"
-                    ng-disabled="$first"
-                    data-tip="Move pool up">
-              <i class="fa fa-chevron-up"></i>
-            </button>
-            <button type="button" class="btn btn-default btn-xs bs-pool-move-btn bs-tip"
-                    ng-click="bsMovePool(cat, $index, 1, $event)"
-                    ng-disabled="$last"
-                    data-tip="Move pool down">
-              <i class="fa fa-chevron-down"></i>
-            </button>
+    <div class="bs-pool-categories" role="region" aria-label="Pool categories" tabindex="0"
+         bs-pool-categories-fit ng-show="savedPools.categories.length">
+      <div class="bs-pool-category" ng-repeat="cat in savedPools.categories track by cat.id">
+        <h4 class="bs-pool-category-title">
+          <button type="button" class="bs-pool-category-toggle" ng-click="bsTogglePoolCategory(cat.id)"
+                  aria-expanded="{{!bsCollapsedPoolCategories[cat.id]}}" aria-controls="pool-category-{{$index}}">
+            <i class="fa" ng-class="bsCollapsedPoolCategories[cat.id] ? 'fa-chevron-right' : 'fa-chevron-down'"
+               aria-hidden="true"></i>
+            <span class="bs-pool-category-name" data-bs-overflow-tip="{{cat.name}}">{{cat.name}}</span>
+          </button>
+          <span class="bs-pool-category-actions">
+            <button type="button" class="btn btn-default btn-xs bs-save-order-btn bs-tip"
+                    ng-click="bsSavePoolOrder(cat)"
+                    ng-show="bsPoolOrderIsDirty(cat.id)"
+                    data-tip="Save this category pool order">Save Order</button>
+            <button type="button" class="btn btn-default btn-xs bs-tip"
+                    ng-click="bsRemoveCategory(cat)"
+                    ng-show="cat.pools.length === 0"
+                    data-tip="Delete empty category">&times;</button>
           </span>
-          <span class="bs-pool-label">
-            <span class="bs-pool-name">
-              <span class="bs-tip" ng-show="bsPoolHasPendingEdits(pool.id)" style="color:#f0ad4e; font-weight:bold;" data-tip="Pending changes">●</span>
-              {{pool.name || pool.url}}
+        </h4>
+        <div id="pool-category-{{$index}}" class="list-group" ng-show="!bsCollapsedPoolCategories[cat.id]">
+          <div ng-repeat="pool in cat.pools track by pool.id"
+               class="list-group-item bs-pool-item"
+               ng-class="{active: editingPool && editingPool.id === pool.id, 'bs-pool-dirty': bsPoolHasPendingEdits(pool.id), 'bs-tip': bsPoolHasPendingEdits(pool.id)}"
+               ng-click="bsEditPool(pool, cat)"
+               data-tip="Has pending changes — click Update Pool to save">
+            <span class="bs-pool-reorder" ng-click="$event.stopPropagation(); $event.preventDefault();">
+              <button type="button" class="btn btn-default btn-xs bs-pool-move-btn bs-tip"
+                      ng-click="bsMovePool(cat, $index, -1, $event)"
+                      ng-disabled="$first"
+                      data-tip="Move pool up">
+                <i class="fa fa-chevron-up"></i>
+              </button>
+              <button type="button" class="btn btn-default btn-xs bs-pool-move-btn bs-tip"
+                      ng-click="bsMovePool(cat, $index, 1, $event)"
+                      ng-disabled="$last"
+                      data-tip="Move pool down">
+                <i class="fa fa-chevron-down"></i>
+              </button>
             </span>
-            <span class="bs-pool-user" ng-show="pool.user">User: {{pool.user}}</span>
-          </span>
-        </div>
-        <div class="list-group-item text-muted small" ng-show="cat.pools.length === 0">
-          (empty &mdash; add a pool)
+            <span class="bs-pool-label" tabindex="0"
+                  data-bs-overflow-tip="{{pool.name || pool.url}}&#10;{{pool.user ? 'User: ' + pool.user : ''}}">
+              <span class="bs-pool-name" data-bs-overflow-text>
+                <span class="bs-pool-pending-dot bs-tip" ng-show="bsPoolHasPendingEdits(pool.id)" data-tip="Pending changes">●</span>
+                {{pool.name || pool.url}}
+              </span>
+              <span class="bs-pool-user" data-bs-overflow-text ng-show="pool.user">User: {{pool.user}}</span>
+            </span>
+          </div>
+          <div class="list-group-item text-muted small" ng-show="cat.pools.length === 0">
+            (empty &mdash; add a pool)
+          </div>
         </div>
       </div>
     </div>

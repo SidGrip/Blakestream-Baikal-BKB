@@ -1,20 +1,22 @@
-<h3>
-  Failover History
-  <small>
-    <a href ng-click="bsLoadFailoverHistory(1)"
-       ng-class="{'bs-history-window-current': bsFailoverWindow === 1}"
-       ng-attr-aria-current="{{bsFailoverWindow === 1}}">1h</a> -
-    <a href ng-click="bsLoadFailoverHistory(24)"
-       ng-class="{'bs-history-window-current': bsFailoverWindow === 24}"
-       ng-attr-aria-current="{{bsFailoverWindow === 24}}">24h</a> -
-    <a href ng-click="bsLoadFailoverHistory(168)"
-       ng-class="{'bs-history-window-current': bsFailoverWindow === 168}"
-       ng-attr-aria-current="{{bsFailoverWindow === 168}}">7d</a> -
-    <a href ng-click="bsLoadFailoverHistory()">refresh</a>
-    <span ng-show="bsFailoverWindow"> &mdash; window: {{bsFailoverWindow === 168 ? '7d' : bsFailoverWindow + 'h'}}</span>
-    <span ng-show="bsFailoverUpdated"> &mdash; updated {{1000*bsFailoverUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
-  </small>
-  <span class="pull-right bs-history-controls">
+<div class="bs-history-heading">
+  <h3>
+    Failover History
+    <small>
+      <a href ng-click="bsLoadFailoverHistory(1)"
+         ng-class="{'bs-history-window-current': bsFailoverWindow === 1}"
+         ng-attr-aria-current="{{bsFailoverWindow === 1}}">1h</a> -
+      <a href ng-click="bsLoadFailoverHistory(24)"
+         ng-class="{'bs-history-window-current': bsFailoverWindow === 24}"
+         ng-attr-aria-current="{{bsFailoverWindow === 24}}">24h</a> -
+      <a href ng-click="bsLoadFailoverHistory(168)"
+         ng-class="{'bs-history-window-current': bsFailoverWindow === 168}"
+         ng-attr-aria-current="{{bsFailoverWindow === 168}}">7d</a> -
+      <a href ng-click="bsLoadFailoverHistory()">refresh</a>
+      <span ng-show="bsFailoverWindow"> &mdash; window: {{bsFailoverWindow === 168 ? '7d' : bsFailoverWindow + 'h'}}</span>
+      <span ng-show="bsFailoverUpdated"> &mdash; updated {{1000*bsFailoverUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+    </small>
+  </h3>
+  <div class="bs-history-controls">
     <label class="bs-utc-toggle bs-tip" data-tip="Display times in UTC (matches system logs)">
       <input type="checkbox"
              ng-model="settings.userShowSystemTime"
@@ -31,8 +33,8 @@
             data-tip="Download visible failover events as CSV">
       Export CSV
     </button>
-  </span>
-</h3>
+  </div>
+</div>
 
 <p class="help-block" ng-show="settings.userHelp">
   Every time a board's primary pool drops stratum and per-asc routing moves it
@@ -47,7 +49,7 @@
   pool without interruption.
 </div>
 
-<div class="bs-history-scroll" ng-show="bsFailoverEvents.length || bsFailoverOpen.length">
+<div class="bs-history-scroll" tabindex="0" role="region" aria-label="Failover events" ng-show="bsFailoverEvents.length || bsFailoverOpen.length">
   <table class="table table-bordered table-right table-hover bs-history-table">
     <thead>
       <tr>

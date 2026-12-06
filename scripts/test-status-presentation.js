@@ -67,7 +67,10 @@ assert(!/bs-hashrate-graph[^>]+ng-if/.test(html));
 assert(!/bs-range-tabs[^>]+ng-if/.test(html));
 assert(!html.includes('data-tip="HW errors:') && !html.includes('data-tip="Rejected:'));
 assert(!html.includes('<th title=') && !html.includes('<div title='));
-const charts = [], definitions = {}, chain = {directive(name, factory) { definitions[name] = factory(); return chain; }};
+const charts = [], definitions = {}, chain = {directive(name, factory) {
+  if (typeof factory === 'function') definitions[name] = factory();
+  return chain;
+}};
 vm.runInNewContext(fs.readFileSync(path.join(root, 'ng/directives.js'), 'utf8'), {
   angular:{module:()=>chain}, Date,
   document:{body:{classList:{contains:()=>true}}},
@@ -97,7 +100,11 @@ const tip = {
 };
 const icon = {closest:()=>tip};
 vm.runInNewContext(fs.readFileSync(path.join(root, 'js/blakestream-tooltips.js'), 'utf8'), {
-  document:{addEventListener:(name, handler)=>{ listeners[name]=handler; }}
+  document:{addEventListener:(name, handler)=>{
+    const previous = listeners[name];
+    listeners[name] = previous ? event => { previous(event); handler(event); } : handler;
+  }},
+  window:{addEventListener:()=>{}}
 });
 listeners.click({target:icon});
 assert(classes.has('bs-tip-dismissed'), 'clicking a nested icon dismisses its action tooltip');
