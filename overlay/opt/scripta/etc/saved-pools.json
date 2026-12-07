@@ -3,6 +3,7 @@
     {
       "id": "cat-blakecoin",
       "name": "BLAKECOIN",
+      "algo": "blake256r8",
       "pools": []
     }
   ]

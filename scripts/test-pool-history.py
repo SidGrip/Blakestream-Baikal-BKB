@@ -158,6 +158,14 @@ class PoolHistoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             recorder.migrate_history({'version': 3, 'pools': {}})
 
+    def test_index_saved_by_url_inherits_category_algo(self):
+        indexed = recorder.index_saved_by_url({'categories': [{
+            'id': 'cat-sia', 'name': 'SIA', 'algo': ' SIA ',
+            'pools': [{'id': 'p1', 'name': 'Worker 1', 'url': 'sia.example:3334'}]
+        }]})
+        pid, entry, cat_name = indexed['sia.example:3334']
+        self.assertEqual((pid, cat_name, entry['algo']), ('p1', 'SIA', 'sia'))
+
 
 if __name__ == '__main__':
     unittest.main()

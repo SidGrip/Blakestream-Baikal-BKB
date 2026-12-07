@@ -167,6 +167,10 @@ secure every OS account. Do not leave factory credentials in use.
 
 ### 5. (Optional) Failover — give each board a backup pool
 
+All assigned boards must mine the same algorithm. Each board can use a different
+pool or worker, and unassigned boards can stay idle. If you switch algorithms,
+change the assignments together on **Status**, then select **Apply & restart**.
+
 Failover is per-board: each board has one primary and an optional same-algorithm
 backup pool. It switches to the backup when the primary is unavailable and
 returns when the primary recovers.

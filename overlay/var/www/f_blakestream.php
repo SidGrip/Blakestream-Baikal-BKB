@@ -204,12 +204,48 @@ function saved_pool_meta_by_id($saved_pools) {
         foreach ($pools as $pool) {
             if (!is_array($pool) || empty($pool['id'])) continue;
             $out[(string)$pool['id']] = array(
-                'algo' => isset($pool['algo']) ? (string)$pool['algo'] : '',
+                'algo' => pool_algorithm($pool, $cat),
                 'endpoint' => pool_endpoint_key(isset($pool['url']) ? $pool['url'] : ''),
             );
         }
     }
     return $out;
+}
+
+function pool_algorithm($pool, $category = null) {
+    if (is_array($category) && isset($category['algo']) && is_string($category['algo'])) {
+        $cat_algo = strtolower(trim($category['algo']));
+        if ($cat_algo !== '') return $cat_algo;
+    }
+    $algo = (is_array($pool) && isset($pool['algo']) && is_string($pool['algo'])) ? strtolower(trim($pool['algo'])) : '';
+    return $algo !== '' ? $algo : 'blake256r8';
+}
+
+function pool_algorithm_conflict($assignments, $saved_pools, $include_failover = true) {
+    $pools = saved_pool_meta_by_id($saved_pools);
+    $primaries = array();
+    $failovers = array();
+    foreach (array(0, 1, 2) as $board) {
+        $slot = isset($assignments[$board]) ? $assignments[$board] : null;
+        $primary = assignment_primary_pool($slot);
+        if ($primary === null || !isset($pools[$primary])) continue;
+        $algo = $pools[$primary]['algo'];
+        $primaries[$board] = $algo;
+        $backup = is_array($slot) && isset($slot['failover']) && is_string($slot['failover']) ? $slot['failover'] : null;
+        if ($include_failover && $backup !== null && isset($pools[$backup]) && $pools[$backup]['algo'] !== $algo) {
+            $failovers[$board] = array('primary' => $algo, 'failover' => $pools[$backup]['algo']);
+        }
+    }
+    if (count(array_unique($primaries)) > 1) {
+        return array('code' => 'mixed_primary_algorithms', 'board_algorithms' => (object)$primaries,
+            'failover_conflicts' => (object)$failovers,
+            'error' => 'All assigned boards must mine the same algorithm.');
+    }
+    if ($failovers) {
+        return array('code' => 'failover_algorithm_mismatch', 'board_algorithms' => (object)$failovers,
+            'error' => 'A failover pool must use the same algorithm as its main pool.');
+    }
+    return null;
 }
 
 function sanitize_same_endpoint_failovers(&$assignments, $saved_pools) {
@@ -390,6 +426,23 @@ function saved_id_valid($value) {
     return is_string($value) && preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/D', $value) === 1;
 }
 
+function saved_pool_algo_norm($value) {
+    $algo = is_string($value) ? strtolower(trim($value)) : '';
+    return $algo !== '' ? $algo : 'blake256r8';
+}
+
+function saved_pool_algo_label($algo) {
+    $labels = array(
+        'blake256r8' => 'Blakecoin',
+        'blake256r14' => 'blake256r14',
+        'decred' => 'Decred',
+        'sia' => 'Sia',
+        'lbry' => 'LBRY',
+        'pascal' => 'Pascal',
+    );
+    return isset($labels[$algo]) ? $labels[$algo] : $algo;
+}
+
 function saved_pools_error($payload) {
     if (!is_array($payload) || !isset($payload['categories']) || !is_array($payload['categories']))
         return 'invalid payload: expected categories';
@@ -399,6 +452,9 @@ function saved_pools_error($payload) {
         if (!is_array($category) || !isset($category['id'], $category['name']) ||
             !saved_id_valid($category['id']) || !saved_label_valid($category['name'], 64))
             return 'category has an invalid id or name';
+        if (isset($category['algo']) && (!is_string($category['algo']) ||
+            preg_match('/^[a-z0-9_-]{0,32}$/iD', trim($category['algo'])) !== 1))
+            return 'category has an invalid algorithm';
         $pools = isset($category['pools']) ? $category['pools'] : array();
         if (!is_array($pools)) return 'category pools must be a list';
         foreach ($pools as $pool) {
@@ -409,9 +465,103 @@ function saved_pools_error($payload) {
                 return 'pool has an invalid id or URL';
             if (isset($pool['name']) && !saved_label_valid($pool['name'], 96))
                 return 'pool has an invalid name';
+            if (isset($pool['algo']) && (!is_string($pool['algo']) ||
+                preg_match('/^[a-z0-9_-]{0,32}$/iD', trim($pool['algo'])) !== 1))
+                return 'pool has an invalid algorithm';
         }
     }
     return null;
+}
+
+function normalize_saved_pools($payload) {
+    if (!is_array($payload) || !isset($payload['categories']) || !is_array($payload['categories'])) {
+        return array('categories' => array());
+    }
+    $used_ids = array();
+    $used_names = array();
+    foreach ($payload['categories'] as $cat) {
+        if (is_array($cat)) {
+            if (isset($cat['id']) && is_string($cat['id'])) $used_ids[$cat['id']] = true;
+            if (isset($cat['name']) && is_string($cat['name'])) $used_names[strtolower(trim($cat['name']))] = true;
+        }
+    }
+    $normalized = array();
+    foreach ($payload['categories'] as $category) {
+        if (!is_array($category)) continue;
+        $pools = (isset($category['pools']) && is_array($category['pools'])) ? $category['pools'] : array();
+        $has_cat_algo = isset($category['algo']) && is_string($category['algo']) && trim($category['algo']) !== '';
+        if ($has_cat_algo) {
+            $cat_algo = saved_pool_algo_norm($category['algo']);
+            $clean_pools = array();
+            foreach ($pools as $pool) {
+                if (!is_array($pool)) continue;
+                $pool['algo'] = $cat_algo;
+                $clean_pools[] = $pool;
+            }
+            $category['algo'] = $cat_algo;
+            $category['pools'] = $clean_pools;
+            $normalized[] = $category;
+            continue;
+        }
+        // Legacy category without category-level algo: infer from pools and
+        // auto-split mixed-algo categories so no pool silently changes algo.
+        if (empty($pools)) {
+            $category['algo'] = 'blake256r8';
+            $category['pools'] = array();
+            $normalized[] = $category;
+            continue;
+        }
+        $groups = array();
+        foreach ($pools as $pool) {
+            if (!is_array($pool)) continue;
+            $algo = saved_pool_algo_norm(isset($pool['algo']) ? $pool['algo'] : '');
+            $pool['algo'] = $algo;
+            if (!isset($groups[$algo])) $groups[$algo] = array();
+            $groups[$algo][] = $pool;
+        }
+        $first = true;
+        $base_id = isset($category['id']) && is_string($category['id']) ? $category['id'] : 'cat';
+        $base_name = isset($category['name']) && is_string($category['name']) ? trim($category['name']) : 'CATEGORY';
+        foreach ($groups as $algo => $group_pools) {
+            if ($first) {
+                $entry = $category;
+                $entry['algo'] = $algo;
+                $entry['pools'] = $group_pools;
+                $normalized[] = $entry;
+                $first = false;
+                continue;
+            }
+            $id_suffix = '-' . $algo;
+            $cand_id = substr($base_id, 0, max(1, 128 - strlen($id_suffix))) . $id_suffix;
+            $n = 2;
+            while (isset($used_ids[$cand_id])) {
+                $alt_suffix = $id_suffix . '-' . $n;
+                $cand_id = substr($base_id, 0, max(1, 128 - strlen($alt_suffix))) . $alt_suffix;
+                $n++;
+            }
+            $used_ids[$cand_id] = true;
+
+            $name_suffix = ' (' . saved_pool_algo_label($algo) . ')';
+            $cand_name = rtrim(substr($base_name, 0, max(1, 64 - strlen($name_suffix)))) . $name_suffix;
+            $m = 2;
+            while (isset($used_names[strtolower($cand_name)])) {
+                $alt_name_suffix = ' (' . saved_pool_algo_label($algo) . ' ' . $m . ')';
+                $cand_name = rtrim(substr($base_name, 0, max(1, 64 - strlen($alt_name_suffix)))) . $alt_name_suffix;
+                $m++;
+            }
+            $used_names[strtolower($cand_name)] = true;
+
+            $normalized[] = array(
+                'id' => $cand_id,
+                'name' => $cand_name,
+                'algo' => $algo,
+                'pools' => $group_pools,
+            );
+        }
+    }
+    $out = $payload;
+    $out['categories'] = $normalized;
+    return $out;
 }
 
 // Talk to the local sgminer API (same channel the fan-controller uses).
@@ -624,6 +774,15 @@ function clock_aggregate_board($board_id, $samples, $include_live_rates = true) 
 
 $response = array();
 
+if (in_array($action, array('save_pools', 'save_assignments', 'restart'), true)) {
+    $pool_lock = @fopen($RUNTIME_DIR . '/pool-settings.lock', 'c');
+    if ($pool_lock === false || !flock($pool_lock, LOCK_EX | LOCK_NB)) {
+        http_response_code(503);
+        echo json_encode(array('error' => 'Pool settings are busy. Try again shortly.'));
+        exit;
+    }
+}
+
 switch ($action) {
     case 'load_clock_profiles':
         $response = normalize_clock_profiles(read_json_file($CLOCK_PROFILES, array('profiles' => array())));
@@ -691,7 +850,7 @@ switch ($action) {
             );
             break;
         }
-        $response = $saved_pools;
+        $response = normalize_saved_pools($saved_pools);
         break;
 
     case 'save_pools':
@@ -702,7 +861,13 @@ switch ($action) {
             $response = array('error' => $saved_pools_error);
             break;
         }
-        // Light validation: each category needs id+name, each pool needs id+url+algo
+        $payload = normalize_saved_pools($payload);
+        if (count($payload['categories']) > 64) {
+            http_response_code(400);
+            $response = array('error' => 'too many categories');
+            break;
+        }
+        // Light validation: each category needs id+name, each pool needs id+url
         foreach ($payload['categories'] as $cat) {
             if (empty($cat['id']) || empty($cat['name'])) {
                 http_response_code(400);
@@ -719,22 +884,29 @@ switch ($action) {
                 }
             }
         }
+        $saved_assignments = read_json_file($ASSIGNMENTS, array());
+        $candidate_assignments = $saved_assignments;
+        $assignment_clears = sanitize_same_endpoint_failovers($candidate_assignments, $payload);
+        $conflict = pool_algorithm_conflict($candidate_assignments, $payload);
+        $existing_conflict = pool_algorithm_conflict($saved_assignments,
+            normalize_saved_pools(read_json_file($SAVED_POOLS, array())));
+        if ($conflict !== null && $conflict != $existing_conflict) {
+            http_response_code(409);
+            $response = $conflict;
+            break;
+        }
         if (!write_json_file($SAVED_POOLS, $payload)) {
             http_response_code(500);
             $response = array('error' => 'failed to write ' . $SAVED_POOLS);
             break;
         }
-        $saved_assignments = read_json_file($ASSIGNMENTS, array());
-        $assignment_clears = 0;
-        if (is_array($saved_assignments)) {
-            $assignment_clears = sanitize_same_endpoint_failovers($saved_assignments, $payload);
-            if ($assignment_clears > 0) {
-                write_json_file($ASSIGNMENTS, $saved_assignments, true);
-            }
+        if ($assignment_clears > 0) {
+            write_json_file($ASSIGNMENTS, $candidate_assignments, true);
         }
         $response = array(
             'ok' => true,
             'catalog_only' => true,
+            'categories' => $payload['categories'],
             'sanitized_failovers' => $assignment_clears,
             'message' => 'Pools saved',
         );
@@ -771,8 +943,8 @@ switch ($action) {
         // Normalize: each board gets a {primary, failover} object. Accept the
         // legacy string-shape too (auto-migrate on first save).
         $clean = array();
-        foreach ($payload as $bid => $v) {
-            $bid = (string)$bid;
+        foreach (array('0', '1', '2') as $bid) {
+            $v = isset($payload[$bid]) ? $payload[$bid] : null;
             if (is_array($v)) {
                 $clean[$bid] = array(
                     'primary'  => (isset($v['primary'])  && is_string($v['primary'])  && $v['primary']  !== '') ? $v['primary']  : null,
@@ -784,10 +956,14 @@ switch ($action) {
                 $clean[$bid] = array('primary' => null, 'failover' => null);
             }
         }
-        $sanitized_failovers = sanitize_same_endpoint_failovers(
-            $clean,
-            read_json_file($SAVED_POOLS, array('categories' => array()))
-        );
+        $catalog = read_json_file($SAVED_POOLS, array('categories' => array()));
+        $sanitized_failovers = sanitize_same_endpoint_failovers($clean, $catalog);
+        $conflict = pool_algorithm_conflict($clean, $catalog);
+        if ($conflict !== null) {
+            http_response_code(409);
+            $response = $conflict;
+            break;
+        }
         if (!write_json_file($ASSIGNMENTS, $clean, true)) {
             http_response_code(500);
             $response = array('error' => 'failed to write ' . $ASSIGNMENTS);
@@ -808,6 +984,13 @@ switch ($action) {
         break;
 
     case 'restart':
+        $conflict = pool_algorithm_conflict(read_json_file($ASSIGNMENTS, array()),
+            read_json_file($SAVED_POOLS, array()), false);
+        if ($conflict !== null) {
+            http_response_code(409);
+            $response = $conflict;
+            break;
+        }
         $response = restart_payload($LAUNCHER);
         break;
 

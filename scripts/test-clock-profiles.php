@@ -21,12 +21,50 @@ foreach (array('<img src=x>', '{{7*7}}', "bad\nname") as $badName) {
     profile_expect(bkb_clock_profile_error($badProfile) !== null, 'active markup profile name rejected');
 }
 profile_expect(saved_pools_error(array('categories' => array(array(
-    'id' => 'cat-1', 'name' => 'SAFE & SOUND', 'pools' => array())))) === null, 'normal category accepted');
+    'id' => 'cat-1', 'name' => 'SAFE & SOUND', 'algo' => 'sia', 'pools' => array())))) === null, 'normal category with algo accepted');
 foreach (array('<img src=x>', '{{7*7}}', "bad\nname") as $badName) {
     profile_expect(saved_pools_error(array('categories' => array(array(
         'id' => 'cat-1', 'name' => $badName, 'pools' => array())))) !== null,
         'active markup category name rejected');
 }
+foreach (array('<script>', 'bad algo', str_repeat('a', 33), 42) as $badAlgo) {
+    profile_expect(saved_pools_error(array('categories' => array(array(
+        'id' => 'cat-1', 'name' => 'SAFE', 'algo' => $badAlgo, 'pools' => array())))) !== null,
+        'invalid category algo rejected');
+}
+$legacyMixed = array('categories' => array(
+    array('id' => 'cat-mix', 'name' => 'MIXED', 'pools' => array(
+        array('id' => 'p1', 'name' => 'One', 'url' => 'stratum+tcp://one.example:3334'),
+        array('id' => 'p2', 'name' => 'Two', 'url' => 'stratum+tcp://two.example:3334', 'algo' => ' SIA '),
+        array('id' => 'p3', 'name' => 'Three', 'url' => 'stratum+tcp://three.example:3334', 'algo' => 'decred'),
+    )),
+    array('id' => 'cat-empty', 'name' => 'EMPTY', 'pools' => array()),
+));
+$migrated = normalize_saved_pools($legacyMixed);
+profile_expect(count($migrated['categories']) === 4, 'legacy mixed category splits into one category per algo');
+profile_expect($migrated['categories'][0]['id'] === 'cat-mix' && $migrated['categories'][0]['algo'] === 'blake256r8'
+    && count($migrated['categories'][0]['pools']) === 1 && $migrated['categories'][0]['pools'][0]['id'] === 'p1',
+    'first algo group retains original category and pool id');
+profile_expect($migrated['categories'][1]['id'] === 'cat-mix-sia' && $migrated['categories'][1]['name'] === 'MIXED (Sia)'
+    && $migrated['categories'][1]['algo'] === 'sia' && $migrated['categories'][1]['pools'][0]['id'] === 'p2'
+    && $migrated['categories'][1]['pools'][0]['algo'] === 'sia',
+    'second algo group splits cleanly preserving pool id');
+profile_expect($migrated['categories'][2]['id'] === 'cat-mix-decred' && $migrated['categories'][2]['name'] === 'MIXED (Decred)'
+    && $migrated['categories'][2]['algo'] === 'decred' && $migrated['categories'][2]['pools'][0]['id'] === 'p3',
+    'third algo group splits cleanly preserving pool id');
+profile_expect($migrated['categories'][3]['id'] === 'cat-empty' && $migrated['categories'][3]['algo'] === 'blake256r8',
+    'empty legacy category defaults to blake256r8');
+profile_expect(normalize_saved_pools($migrated) === $migrated, 'normalized saved pools round trip idempotently');
+$catOverride = normalize_saved_pools(array('categories' => array(
+    array('id' => 'cat-sia', 'name' => 'SIA', 'algo' => ' SIA ', 'pools' => array(
+        array('id' => 'p1', 'name' => 'Worker 1', 'url' => 'stratum+tcp://s.example:3334', 'algo' => 'blake256r8'),
+        array('id' => 'p2', 'name' => 'Worker 2', 'url' => 'stratum+tcp://s2.example:3334'),
+    )),
+)));
+profile_expect(count($catOverride['categories']) === 1 && $catOverride['categories'][0]['algo'] === 'sia'
+    && $catOverride['categories'][0]['pools'][0]['algo'] === 'sia'
+    && $catOverride['categories'][0]['pools'][1]['algo'] === 'sia',
+    'explicit category algo propagates to every pool in the category');
 profile_expect(strpos($source, '$saved_pools_error = saved_pools_error($saved_pools);') !== false,
     'restored saved pools are revalidated on load');
 profile_expect(strpos($source, "'categories' => array(),") !== false,

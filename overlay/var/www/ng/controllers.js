@@ -2,6 +2,93 @@
 
 /* Controllers */
 
+var BS_POOL_ALGORITHMS = [
+  {value: 'blake256r8', label: 'Blakecoin (blake256r8)', shortLabel: 'Blakecoin', detail: 'blake256r8'},
+  {value: 'decred', label: 'Decred (blake256r14)', shortLabel: 'Decred', detail: 'blake256r14'},
+  {value: 'sia', label: 'Sia (sia)', shortLabel: 'Sia', detail: 'sia'},
+  {value: 'lbry', label: 'LBRY (lbry)', shortLabel: 'LBRY', detail: 'lbry'},
+  {value: 'pascal', label: 'Pascal (pascal)', shortLabel: 'Pascal', detail: 'pascal'}
+];
+
+function bsSavedCategoryAlgorithm(category) {
+  if (category && typeof category.algo === 'string' && category.algo.trim()) {
+    return category.algo.trim().toLowerCase();
+  }
+  var pools = (category && category.pools) || [];
+  if (pools.length && pools[0] && typeof pools[0].algo === 'string' && pools[0].algo.trim()) {
+    return pools[0].algo.trim().toLowerCase();
+  }
+  return 'blake256r8';
+}
+
+function bsSavedPoolAlgorithm(pool, category) {
+  if (category && typeof category.algo === 'string' && category.algo.trim()) {
+    return category.algo.trim().toLowerCase();
+  }
+  return (pool && typeof pool.algo === 'string' && pool.algo.trim().toLowerCase()) || 'blake256r8';
+}
+
+function bsPoolAlgorithmLabel(algo) {
+  var key = (typeof algo === 'string' && algo.trim().toLowerCase()) || 'blake256r8';
+  for (var i = 0; i < BS_POOL_ALGORITHMS.length; i++) {
+    if (BS_POOL_ALGORITHMS[i].value === key) return BS_POOL_ALGORITHMS[i].shortLabel;
+  }
+  return key;
+}
+
+function bsPoolAlgorithmFullLabel(algo) {
+  var key = (typeof algo === 'string' && algo.trim().toLowerCase()) || 'blake256r8';
+  for (var i = 0; i < BS_POOL_ALGORITHMS.length; i++) {
+    if (BS_POOL_ALGORITHMS[i].value === key) return BS_POOL_ALGORITHMS[i].label;
+  }
+  return key;
+}
+
+function bsPoolAlgorithmConflict(assignments, catalog, edits) {
+  var pools = Object.create(null);
+  var categoriesById = Object.create(null);
+  ((catalog && catalog.categories) || []).forEach(function(category) {
+    if (category && category.id) categoriesById[category.id] = category;
+    (category.pools || []).forEach(function(pool) {
+      pools[pool.id] = {pool: pool, category: category};
+    });
+  });
+  var effectiveAlgo = function(poolId) {
+    var entry = pools[poolId];
+    if (!entry) return '';
+    var edit = edits && edits[poolId];
+    if (edit) {
+      var targetCat = (edit.categoryId && categoriesById[edit.categoryId]) || entry.category;
+      return bsSavedPoolAlgorithm(edit, targetCat);
+    }
+    return bsSavedPoolAlgorithm(entry.pool, entry.category);
+  };
+  var primaries = Object.create(null);
+  var failovers = [];
+  ['0', '1', '2'].forEach(function(board) {
+    var slot = assignments && assignments[board];
+    var primary = typeof slot === 'string' ? slot : slot && slot.primary;
+    if (!primary || !pools[primary]) return;
+    var algo = effectiveAlgo(primary);
+    (primaries[algo] || (primaries[algo] = [])).push(board);
+    var backup = slot && slot.failover;
+    if (backup && pools[backup]) {
+      var failoverAlgo = effectiveAlgo(backup);
+      if (failoverAlgo !== algo) {
+        failovers.push('Board ' + board + ' (' + bsPoolAlgorithmLabel(algo) + ' main, ' + bsPoolAlgorithmLabel(failoverAlgo) + ' failover)');
+      }
+    }
+  });
+  var algorithms = Object.keys(primaries);
+  if (algorithms.length > 1) {
+    return 'All assigned boards must mine the same algorithm. ' + algorithms.map(function(algo) {
+      var boards = primaries[algo];
+      return (boards.length === 1 ? 'Board ' : 'Boards ') + boards.join(', ') + ': ' + bsPoolAlgorithmLabel(algo);
+    }).join('. ') + '.' + (failovers.length ? ' Incompatible failover: ' + failovers.join('. ') + '.' : '');
+  }
+  return failovers.length ? 'Failover must use the same algorithm as its main pool. ' + failovers.join('. ') + '.' : '';
+}
+
 angular.module('Scripta.controllers', [])
 
 
@@ -1300,6 +1387,28 @@ angular.module('Scripta.controllers', [])
   // Snapshot of last-saved assignments — used to detect unsaved changes and revert
   $scope.bsAssignmentsOriginal = null;
   $scope.bsAssignmentsDirty = false;
+  $scope.bsAssignmentAlgorithmWarning = function() {
+    return bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools);
+  };
+  var bsPoolChoiceCache = Object.create(null);
+  $scope.bsPoolChoices = function(board, lane, pools) {
+    var key = board + ':' + lane;
+    var inputs = pools.map(function(pool) {
+      return [pool.id, pool.name || pool.url];
+    });
+    var signature = JSON.stringify(inputs);
+    var cached = bsPoolChoiceCache[key];
+    if (cached && cached.signature === signature) return cached.choices;
+    var choices = inputs.map(function(pool) {
+      return {id: pool[0], label: pool[1]};
+    });
+    bsPoolChoiceCache[key] = {signature: signature, choices: choices};
+    return choices;
+  };
+  $scope.bsCategoryOptionLabel = function(cat) {
+    if (!cat) return '';
+    return cat.name + ' (' + bsPoolAlgorithmLabel(bsSavedCategoryAlgorithm(cat)) + ')';
+  };
   $scope.bsPrimaryEditorOpen = {};
   // Header dropdown lane: 'primary' (default) or 'failover'. Persists across reloads.
   $scope.bsAssignmentsView = (function() {
@@ -1397,6 +1506,26 @@ angular.module('Scripta.controllers', [])
     return null;
   };
 
+  $scope.bsPoolCategoryById = function(poolId) {
+    if (!poolId || !$scope.savedPools || !$scope.savedPools.categories) return null;
+    for (var c = 0; c < $scope.savedPools.categories.length; c++) {
+      var cat = $scope.savedPools.categories[c];
+      var pools = cat.pools || [];
+      for (var p = 0; p < pools.length; p++) {
+        if (pools[p].id === poolId) return cat;
+      }
+    }
+    return null;
+  };
+
+  $scope.bsCategoryById = function(catId) {
+    if (!catId || !$scope.savedPools || !$scope.savedPools.categories) return null;
+    for (var c = 0; c < $scope.savedPools.categories.length; c++) {
+      if ($scope.savedPools.categories[c].id === catId) return $scope.savedPools.categories[c];
+    }
+    return null;
+  };
+
   $scope.bsPoolEndpointKey = function(pool) {
     var url = pool && pool.url ? String(pool.url) : '';
     if (!url) return '';
@@ -1431,6 +1560,32 @@ angular.module('Scripta.controllers', [])
     $scope.bsAssignmentsDirty = true;
   };
 
+  // Categories eligible for the FAILOVER dropdown: categories matching the
+  // board's primary algorithm (preserving the currently selected category if any).
+  $scope.bsFailoverCategoriesForBoard = function(boardId) {
+    var bid = String(boardId);
+    var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
+    var slot = $scope.assignments && $scope.assignments[bid];
+    var primary = slot && slot.primary;
+    if (!primary) return cats;
+    var primaryPool = $scope.bsPoolById(primary);
+    if (!primaryPool) return cats;
+    var primaryAlgo = bsSavedPoolAlgorithm(primaryPool, $scope.bsPoolCategoryById(primary));
+    var currentCatId = $scope.boardCategories && $scope.boardCategories.failover && $scope.boardCategories.failover[bid];
+    var out = [];
+    for (var c = 0; c < cats.length; c++) {
+      var cat = cats[c];
+      var catHasAlgo = typeof cat.algo === 'string' && cat.algo.trim() !== '';
+      var matches = catHasAlgo
+        ? (bsSavedCategoryAlgorithm(cat) === primaryAlgo)
+        : (cat.pools || []).some(function(p) { return bsSavedPoolAlgorithm(p, cat) === primaryAlgo; });
+      if (matches || (currentCatId && cat.id === currentCatId)) {
+        out.push(cat);
+      }
+    }
+    return out;
+  };
+
   // Pools available in the FAILOVER dropdown for a board: only same-algo as
   // that board's primary, excluding the primary itself. Returns [] if the
   // primary isn't set yet (UI disables the dropdown in that case).
@@ -1444,26 +1599,21 @@ angular.module('Scripta.controllers', [])
     var primaryAlgo = null;
     var primaryEndpoint = '';
     var primaryPool = $scope.bsPoolById(primary);
+    var primaryCat = $scope.bsPoolCategoryById(primary);
     if (primaryPool) {
-      primaryAlgo = primaryPool.algo;
+      primaryAlgo = bsSavedPoolAlgorithm(primaryPool, primaryCat);
       primaryEndpoint = $scope.bsPoolEndpointKey(primaryPool);
-    }
-    var cats = $scope.savedPools.categories;
-    for (var c = 0; c < cats.length && !primaryAlgo; c++) {
-      var pools = cats[c].pools || [];
-      for (var p = 0; p < pools.length; p++) {
-        if (pools[p].id === primary) { primaryAlgo = pools[p].algo; break; }
-      }
     }
     if (!primaryAlgo) return [];
     // Collect all same-algo pools in the user-selected failover category,
     // dropping the primary itself.
     var catId = $scope.bsEffectiveCategory(bid, 'failover');
+    var targetCat = $scope.bsCategoryById(catId);
     var inCat = $scope.bsPoolsInCategory(catId);
     var out = [];
     for (var i = 0; i < inCat.length; i++) {
       if (inCat[i].id !== primary &&
-          inCat[i].algo === primaryAlgo &&
+          bsSavedPoolAlgorithm(inCat[i], targetCat) === primaryAlgo &&
           (!primaryEndpoint || $scope.bsPoolEndpointKey(inCat[i]) !== primaryEndpoint)) {
         out.push(inCat[i]);
       }
@@ -1747,17 +1897,12 @@ angular.module('Scripta.controllers', [])
     if (lane === 'primary') {
       var slot = $scope.assignments && $scope.assignments[bid];
       if (slot && slot.failover) {
-        var primaryAlgo = null, failoverAlgo = null;
-        var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
-        for (var c = 0; c < cats.length; c++) {
-          var pools = cats[c].pools || [];
-          for (var p = 0; p < pools.length; p++) {
-            if (pools[p].id === slot.primary)  primaryAlgo  = pools[p].algo;
-            if (pools[p].id === slot.failover) failoverAlgo = pools[p].algo;
-          }
-        }
-        if (!primaryAlgo ||
-            (failoverAlgo && primaryAlgo !== failoverAlgo) ||
+        var primaryPool = $scope.bsPoolById(slot.primary);
+        var failoverPool = $scope.bsPoolById(slot.failover);
+        if (!primaryPool ||
+            (failoverPool &&
+             bsSavedPoolAlgorithm(primaryPool, $scope.bsPoolCategoryById(slot.primary)) !==
+             bsSavedPoolAlgorithm(failoverPool, $scope.bsPoolCategoryById(slot.failover))) ||
             sameEndpoint(slot.primary, slot.failover)) {
           slot.failover = null;
           $scope.boardCategories.failover[bid] = '';
@@ -1776,7 +1921,7 @@ angular.module('Scripta.controllers', [])
 
   // Apply all pending board assignment changes at once.
   $scope.bsApplyAssignments = function() {
-    if (!$scope.assignments) return;
+    if (!$scope.assignments || $scope.bsAssignmentAlgorithmWarning()) return;
     $http.post('f_blakestream.php?action=save_assignments', $scope.assignments)
       .success(function(d) {
         if (d.ok) {
@@ -1796,8 +1941,8 @@ angular.module('Scripta.controllers', [])
           Alertify.log.error('Save failed: ' + (d.error || 'unknown'));
         }
       })
-      .error(function() {
-        Alertify.log.error('Failed to save assignments');
+      .error(function(d) {
+        Alertify.log.error(d && d.error || 'Failed to save assignments');
       });
   };
 
@@ -1826,6 +1971,8 @@ angular.module('Scripta.controllers', [])
       if (d.ok && d.restarted === false) Alertify.log.log(d.message || 'Miner restart pending');
       else if (d.ok) Alertify.log.success('Miner restarting');
       else Alertify.log.error('Restart failed: ' + (d.error || 'unknown'));
+    }).error(function(d) {
+      Alertify.log.error(d && d.error || 'Restart failed');
     });
   };
 
@@ -1859,12 +2006,7 @@ angular.module('Scripta.controllers', [])
       $scope.assignments[b].primary = match.id;
       $scope.bsAssignBoard(b, 'primary');  // re-validate failover algo
     });
-    $http.post('f_blakestream.php?action=save_assignments', $scope.assignments)
-      .success(function(d) {
-        if (d.ok && d.restarted === false) Alertify.log.log(d.message || 'Assignments saved; miner restart pending');
-        else if (d.ok) Alertify.log.success('All 3 boards switched to ' + match.name);
-        else Alertify.log.error('Save failed: ' + (d.error || 'unknown'));
-      });
+    $scope.bsApplyAssignments();
   };
 
   // DISABLE button: any board currently using this pool (as primary OR failover)
@@ -1995,13 +2137,415 @@ angular.module('Scripta.controllers', [])
   $scope.savedPools = {categories: []};
   $scope.bsCollapsedPoolCategories = Object.create(null);
   $scope.bsTogglePoolCategory = function(id) {
+    if ($scope.bsSuppressNextCategoryClick) {
+      $scope.bsSuppressNextCategoryClick = false;
+      return;
+    }
     if ($scope.bsCollapsedPoolCategories[id]) delete $scope.bsCollapsedPoolCategories[id];
     else $scope.bsCollapsedPoolCategories[id] = true;
   };
   $scope.assignments = {};
   $scope.editingPool = null;
+  $scope.editingCategory = null;
+  $scope.categoryDraft = null;
+  $scope.confirmDeleteCategoryId = null;
+  $scope.bsCategoryDrag = {active: false, fromIndex: -1, dropSlot: -1};
+  $scope.bsSuppressNextCategoryClick = false;
+  $scope.bsPoolDrag = {active: false, catId: null, fromIndex: -1, dropSlot: -1};
+  $scope.bsSuppressNextPoolClick = false;
+  $scope.bsPoolAlgorithms = BS_POOL_ALGORITHMS;
   $scope.newCategoryName = '';
+  $scope.newCategoryAlgo = '';
+  $scope.newCategoryAlgoOpen = false;
   $scope.bsPoolOrderDirty = {};
+  $scope.bsPoolSaveInProgress = false;
+
+  var bsCategoryDragHoldTimer = null;
+  var bsCategoryDragContainer = null;
+  var bsCategoryDragStartX = 0;
+  var bsCategoryDragStartY = 0;
+  var bsCategoryDragMoved = false;
+
+  var bsClearCategoryDragBodyClass = function() {
+    if ($window && $window.document && $window.document.body && $window.document.body.classList) {
+      $window.document.body.classList.remove('bs-dragging-category');
+      $window.document.body.classList.remove('bs-dragging-category-moving');
+    }
+  };
+
+  var bsCancelCategoryDrag = function(resetSuppress) {
+    if (bsCategoryDragHoldTimer) {
+      $timeout.cancel(bsCategoryDragHoldTimer);
+      bsCategoryDragHoldTimer = null;
+    }
+    bsCategoryDragContainer = null;
+    bsCategoryDragMoved = false;
+    bsClearCategoryDragBodyClass();
+    $scope.bsCategoryDrag.active = false;
+    $scope.bsCategoryDrag.fromIndex = -1;
+    $scope.bsCategoryDrag.dropSlot = -1;
+    if (resetSuppress) $scope.bsSuppressNextCategoryClick = false;
+    if ($window && $window.document && $window.document.removeEventListener) {
+      $window.document.removeEventListener('mousemove', bsOnCategoryDragMove);
+      $window.document.removeEventListener('mouseup', bsOnCategoryDragUp);
+      $window.removeEventListener('blur', bsOnCategoryDragBlur);
+    }
+  };
+
+  var bsComputeCategoryDropSlot = function(clientY) {
+    if (!bsCategoryDragContainer) return -1;
+    var items = bsCategoryDragContainer.querySelectorAll('.bs-pool-category');
+    if (!items || !items.length) return -1;
+    for (var i = 0; i < items.length; i++) {
+      var rect = items[i].getBoundingClientRect();
+      if (clientY < rect.top + (rect.height / 2)) {
+        return i;
+      }
+    }
+    return items.length;
+  };
+
+  var bsOnCategoryDragMove = function(ev) {
+    if (!$scope.bsCategoryDrag.active) {
+      // Cancel pending hold if the pointer drifts significantly before the hold fires
+      if (Math.abs(ev.clientX - bsCategoryDragStartX) > 6 || Math.abs(ev.clientY - bsCategoryDragStartY) > 6) {
+        if (bsCategoryDragHoldTimer) {
+          $timeout.cancel(bsCategoryDragHoldTimer);
+          bsCategoryDragHoldTimer = null;
+        }
+        bsCancelCategoryDrag(true);
+      }
+      return;
+    }
+    ev.preventDefault();
+    if (!bsCategoryDragMoved && (Math.abs(ev.clientX - bsCategoryDragStartX) > 2 || Math.abs(ev.clientY - bsCategoryDragStartY) > 2)) {
+      bsCategoryDragMoved = true;
+      if ($window && $window.document && $window.document.body && $window.document.body.classList) {
+        $window.document.body.classList.add('bs-dragging-category-moving');
+      }
+    }
+    // Gentle auto-scroll near top/bottom edge of scrollable category list
+    if (bsCategoryDragContainer) {
+      var crect = bsCategoryDragContainer.getBoundingClientRect();
+      if (ev.clientY < crect.top + 28) bsCategoryDragContainer.scrollTop -= 10;
+      else if (ev.clientY > crect.bottom - 28) bsCategoryDragContainer.scrollTop += 10;
+    }
+    var nextSlot = bsComputeCategoryDropSlot(ev.clientY);
+    if (nextSlot !== $scope.bsCategoryDrag.dropSlot) {
+      $scope.$apply(function() {
+        $scope.bsCategoryDrag.dropSlot = nextSlot;
+      });
+    }
+  };
+
+  var bsOnCategoryDragUp = function() {
+    var wasActive = $scope.bsCategoryDrag.active;
+    var fromIndex = $scope.bsCategoryDrag.fromIndex;
+    var dropSlot = $scope.bsCategoryDrag.dropSlot;
+    $scope.$apply(function() {
+      bsCancelCategoryDrag(false);
+      if (wasActive) {
+        $scope.bsSuppressNextCategoryClick = true;
+        $timeout(function() { $scope.bsSuppressNextCategoryClick = false; }, 0);
+        if (fromIndex >= 0 && dropSlot >= 0 && dropSlot !== fromIndex && dropSlot !== fromIndex + 1) {
+          var targetIndex = dropSlot > fromIndex ? dropSlot - 1 : dropSlot;
+          $scope.bsReorderCategory(fromIndex, targetIndex);
+        }
+      }
+    });
+  };
+
+  var bsOnCategoryDragBlur = function() {
+    if (!$scope.bsCategoryDrag.active && !bsCategoryDragHoldTimer) return;
+    $scope.$apply(function() {
+      bsCancelCategoryDrag(true);
+    });
+  };
+
+  $scope.bsCategoryDragMouseDown = function(cat, index, $event) {
+    if (!$event || $event.button !== 0) return;
+    if ($scope.bsPoolSaveInProgress) return;
+    if ($scope.confirmDeleteCategoryId === (cat && cat.id)) return;
+    var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
+    if (cats.length < 2) return;
+    bsCancelCategoryDrag(true);
+    bsCategoryDragStartX = $event.clientX;
+    bsCategoryDragStartY = $event.clientY;
+    var el = $event.currentTarget || $event.target;
+    while (el && !(el.classList && el.classList.contains('bs-pool-categories'))) {
+      el = el.parentNode;
+    }
+    bsCategoryDragContainer = el;
+    if ($window && $window.document && $window.document.addEventListener) {
+      $window.document.addEventListener('mousemove', bsOnCategoryDragMove);
+      $window.document.addEventListener('mouseup', bsOnCategoryDragUp);
+      $window.addEventListener('blur', bsOnCategoryDragBlur);
+    }
+    bsCategoryDragHoldTimer = $timeout(function() {
+      bsCategoryDragHoldTimer = null;
+      if ($scope.bsPendingEditCount && $scope.bsPendingEditCount() > 0) {
+        Alertify.log.error('Update or cancel pending pool edits before reordering');
+        bsCancelCategoryDrag(true);
+        return;
+      }
+      $scope.confirmDeleteCategoryId = null;
+      $scope.editingCategory = null;
+      $scope.categoryDraft = null;
+      $scope.bsCategoryDrag.active = true;
+      $scope.bsCategoryDrag.fromIndex = index;
+      $scope.bsCategoryDrag.dropSlot = index;
+      if ($window && $window.document && $window.document.body && $window.document.body.classList) {
+        $window.document.body.classList.add('bs-dragging-category');
+      }
+    }, 180);
+  };
+
+  $scope.bsCategoryDropClass = function(index) {
+    if (!$scope.bsCategoryDrag.active) return '';
+    var from = $scope.bsCategoryDrag.fromIndex;
+    var slot = $scope.bsCategoryDrag.dropSlot;
+    var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
+    if (slot < 0 || slot === from || slot === from + 1) return '';
+    if (slot < cats.length && slot === index) return 'before';
+    if (slot === cats.length && index === cats.length - 1) return 'after';
+    return '';
+  };
+
+  var bsPoolDragHoldTimer = null;
+  var bsPoolDragListEl = null;
+  var bsPoolDragScrollEl = null;
+  var bsPoolDragStartX = 0;
+  var bsPoolDragStartY = 0;
+  var bsPoolDragMoved = false;
+
+  var bsCancelPoolDrag = function(resetSuppress) {
+    if (bsPoolDragHoldTimer) {
+      $timeout.cancel(bsPoolDragHoldTimer);
+      bsPoolDragHoldTimer = null;
+    }
+    bsPoolDragListEl = null;
+    bsPoolDragScrollEl = null;
+    bsPoolDragMoved = false;
+    bsClearCategoryDragBodyClass();
+    $scope.bsPoolDrag.active = false;
+    $scope.bsPoolDrag.catId = null;
+    $scope.bsPoolDrag.fromIndex = -1;
+    $scope.bsPoolDrag.dropSlot = -1;
+    if (resetSuppress) $scope.bsSuppressNextPoolClick = false;
+    if ($window && $window.document && $window.document.removeEventListener) {
+      $window.document.removeEventListener('mousemove', bsOnPoolDragMove);
+      $window.document.removeEventListener('mouseup', bsOnPoolDragUp);
+      $window.removeEventListener('blur', bsOnPoolDragBlur);
+    }
+  };
+
+  var bsComputePoolDropSlot = function(clientY) {
+    if (!bsPoolDragListEl) return -1;
+    var items = bsPoolDragListEl.querySelectorAll('.bs-pool-item');
+    if (!items || !items.length) return -1;
+    for (var i = 0; i < items.length; i++) {
+      var rect = items[i].getBoundingClientRect();
+      if (clientY < rect.top + (rect.height / 2)) {
+        return i;
+      }
+    }
+    return items.length;
+  };
+
+  var bsOnPoolDragMove = function(ev) {
+    if (!$scope.bsPoolDrag.active) {
+      if (Math.abs(ev.clientX - bsPoolDragStartX) > 6 || Math.abs(ev.clientY - bsPoolDragStartY) > 6) {
+        bsCancelPoolDrag(true);
+      }
+      return;
+    }
+    ev.preventDefault();
+    if (!bsPoolDragMoved && (Math.abs(ev.clientX - bsPoolDragStartX) > 2 || Math.abs(ev.clientY - bsPoolDragStartY) > 2)) {
+      bsPoolDragMoved = true;
+      if ($window && $window.document && $window.document.body && $window.document.body.classList) {
+        $window.document.body.classList.add('bs-dragging-category-moving');
+      }
+    }
+    if (bsPoolDragScrollEl) {
+      var crect = bsPoolDragScrollEl.getBoundingClientRect();
+      if (ev.clientY < crect.top + 28) bsPoolDragScrollEl.scrollTop -= 10;
+      else if (ev.clientY > crect.bottom - 28) bsPoolDragScrollEl.scrollTop += 10;
+    }
+    var nextSlot = bsComputePoolDropSlot(ev.clientY);
+    if (nextSlot !== $scope.bsPoolDrag.dropSlot) {
+      $scope.$apply(function() {
+        $scope.bsPoolDrag.dropSlot = nextSlot;
+      });
+    }
+  };
+
+  var bsOnPoolDragUp = function() {
+    var wasActive = $scope.bsPoolDrag.active;
+    var catId = $scope.bsPoolDrag.catId;
+    var fromIndex = $scope.bsPoolDrag.fromIndex;
+    var dropSlot = $scope.bsPoolDrag.dropSlot;
+    $scope.$apply(function() {
+      bsCancelPoolDrag(false);
+      if (wasActive) {
+        $scope.bsSuppressNextPoolClick = true;
+        $timeout(function() { $scope.bsSuppressNextPoolClick = false; }, 0);
+        if (catId && fromIndex >= 0 && dropSlot >= 0 && dropSlot !== fromIndex && dropSlot !== fromIndex + 1) {
+          var targetIndex = dropSlot > fromIndex ? dropSlot - 1 : dropSlot;
+          $scope.bsReorderPool(catId, fromIndex, targetIndex);
+        }
+      }
+    });
+  };
+
+  var bsOnPoolDragBlur = function() {
+    if (!$scope.bsPoolDrag.active && !bsPoolDragHoldTimer) return;
+    $scope.$apply(function() {
+      bsCancelPoolDrag(true);
+    });
+  };
+
+  $scope.bsPoolDragMouseDown = function(cat, index, $event) {
+    if (!$event || $event.button !== 0) return;
+    if ($scope.bsPoolSaveInProgress) return;
+    if (!cat || !angular.isArray(cat.pools) || cat.pools.length < 2) return;
+    bsCancelPoolDrag(true);
+    bsPoolDragStartX = $event.clientX;
+    bsPoolDragStartY = $event.clientY;
+    var el = $event.currentTarget || $event.target;
+    var listEl = null;
+    var scrollEl = null;
+    while (el) {
+      if (!listEl && el.classList && el.classList.contains('list-group')) listEl = el;
+      if (!scrollEl && el.classList && el.classList.contains('bs-pool-categories')) {
+        scrollEl = el;
+        break;
+      }
+      el = el.parentNode;
+    }
+    bsPoolDragListEl = listEl;
+    bsPoolDragScrollEl = scrollEl;
+    if ($window && $window.document && $window.document.addEventListener) {
+      $window.document.addEventListener('mousemove', bsOnPoolDragMove);
+      $window.document.addEventListener('mouseup', bsOnPoolDragUp);
+      $window.addEventListener('blur', bsOnPoolDragBlur);
+    }
+    bsPoolDragHoldTimer = $timeout(function() {
+      bsPoolDragHoldTimer = null;
+      if ($scope.bsPendingEditCount && $scope.bsPendingEditCount() > 0) {
+        Alertify.log.error('Update or cancel pending pool edits before reordering');
+        bsCancelPoolDrag(true);
+        return;
+      }
+      $scope.confirmDeleteCategoryId = null;
+      $scope.bsPoolDrag.active = true;
+      $scope.bsPoolDrag.catId = cat.id;
+      $scope.bsPoolDrag.fromIndex = index;
+      $scope.bsPoolDrag.dropSlot = index;
+      if ($window && $window.document && $window.document.body && $window.document.body.classList) {
+        $window.document.body.classList.add('bs-dragging-category');
+      }
+    }, 180);
+  };
+
+  $scope.bsPoolDropClass = function(catId, index) {
+    if (!$scope.bsPoolDrag.active || $scope.bsPoolDrag.catId !== catId) return '';
+    var from = $scope.bsPoolDrag.fromIndex;
+    var slot = $scope.bsPoolDrag.dropSlot;
+    var cat = $scope.bsCategoryById(catId);
+    var pools = (cat && cat.pools) || [];
+    if (slot < 0 || slot === from || slot === from + 1) return '';
+    if (slot < pools.length && slot === index) return 'before';
+    if (slot === pools.length && index === pools.length - 1) return 'after';
+    return '';
+  };
+
+  var bsOnNewCategoryDocClick = function(ev) {
+    if (!$scope.newCategoryAlgoOpen) return;
+    var el = ev && ev.target;
+    while (el) {
+      if (el.classList && el.classList.contains('bs-add-pool-category')) return;
+      el = el.parentNode;
+    }
+    $scope.$apply(function() {
+      $scope.newCategoryAlgoOpen = false;
+    });
+  };
+  var bsOnNewCategoryKeydown = function(ev) {
+    if (!$scope.newCategoryAlgoOpen && !$scope.confirmDeleteCategoryId &&
+        !$scope.bsCategoryDrag.active && !$scope.bsPoolDrag.active) return;
+    if (ev && (ev.key === 'Escape' || ev.keyCode === 27)) {
+      $scope.$apply(function() {
+        $scope.newCategoryAlgoOpen = false;
+        $scope.confirmDeleteCategoryId = null;
+        if ($scope.bsCategoryDrag.active || bsCategoryDragHoldTimer) {
+          bsCancelCategoryDrag(false);
+          $scope.bsSuppressNextCategoryClick = true;
+        }
+        if ($scope.bsPoolDrag.active || bsPoolDragHoldTimer) {
+          bsCancelPoolDrag(false);
+          $scope.bsSuppressNextPoolClick = true;
+        }
+      });
+    }
+  };
+  if ($window && $window.document && $window.document.addEventListener) {
+    $window.document.addEventListener('click', bsOnNewCategoryDocClick);
+    $window.document.addEventListener('keydown', bsOnNewCategoryKeydown);
+    $scope.$on('$destroy', function() {
+      bsCancelCategoryDrag(true);
+      bsCancelPoolDrag(true);
+      $window.document.removeEventListener('click', bsOnNewCategoryDocClick);
+      $window.document.removeEventListener('keydown', bsOnNewCategoryKeydown);
+    });
+  }
+
+  $scope.bsCategoryById = function(catId, catalog) {
+    var cats = ((catalog || $scope.savedPools) && (catalog || $scope.savedPools).categories) || [];
+    if (!catId) return null;
+    for (var i = 0; i < cats.length; i++) {
+      if (cats[i] && cats[i].id === catId) return cats[i];
+    }
+    return null;
+  };
+
+  $scope.bsCategoryAlgoLabel = function(cat) {
+    return bsPoolAlgorithmLabel(bsSavedCategoryAlgorithm(cat));
+  };
+
+  $scope.bsCategoryOptionLabel = function(cat) {
+    if (!cat) return '';
+    return cat.name + ' (' + bsPoolAlgorithmLabel(bsSavedCategoryAlgorithm(cat)) + ')';
+  };
+
+  var bsCustomCategoryAlgoOptions = Object.create(null);
+  $scope.bsCategoryAlgoOptions = function(currentAlgo) {
+    var norm = (typeof currentAlgo === 'string' && currentAlgo.trim().toLowerCase()) || '';
+    if (!norm) return BS_POOL_ALGORITHMS;
+    for (var i = 0; i < BS_POOL_ALGORITHMS.length; i++) {
+      if (BS_POOL_ALGORITHMS[i].value === norm) return BS_POOL_ALGORITHMS;
+    }
+    if (!bsCustomCategoryAlgoOptions[norm]) {
+      bsCustomCategoryAlgoOptions[norm] = BS_POOL_ALGORITHMS.concat([{value: norm, label: norm, shortLabel: norm}]);
+    }
+    return bsCustomCategoryAlgoOptions[norm];
+  };
+
+  $scope.bsPoolDraftAlgoDisplay = function() {
+    if (!$scope.poolDraft || !$scope.poolDraft.categoryId) {
+      return '\u2014 Choose a category \u2014';
+    }
+    var cat = $scope.bsCategoryById($scope.poolDraft.categoryId);
+    if (cat) return bsPoolAlgorithmFullLabel(bsSavedCategoryAlgorithm(cat));
+    return bsPoolAlgorithmFullLabel($scope.poolDraft.algo);
+  };
+
+  $scope.bsPoolDraftCategoryChanged = function() {
+    if (!$scope.poolDraft || !$scope.poolDraft.categoryId) return;
+    var cat = $scope.bsCategoryById($scope.poolDraft.categoryId);
+    if (cat) {
+      $scope.poolDraft.algo = bsSavedCategoryAlgorithm(cat);
+    }
+  };
 
   // Returns a fresh poolDraft for the Add Pool form. Auto-selects the
   // category when there is exactly one (no point making the user click
@@ -2011,6 +2555,7 @@ angular.module('Scripta.controllers', [])
     var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
     if (cats.length === 1 && cats[0] && cats[0].id) {
       d.categoryId = cats[0].id;
+      d.algo = bsSavedCategoryAlgorithm(cats[0]);
     }
     return d;
   };
@@ -2034,6 +2579,9 @@ angular.module('Scripta.controllers', [])
         if (!$scope.editingPool && $scope.poolDraft && !$scope.poolDraft.categoryId
             && d.categories.length === 1 && d.categories[0].id) {
           $scope.poolDraft.categoryId = d.categories[0].id;
+          if (typeof d.categories[0].algo === 'string' && d.categories[0].algo.trim()) {
+            $scope.poolDraft.algo = d.categories[0].algo.trim().toLowerCase();
+          }
         }
       } else {
         Alertify.log.error('Failed to load saved pools');
@@ -2049,19 +2597,25 @@ angular.module('Scripta.controllers', [])
     });
   };
 
-  $scope.bsSavePoolsBlob = function(silent) {
-    return $http.post('f_blakestream.php?action=save_pools', $scope.savedPools)
+  $scope.bsSavePoolsBlob = function(silent, catalog, onSaved) {
+    return $http.post('f_blakestream.php?action=save_pools', catalog || $scope.savedPools)
       .success(function(d) {
         if (d && d.ok) {
+          if (d.categories && angular.isArray(d.categories)) {
+            $scope.savedPools = angular.extend({}, catalog || $scope.savedPools, {categories: d.categories});
+          } else if (catalog) {
+            $scope.savedPools = catalog;
+          }
           $scope.bsPoolOrderDirty = {};
+          if (onSaved) onSaved();
         }
         if (!silent) {
           if (d.ok) Alertify.log.success(d.message || 'Pools saved');
           else Alertify.log.error('Save failed: ' + (d.error || 'unknown'));
         }
       })
-      .error(function() {
-        Alertify.log.error('Failed to save pools');
+      .error(function(d) {
+        Alertify.log.error(d && d.error || 'Failed to save pools');
       });
   };
 
@@ -2074,37 +2628,344 @@ angular.module('Scripta.controllers', [])
     $scope.bsSavePoolsBlob();
   };
 
+  $scope.bsHasNewCategoryName = function() {
+    return !!($scope.newCategoryName && $scope.newCategoryName.trim());
+  };
+
+  $scope.bsNewCategoryAlgoShortLabel = function() {
+    if (!$scope.newCategoryAlgo) return 'Algo';
+    return bsPoolAlgorithmLabel($scope.newCategoryAlgo);
+  };
+
+  $scope.bsNewCategoryNameChanged = function() {
+    if (!$scope.bsHasNewCategoryName()) {
+      $scope.newCategoryAlgo = '';
+      $scope.newCategoryAlgoOpen = false;
+    }
+  };
+
+  $scope.bsToggleNewCategoryAlgoMenu = function($event) {
+    if ($event) {
+      $event.preventDefault();
+      $event.stopPropagation();
+    }
+    if (!$scope.bsHasNewCategoryName()) return;
+    $scope.newCategoryAlgoOpen = !$scope.newCategoryAlgoOpen;
+  };
+
+  $scope.bsSelectNewCategoryAlgo = function(algo, $event) {
+    if ($event) {
+      $event.preventDefault();
+      $event.stopPropagation();
+    }
+    $scope.newCategoryAlgo = bsSavedCategoryAlgorithm({algo: algo});
+    $scope.newCategoryAlgoOpen = false;
+  };
+
+  $scope.bsNewCategoryKeyup = function($event) {
+    if (!$event) return;
+    if ($event.keyCode === 27) {
+      $scope.newCategoryAlgoOpen = false;
+      return;
+    }
+    if ($event.keyCode !== 13) return;
+    if (!$scope.bsHasNewCategoryName()) return;
+    if (!$scope.newCategoryAlgo) {
+      $scope.newCategoryAlgoOpen = true;
+      return;
+    }
+    $scope.bsAddCategory();
+  };
+
   $scope.bsAddCategory = function() {
+    if ($scope.bsPoolSaveInProgress) return;
     var name = ($scope.newCategoryName || '').trim();
     if (!name) return;
-    if (!$scope.savedPools.categories) $scope.savedPools.categories = [];
+    if (!$scope.newCategoryAlgo) {
+      $scope.newCategoryAlgoOpen = true;
+      return;
+    }
+    var catalog = angular.copy($scope.savedPools || {categories: []});
+    if (!angular.isArray(catalog.categories)) catalog.categories = [];
     // Check duplicate name
-    for (var i = 0; i < $scope.savedPools.categories.length; i++) {
-      if ($scope.savedPools.categories[i].name.toLowerCase() === name.toLowerCase()) {
+    for (var i = 0; i < catalog.categories.length; i++) {
+      if (catalog.categories[i].name.toLowerCase() === name.toLowerCase()) {
         Alertify.log.error('Category "' + name + '" already exists');
         return;
       }
     }
-    $scope.savedPools.categories.push({
+    var algo = bsSavedCategoryAlgorithm({algo: $scope.newCategoryAlgo});
+    var newCat = {
       id: $scope.bsUuid('cat'),
-      name: name.toUpperCase(),
+      name: name,
+      algo: algo,
       pools: []
-    });
-    $scope.newCategoryName = '';
-    $scope.bsSavePoolsBlob();
+    };
+    catalog.categories.push(newCat);
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, catalog, function() {
+      $scope.newCategoryName = '';
+      $scope.newCategoryAlgo = '';
+      $scope.newCategoryAlgoOpen = false;
+      if (!$scope.editingPool && $scope.poolDraft && !$scope.poolDraft.categoryId &&
+          $scope.savedPools.categories.length === 1) {
+        $scope.poolDraft.categoryId = newCat.id;
+        $scope.poolDraft.algo = newCat.algo;
+      }
+    }).then(function() { $scope.bsPoolSaveInProgress = false; },
+            function() { $scope.bsPoolSaveInProgress = false; });
   };
 
-  $scope.bsRemoveCategory = function(cat) {
-    if (cat.pools && cat.pools.length > 0) {
-      Alertify.log.error('Category not empty');
+  $scope.bsEditCategory = function(cat, $event) {
+    if ($event) {
+      $event.preventDefault();
+      $event.stopPropagation();
+    }
+    if (!cat) return;
+    if ($scope.editingCategory && $scope.editingCategory.id === cat.id) {
+      $scope.bsCancelCategoryEdit();
       return;
     }
-    $scope.bsConfirm('Delete category <b>' + $scope.bsHtmlEscape(cat.name) + '</b>?', function() {
-      $scope.savedPools.categories = $scope.savedPools.categories.filter(function(c) {
-        return c.id !== cat.id;
-      });
-      $scope.bsSavePoolsBlob();
-    }, {title: 'Delete category', yesLabel: 'Delete'});
+    if ($scope.bsPendingEditCount && $scope.bsPendingEditCount() > 0) {
+      Alertify.log.error('Update or cancel pending pool edits before editing a category');
+      return;
+    }
+    $scope.confirmDeleteCategoryId = null;
+    $scope.editingCategory = cat;
+    $scope.categoryDraft = {
+      id: cat.id,
+      name: cat.name,
+      algo: bsSavedCategoryAlgorithm(cat)
+    };
+  };
+
+  $scope.bsCancelCategoryEdit = function() {
+    $scope.editingCategory = null;
+    $scope.categoryDraft = null;
+  };
+
+  $scope.bsCategoryEditDuplicateName = function() {
+    if (!$scope.editingCategory || !$scope.categoryDraft) return false;
+    var name = ($scope.categoryDraft.name || '').trim().toLowerCase();
+    if (!name) return false;
+    var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
+    for (var i = 0; i < cats.length; i++) {
+      if (cats[i].id !== $scope.categoryDraft.id &&
+          String(cats[i].name || '').trim().toLowerCase() === name) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  $scope.bsCategoryEditCatalog = function() {
+    var catalog = angular.copy($scope.savedPools || {categories: []});
+    if (!$scope.categoryDraft || !angular.isArray(catalog.categories)) return catalog;
+    var name = ($scope.categoryDraft.name || '').trim();
+    var algo = bsSavedCategoryAlgorithm({algo: $scope.categoryDraft.algo});
+    for (var i = 0; i < catalog.categories.length; i++) {
+      var c = catalog.categories[i];
+      if (c.id === $scope.categoryDraft.id) {
+        if (name) c.name = name;
+        c.algo = algo;
+        var pools = c.pools || [];
+        for (var j = 0; j < pools.length; j++) {
+          pools[j].algo = algo;
+        }
+        break;
+      }
+    }
+    return catalog;
+  };
+
+  $scope.bsCategoryEditAlgorithmWarning = function() {
+    if (!$scope.editingCategory || !$scope.categoryDraft) return '';
+    var candidate = $scope.bsCategoryEditCatalog();
+    var conflict = bsPoolAlgorithmConflict($scope.assignments, candidate);
+    return conflict !== bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools) ? conflict : '';
+  };
+
+  $scope.bsSaveCategoryDisabled = function() {
+    if (!$scope.editingCategory || !$scope.categoryDraft || $scope.bsPoolSaveInProgress) return true;
+    var name = ($scope.categoryDraft.name || '').trim();
+    if (!name) return true;
+    if ($scope.bsCategoryEditDuplicateName()) return true;
+    var orig = $scope.bsCategoryById($scope.categoryDraft.id);
+    if (!orig) return true;
+    var nextAlgo = bsSavedCategoryAlgorithm({algo: $scope.categoryDraft.algo});
+    if (name === String(orig.name || '').trim() && nextAlgo === bsSavedCategoryAlgorithm(orig)) return true;
+    return !!$scope.bsCategoryEditAlgorithmWarning();
+  };
+
+  $scope.bsSaveCategoryEdit = function() {
+    if ($scope.bsPoolSaveInProgress || !$scope.editingCategory || !$scope.categoryDraft) return;
+    var name = ($scope.categoryDraft.name || '').trim();
+    if (!name) {
+      Alertify.log.error('Category name required');
+      return;
+    }
+    if ($scope.bsCategoryEditDuplicateName()) {
+      Alertify.log.error('Category "' + name + '" already exists');
+      return;
+    }
+    if ($scope.bsCategoryEditAlgorithmWarning()) return;
+    var catId = $scope.categoryDraft.id;
+    var nextAlgo = bsSavedCategoryAlgorithm({algo: $scope.categoryDraft.algo});
+    var catalog = $scope.bsCategoryEditCatalog();
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, catalog, function() {
+      if ($scope.poolDraft && $scope.poolDraft.categoryId === catId) {
+        $scope.poolDraft.algo = nextAlgo;
+      }
+      $scope.editingCategory = null;
+      $scope.categoryDraft = null;
+    }).then(function() { $scope.bsPoolSaveInProgress = false; },
+            function() { $scope.bsPoolSaveInProgress = false; });
+  };
+
+  $scope.bsCategoryAssignedBoards = function(cat) {
+    var pools = (cat && cat.pools) || [];
+    var poolIdSet = Object.create(null);
+    for (var i = 0; i < pools.length; i++) {
+      if (pools[i] && pools[i].id) poolIdSet[pools[i].id] = true;
+    }
+    var assignedBoards = [];
+    for (var bid in $scope.assignments) {
+      if (!$scope.assignments.hasOwnProperty(bid)) continue;
+      var slot = $scope.assignments[bid];
+      if (slot && (poolIdSet[slot.primary] || poolIdSet[slot.failover])) {
+        assignedBoards.push(bid);
+      }
+    }
+    return assignedBoards;
+  };
+
+  $scope.bsDeleteCategoryPrompt = function(cat) {
+    if (!cat) return 'Delete?';
+    var pools = cat.pools || [];
+    if (pools.length === 0) return 'Delete category?';
+    var boards = $scope.bsCategoryAssignedBoards(cat);
+    if (boards.length > 0) {
+      return 'Delete + idle bd ' + boards.join(',') + '?';
+    }
+    return 'Delete + ' + pools.length + (pools.length === 1 ? ' pool?' : ' pools?');
+  };
+
+  $scope.bsRemoveCategory = function(cat, $event) {
+    if ($event) {
+      $event.preventDefault();
+      $event.stopPropagation();
+    }
+    if (!cat || $scope.bsPoolSaveInProgress) return;
+    $scope.editingCategory = null;
+    $scope.categoryDraft = null;
+    $scope.confirmDeleteCategoryId = cat.id;
+  };
+
+  $scope.bsCancelDeleteCategory = function($event) {
+    if ($event) {
+      $event.preventDefault();
+      $event.stopPropagation();
+    }
+    $scope.confirmDeleteCategoryId = null;
+  };
+
+  $scope.bsConfirmDeleteCategory = function(cat, $event) {
+    if ($event) {
+      $event.preventDefault();
+      $event.stopPropagation();
+    }
+    if (!cat || $scope.bsPoolSaveInProgress) return;
+    var pools = cat.pools || [];
+    var poolIdSet = Object.create(null);
+    for (var i = 0; i < pools.length; i++) {
+      if (pools[i] && pools[i].id) poolIdSet[pools[i].id] = true;
+    }
+    var assignedBoards = $scope.bsCategoryAssignedBoards(cat);
+    var catalog = angular.copy($scope.savedPools || {categories: []});
+    catalog.categories = (catalog.categories || []).filter(function(c) {
+      return c.id !== cat.id;
+    });
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, catalog, function() {
+      $scope.confirmDeleteCategoryId = null;
+      for (var pid in poolIdSet) {
+        if (poolIdSet[pid]) delete $scope.pendingEdits[pid];
+      }
+      if ($scope.editingCategory && $scope.editingCategory.id === cat.id) {
+        $scope.editingCategory = null;
+        $scope.categoryDraft = null;
+      }
+      if ($scope.editingPool && poolIdSet[$scope.editingPool.id]) {
+        $scope.editingPool = null;
+        $scope.poolDraft = $scope.bsFreshPoolDraft();
+      } else if ($scope.poolDraft && $scope.poolDraft.categoryId === cat.id) {
+        $scope.poolDraft.categoryId = '';
+      }
+      if (assignedBoards.length > 0) {
+        var nextAssignments = angular.copy($scope.assignments || {});
+        for (var b = 0; b < assignedBoards.length; b++) {
+          var boardSlot = nextAssignments[assignedBoards[b]];
+          if (!boardSlot) continue;
+          if (poolIdSet[boardSlot.primary]) {
+            boardSlot.primary = null;
+            boardSlot.failover = null;
+          } else if (poolIdSet[boardSlot.failover]) {
+            boardSlot.failover = null;
+          }
+        }
+        $scope.assignments = nextAssignments;
+        $http.post('f_blakestream.php?action=save_assignments', nextAssignments);
+      }
+    }).then(function() { $scope.bsPoolSaveInProgress = false; },
+            function() { $scope.bsPoolSaveInProgress = false; });
+  };
+
+  $scope.bsReorderCategory = function(fromIndex, toIndex) {
+    if ($scope.bsPoolSaveInProgress) return false;
+    if ($scope.bsPendingEditCount && $scope.bsPendingEditCount() > 0) {
+      Alertify.log.error('Update or cancel pending pool edits before reordering');
+      return false;
+    }
+    var catalog = angular.copy($scope.savedPools || {categories: []});
+    var cats = catalog.categories;
+    if (!angular.isArray(cats) || fromIndex === toIndex ||
+        fromIndex < 0 || fromIndex >= cats.length ||
+        toIndex < 0 || toIndex >= cats.length) {
+      return false;
+    }
+    var moved = cats.splice(fromIndex, 1)[0];
+    cats.splice(toIndex, 0, moved);
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, catalog).then(
+      function() { $scope.bsPoolSaveInProgress = false; },
+      function() { $scope.bsPoolSaveInProgress = false; }
+    );
+    return true;
+  };
+
+  $scope.bsReorderPool = function(catId, fromIndex, toIndex) {
+    if ($scope.bsPoolSaveInProgress) return false;
+    if ($scope.bsPendingEditCount && $scope.bsPendingEditCount() > 0) {
+      Alertify.log.error('Update or cancel pending pool edits before reordering');
+      return false;
+    }
+    var catalog = angular.copy($scope.savedPools || {categories: []});
+    var targetCat = $scope.bsCategoryById(catId, catalog);
+    var pools = targetCat && targetCat.pools;
+    if (!angular.isArray(pools) || fromIndex === toIndex ||
+        fromIndex < 0 || fromIndex >= pools.length ||
+        toIndex < 0 || toIndex >= pools.length) {
+      return false;
+    }
+    var moved = pools.splice(fromIndex, 1)[0];
+    pools.splice(toIndex, 0, moved);
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, catalog).then(
+      function() { $scope.bsPoolSaveInProgress = false; },
+      function() { $scope.bsPoolSaveInProgress = false; }
+    );
+    return true;
   };
 
   $scope.bsMovePool = function(cat, index, delta, $event) {
@@ -2138,10 +2999,11 @@ angular.module('Scripta.controllers', [])
   // so we can compare apples to apples against poolDraft.
   $scope.bsPoolFingerprint = function(p) {
     if (!p) return '';
+    var cat = p.categoryId ? $scope.bsCategoryById(p.categoryId) : null;
     return JSON.stringify({
       name: p.name || '',
       url: p.url || '',
-      algo: p.algo || 'blake256r8',
+      algo: bsSavedPoolAlgorithm(p, cat),
       user: p.user || '',
       pass: p.pass || 'x',
       extranonce: !!p.extranonce,
@@ -2157,7 +3019,10 @@ angular.module('Scripta.controllers', [])
       var pools = cat.pools || [];
       for (var j = 0; j < pools.length; j++) {
         if (pools[j].id === poolId) {
-          return angular.extend({}, pools[j], {categoryId: cat.id});
+          return angular.extend({}, pools[j], {
+            categoryId: cat.id,
+            algo: bsSavedPoolAlgorithm(pools[j], cat)
+          });
         }
       }
     }
@@ -2184,9 +3049,9 @@ angular.module('Scripta.controllers', [])
   // Commit current poolDraft to pendingEdits if dirty. Called whenever the
   // user is about to switch away from the current edit.
   $scope.bsCommitCurrentToPending = function() {
-    if ($scope.bsCurrentDraftDirty()) {
-      $scope.pendingEdits[$scope.poolDraft.id] = angular.copy($scope.poolDraft);
-    }
+    if (!$scope.editingPool || !$scope.poolDraft.id) return;
+    if ($scope.bsCurrentDraftDirty()) $scope.pendingEdits[$scope.poolDraft.id] = angular.copy($scope.poolDraft);
+    else delete $scope.pendingEdits[$scope.poolDraft.id];
   };
 
   // How many pools have pending edits in total (committed + currently dirty)?
@@ -2211,9 +3076,19 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsSavePoolDraftDisabled = function() {
+    if ($scope.bsPoolSaveInProgress) return true;
     if (!$scope.bsPoolDraftValid()) return true;
     if (!$scope.editingPool) return false;
-    return $scope.bsPendingEditCount() < 1;
+    return $scope.bsPendingEditCount() < 1 || !!$scope.bsPoolEditAlgorithmWarning();
+  };
+
+  $scope.bsPoolEditAlgorithmWarning = function() {
+    if (!$scope.editingPool) return '';
+    var edits = angular.extend(Object.create(null), $scope.pendingEdits);
+    if ($scope.bsCurrentDraftDirty()) edits[$scope.poolDraft.id] = $scope.poolDraft;
+    else delete edits[$scope.poolDraft.id];
+    var conflict = bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools, edits);
+    return conflict !== bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools) ? conflict : '';
   };
 
   $scope.bsSavePoolAsNewDisabled = function() {
@@ -2222,6 +3097,13 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsEditPool = function(pool, cat) {
+    if ($scope.bsSuppressNextPoolClick) {
+      $scope.bsSuppressNextPoolClick = false;
+      return;
+    }
+    $scope.confirmDeleteCategoryId = null;
+    $scope.editingCategory = null;
+    $scope.categoryDraft = null;
     // Commit the previous edit (if any) before switching
     $scope.bsCommitCurrentToPending();
 
@@ -2236,7 +3118,7 @@ angular.module('Scripta.controllers', [])
         name: pool.name,
         categoryId: cat.id,
         url: pool.url,
-        algo: pool.algo,
+        algo: bsSavedPoolAlgorithm(pool, cat),
         user: pool.user,
         pass: pool.pass,
         extranonce: pool.extranonce
@@ -2264,21 +3146,26 @@ angular.module('Scripta.controllers', [])
 
   // Apply a single draft snapshot back into savedPools.categories.
   // Mutates savedPools in place. Returns true on success.
-  $scope.bsApplyDraftToTree = function(d) {
+  $scope.bsApplyDraftToTree = function(d, catalog) {
     if (!d || !d.name || !d.url || !d.categoryId) return false;
+    var categories = (catalog || $scope.savedPools).categories;
+    var targetCat = categories.find(function(c){return c.id === d.categoryId;});
+    if (!targetCat) return false;
     var newPool = {
       id: d.id || $scope.bsUuid('pool'),
       name: d.name,
       url: d.url,
-      algo: d.algo || 'blake256r8',
+      algo: (targetCat && typeof targetCat.algo === 'string' && targetCat.algo.trim())
+        ? bsSavedCategoryAlgorithm(targetCat)
+        : bsSavedPoolAlgorithm(d),
       user: d.user || '',
       pass: d.pass || 'x',
       extranonce: !!d.extranonce
     };
     if (d.id) {
       // Update in place. Move between categories if needed.
-      for (var i = 0; i < $scope.savedPools.categories.length; i++) {
-        var cat = $scope.savedPools.categories[i];
+      for (var i = 0; i < categories.length; i++) {
+        var cat = categories[i];
         for (var j = 0; j < cat.pools.length; j++) {
           if (cat.pools[j].id === d.id) {
             cat.pools.splice(j, 1);
@@ -2287,8 +3174,6 @@ angular.module('Scripta.controllers', [])
         }
       }
     }
-    var targetCat = $scope.savedPools.categories.find(function(c){return c.id === d.categoryId;});
-    if (!targetCat) return false;
     if (!targetCat.pools) targetCat.pools = [];
     targetCat.pools.push(newPool);
     return true;
@@ -2322,6 +3207,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsSavePoolDraft = function() {
+    if ($scope.bsPoolSaveInProgress) return;
     var d = $scope.poolDraft;
     if (!d.name || !d.url || !d.categoryId) {
       Alertify.log.error('Name, URL and Category required');
@@ -2330,41 +3216,51 @@ angular.module('Scripta.controllers', [])
 
     if (!$scope.editingPool) {
       // ADD path. New pools are not batched — saved immediately, alone.
-      if (!$scope.bsApplyDraftToTree(d)) {
+      var addCatalog = angular.copy($scope.savedPools || {categories: []});
+      if (!$scope.bsApplyDraftToTree(d, addCatalog)) {
         Alertify.log.error('Could not save pool (category not found)');
         return;
       }
-      $scope.bsSavePoolsBlob();
-      $scope.pendingEdits = {};
-      $scope.editingPool = null;
-      $scope.poolDraft = $scope.bsFreshPoolDraft();
+      $scope.bsPoolSaveInProgress = true;
+      $scope.bsSavePoolsBlob(false, addCatalog, function() {
+        $scope.pendingEdits = {};
+        $scope.editingPool = null;
+        $scope.poolDraft = $scope.bsFreshPoolDraft();
+      }).then(function() { $scope.bsPoolSaveInProgress = false; },
+              function() { $scope.bsPoolSaveInProgress = false; });
       return;
     }
 
     // UPDATE path. Commit the live draft if dirty, then apply ALL pending
     // edits across pools in a single save.
+    if ($scope.bsPoolEditAlgorithmWarning()) return;
     $scope.bsCommitCurrentToPending();
 
+    var catalog = angular.copy($scope.savedPools);
     var failed = [];
     for (var pid in $scope.pendingEdits) {
       if (!$scope.pendingEdits.hasOwnProperty(pid)) continue;
-      if (!$scope.bsApplyDraftToTree($scope.pendingEdits[pid])) {
+      if (!$scope.bsApplyDraftToTree($scope.pendingEdits[pid], catalog)) {
         failed.push(pid);
       }
     }
 
     if (failed.length > 0) {
       Alertify.log.error('Could not apply ' + failed.length + ' pool change(s)');
+      return;
     }
 
-    $scope.bsSavePoolsBlob();
-    $scope.pendingEdits = {};
-    $scope.editingPool = null;
-    $scope.poolDraft = $scope.bsFreshPoolDraft();
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, catalog, function() {
+      $scope.pendingEdits = {};
+      $scope.editingPool = null;
+      $scope.poolDraft = $scope.bsFreshPoolDraft();
+    }).then(function() { $scope.bsPoolSaveInProgress = false; },
+            function() { $scope.bsPoolSaveInProgress = false; });
   };
 
   $scope.bsSavePoolAsNew = function() {
-    if (!$scope.editingPool) return;
+    if (!$scope.editingPool || $scope.bsPoolSaveInProgress) return;
     if (!$scope.bsCurrentDraftDirty()) {
       Alertify.log.error('Change the pool form before saving as new');
       return;
@@ -2381,16 +3277,21 @@ angular.module('Scripta.controllers', [])
     }
     delete d.id;
 
-    if (!$scope.bsApplyDraftToTree(d)) {
+    var saveNewCatalog = angular.copy($scope.savedPools || {categories: []});
+    if (!$scope.bsApplyDraftToTree(d, saveNewCatalog)) {
       Alertify.log.error('Could not save new pool (category not found)');
       return;
     }
 
-    delete $scope.pendingEdits[$scope.editingPool.id];
-    $scope.bsSavePoolsBlob();
-    $scope.editingPool = null;
-    $scope.poolDraft = $scope.bsFreshPoolDraft();
-    if ($scope.poolForm) $scope.poolForm.$setPristine();
+    var sourcePoolId = $scope.editingPool.id;
+    $scope.bsPoolSaveInProgress = true;
+    $scope.bsSavePoolsBlob(false, saveNewCatalog, function() {
+      delete $scope.pendingEdits[sourcePoolId];
+      $scope.editingPool = null;
+      $scope.poolDraft = $scope.bsFreshPoolDraft();
+      if ($scope.poolForm) $scope.poolForm.$setPristine();
+    }).then(function() { $scope.bsPoolSaveInProgress = false; },
+            function() { $scope.bsPoolSaveInProgress = false; });
   };
 
   $scope.bsDeletePool = function() {
@@ -2655,7 +3556,7 @@ angular.module('Scripta.controllers', [])
       var categories = ($scope.savedPools && $scope.savedPools.categories) || [];
       return categories.some(function(category) {
         return (category.pools || []).some(function(pool) {
-          var algo = String(pool.algo || 'blake256r8').trim().toLowerCase();
+          var algo = String((category && category.algo) || pool.algo || 'blake256r8').trim().toLowerCase();
           return pool.id === primary && (algo === 'blake256r8' || algo === 'blakecoin');
         });
       });

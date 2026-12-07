@@ -315,6 +315,7 @@ angular.module('Scripta.directives').directive('bsPoolCategoriesFit', ['$window'
     var list = element[0];
     var frame = null;
     var observer;
+    var mutObserver;
     var footerSpace = 64;
     var minimumHeight = 160;
 
@@ -323,9 +324,20 @@ angular.module('Scripta.directives').directive('bsPoolCategoriesFit', ['$window'
       if (!list.getClientRects().length) return;
       var pageTop = list.getBoundingClientRect().top + $window.pageYOffset;
       var availableHeight = Math.floor($window.innerHeight - pageTop - footerSpace);
-      var height = Math.max(minimumHeight, availableHeight) + 'px';
+      var maxPx = Math.max(minimumHeight, availableHeight);
+      var height = maxPx + 'px';
       if (list.style.getPropertyValue('--bs-pool-categories-height') !== height) {
         list.style.setProperty('--bs-pool-categories-height', height);
+      }
+      // Clear stale scroll offset and sticky scrollbar gutter when removing
+      // categories or pools shrinks content back below maxPx.
+      if (list.scrollHeight <= maxPx && list.scrollTop > 0) {
+        list.scrollTop = 0;
+      }
+      if (list.offsetWidth > list.clientWidth && list.scrollHeight <= maxPx) {
+        list.style.overflowY = 'hidden';
+        void list.offsetHeight;
+        list.style.overflowY = '';
       }
     }
 
@@ -338,15 +350,38 @@ angular.module('Scripta.directives').directive('bsPoolCategoriesFit', ['$window'
       observer = new $window.ResizeObserver(scheduleFit);
       observer.observe(list.parentNode);
     }
+    if ($window.MutationObserver) {
+      mutObserver = new $window.MutationObserver(scheduleFit);
+      mutObserver.observe(list, {childList: true, subtree: true});
+    }
     scope.$watch('bsMinerTab', scheduleFit);
+    scope.$watch('savedPools.categories.length', scheduleFit);
+    scope.$watch('bsCollapsedPoolCategories', scheduleFit, true);
     scope.$watch(attrs.ngShow, scheduleFit);
     scope.$on('$destroy', function() {
       $window.removeEventListener('resize', scheduleFit);
       if (observer) observer.disconnect();
+      if (mutObserver) mutObserver.disconnect();
       if (frame !== null) $window.cancelAnimationFrame(frame);
     });
   };
 }]);
+
+angular.module('Scripta.directives').directive('bsPoolChoiceHeadings', function() {
+  return function(scope, element, attrs) {
+    var select = element[0];
+    scope.$watch(attrs.bsPoolChoiceHeadings, function(choices) {
+      scope.$evalAsync(function() {
+        angular.forEach(select.options, function(option) {
+          if (!/^\d+$/.test(option.value)) return;
+          var heading = !!(choices[option.value] && choices[option.value].heading);
+          option.disabled = heading;
+          option.classList.toggle('bs-pool-algo-heading', heading);
+        });
+      });
+    });
+  };
+});
 
 // Angular 1.1.5 has no ngBlur directive.
 angular.module('Scripta.directives').directive('bsCommitOnBlur', function() {

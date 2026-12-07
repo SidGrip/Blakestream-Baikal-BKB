@@ -538,7 +538,7 @@ $js_at = strpos($index, 'ng/dev-activity.js');
 $ctrl_at = strpos($index, 'ng/controllers.js');
 expect($js_at !== false && $ctrl_at !== false && $js_at < $ctrl_at, 'activity helper loads before the controller');
 expect(strpos($app, '20260930-ui-backup') !== false, 'partial cache tag bumped');
-expect(strpos($index, 'ng/controllers.js?v=pool-categories-1') !== false, 'controller cache tag bumped');
-expect(strpos($index, 'blakestream-dark.css?v=wide-pages-1') !== false, 'css cache tag bumped');
+expect(strpos($index, 'ng/controllers.js?v=category-algo-7') !== false, 'controller cache tag bumped');
+expect(strpos($index, 'blakestream-dark.css?v=category-algo-6') !== false, 'css cache tag bumped');
 
 echo "ok\n";

@@ -509,14 +509,43 @@ def apply_experimental_clock_index(options, explicit_clock_mode, identity_paths=
 
 
 def index_pools_by_id(saved_pools_doc):
-    """Return dict: pool_id -> pool_object (with category context if needed)."""
+    """Return dict: pool_id -> pool_object (inheriting category algo when set)."""
     out = {}
     for cat in saved_pools_doc.get("categories", []):
+        cat_algo = _exact_text(cat.get("algo"))
+        cat_algo = cat_algo.strip().lower() if cat_algo else ""
         for pool in cat.get("pools", []):
             pid = pool.get("id")
             if pid:
-                out[pid] = pool
+                entry = dict(pool)
+                if cat_algo:
+                    entry["algo"] = cat_algo
+                out[pid] = entry
     return out
+
+
+def pool_algorithm(pool):
+    algo = _exact_text(pool.get("algo"))
+    return (algo.strip().lower() if algo else "") or "blake256r8"
+
+
+def assignment_slot(value):
+    if isinstance(value, dict):
+        return value.get("primary"), value.get("failover")
+    return _exact_text(value), None
+
+
+def check_primary_algorithms(assignments, pools):
+    assigned = []
+    for board in ("0", "1", "2"):
+        primary, _ = assignment_slot(assignments.get(board))
+        if _exact_text(primary) and primary in pools:
+            assigned.append((board, pool_algorithm(pools[primary])))
+    if len(set(algo for _, algo in assigned)) > 1:
+        sys.stderr.write("Mixed pool algorithms. All assigned boards must mine the same algorithm: %s\n" %
+                         ", ".join("Board %s: %s" % item for item in assigned))
+        return False
+    return True
 
 
 def pool_endpoint_key(url):
@@ -536,49 +565,43 @@ def pool_endpoint_key(url):
 def main():
     saved = load_json(SAVED_POOLS, default={"categories": []})
     assignments = load_json(ASSIGNMENTS, default={"0": None, "1": None, "2": None})
+    pool_index = index_pools_by_id(saved)
+    if not check_primary_algorithms(assignments, pool_index):
+        sys.exit(1)
+    if sys.argv[1:] == ['--check-pool-algorithms']:
+        return
     options_list = load_json(OPTIONS, default=[])
     temp_state = load_json(TEMP_STATE, default={})
     failover = load_json(FAILOVER_CONFIG, default={"enabled": True, "primary_quota_multiplier": 10})
-
-    pool_index = index_pools_by_id(saved)
-
-    # Coerce assignment values to the canonical {primary, failover} shape.
-    # Accepts legacy string-shape {"0": "pool-id", ...} for backward compat.
-    # Use truthiness rather than isinstance(..., str) — Python 2 returns
-    # unicode (not str) from json.load, which would fail the type check.
-    def _slot(v):
-        if isinstance(v, dict):
-            return (v.get("primary") or None, v.get("failover") or None)
-        return (v or None, None)
 
     # Group boards by primary pool id (skip null/orphaned/temp-disabled), and
     # collect each board's explicit failover (if any).
     by_pool = collections.OrderedDict()
     explicit_failover_by_board = {}      # board_id -> failover pool id (only if known)
     boards_with_explicit_failover = set()  # boards whose backup is user-pinned
-    for board_id_str in sorted(assignments.keys()):
+    for board_id_str in ("0", "1", "2"):
         ts = temp_state.get(board_id_str, {}) or {}
         if ts.get("disabled"):
             sys.stderr.write("INFO: board %s skipped by temp watchdog\n" % board_id_str)
             continue
-        primary_id, failover_id = _slot(assignments.get(board_id_str))
-        if not primary_id:
+        primary_id, failover_id = assignment_slot(assignments.get(board_id_str))
+        if not _exact_text(primary_id):
             continue
         if primary_id not in pool_index:
             print("WARN: board %s assigned to unknown primary pool id %s, skipping"
                   % (board_id_str, primary_id), file=sys.stderr)
             continue
         by_pool.setdefault(primary_id, []).append(board_id_str)
-        if failover_id and failover_id in pool_index:
-            primary_algo = pool_index[primary_id].get("algo")
-            failover_algo = pool_index[failover_id].get("algo")
+        if _exact_text(failover_id) and failover_id in pool_index:
+            primary_algo = pool_algorithm(pool_index[primary_id])
+            failover_algo = pool_algorithm(pool_index[failover_id])
             primary_endpoint = pool_endpoint_key(pool_index[primary_id].get("url"))
             failover_endpoint = pool_endpoint_key(pool_index[failover_id].get("url"))
             if failover_id == primary_id:
                 sys.stderr.write("WARN: board %s failover == primary, ignoring\n" % board_id_str)
             elif primary_endpoint and failover_endpoint and primary_endpoint == failover_endpoint:
                 sys.stderr.write("WARN: board %s failover endpoint == primary endpoint, ignoring\n" % board_id_str)
-            elif primary_algo and failover_algo and primary_algo != failover_algo:
+            elif primary_algo != failover_algo:
                 sys.stderr.write("WARN: board %s failover algo (%s) != primary algo (%s), ignoring\n"
                                  % (board_id_str, failover_algo, primary_algo))
             else:
@@ -702,7 +725,7 @@ def main():
             "url": url,
             "user": pool.get("user", ""),
             "pass": pool.get("pass", "x"),
-            "algo": pool.get("algo", "blake256r8"),
+            "algo": pool_algorithm(pool),
             "extranonce": pool.get("extranonce", False),
             "priority": str(idx),
         }
@@ -719,7 +742,7 @@ def main():
                 "url": url,
                 "user": pool.get("user", ""),
                 "pass": pool.get("pass", "x"),
-                "algo": pool.get("algo", "blake256r8"),
+                "algo": pool_algorithm(pool),
                 "extranonce": pool.get("extranonce", False),
                 "priority": str(next_idx),
             }

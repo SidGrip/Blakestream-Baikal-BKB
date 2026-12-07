@@ -10,8 +10,8 @@ angular.module('Scripta', ['Scripta.filters', 'Scripta.services', 'Scripta.direc
 }])
 .config(['$routeProvider', function($routeProvider) {
   var v = '?v=20260930-ui-backup';
-  $routeProvider.when('/status',       {templateUrl: 'partials/status.html?v=pool-address-1', controller: 'CtrlStatus'});
-  $routeProvider.when('/miner',        {templateUrl: 'partials/miner.html?v=pool-categories-5', controller: 'CtrlMiner'});
+  $routeProvider.when('/status',       {templateUrl: 'partials/status.html?v=category-choice-1', controller: 'CtrlStatus'});
+  $routeProvider.when('/miner',        {templateUrl: 'partials/miner.html?v=category-algo-6', controller: 'CtrlMiner'});
   $routeProvider.when('/settings',     {templateUrl: 'partials/settings.html?v=collector-wait-1', controller: 'CtrlSettings'});
   $routeProvider.when('/backup',       {templateUrl: 'partials/backup.html' + v,       controller: 'CtrlBackup'});
   $routeProvider.when('/pool-history',     {templateUrl: 'partials/pool-history.html?v=wide-pages-1',     controller: 'CtrlPoolHistory'});

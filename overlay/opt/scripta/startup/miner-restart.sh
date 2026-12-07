@@ -72,6 +72,11 @@ fi
 
 log "explicit restart requested (locked)"
 
+if ! diagnostic=$(/usr/bin/python /opt/scripta/bin/build-miner-runtime.py --check-pool-algorithms 2>&1); then
+    log "restart refused: $diagnostic"
+    exit 1
+fi
+
 # Kill running sgminer screens + processes
 for s in $(screen -ls 2>/dev/null | awk '/sgminer/ {print $1}'); do
     log "quitting screen $s"

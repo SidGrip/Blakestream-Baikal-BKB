@@ -130,17 +130,20 @@
             FAILOVER &rarr; {{bsBoardCurrentPoolName(d.ID) || 'backup'}}
           </span>
           <span ng-if="!bsBoardFailoverActive(d.ID) || bsPrimaryEditorVisible(d.ID)">
-            <select class="bs-pool-select bs-pool-cat"
-                    ng-show="savedPools.categories.length > 1"
-                    ng-model="boardCategories.primary[d.ID]"
-                    ng-change="bsCategoryChanged(d.ID, 'primary')"
-                    ng-options="c.id as c.name for c in savedPools.categories">
-              <option value="">— category —</option>
-            </select>
+            <span class="bs-pool-category-select" ng-show="savedPools.categories.length > 1">
+              <select class="bs-pool-select bs-pool-cat" aria-label="Main pool category for board {{d.ID}}"
+                      ng-model="boardCategories.primary[d.ID]"
+                      ng-change="bsCategoryChanged(d.ID, 'primary')"
+                      ng-options="c.id as bsCategoryOptionLabel(c) for c in savedPools.categories">
+                <option value="">— category —</option>
+              </select>
+              <span class="bs-pool-category-value" aria-hidden="true" ng-bind="(bsCategoryById(boardCategories.primary[d.ID]).name || '— category —')"></span>
+            </span>
             <select class="bs-pool-select bs-pool-pool"
                     ng-model="assignments[d.ID].primary"
                     ng-change="bsAssignBoard(d.ID, 'primary')"
-                    ng-options="p.id as p.name for p in bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary'))"
+                    ng-options="choice.id as choice.label for choice in bsPoolChoices(d.ID, 'primary', bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary')))"
+                    bs-pool-choice-headings="bsPoolChoices(d.ID, 'primary', bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary')))"
                     ng-disabled="savedPools.categories.length > 1 && !boardCategories.primary[d.ID]">
               <option value="">— idle —</option>
             </select>
@@ -149,17 +152,20 @@
         <!-- FAILOVER view: pure config — no runtime-state tag here. -->
         <span ng-switch-when="failover">
           <span ng-if="bsHasPrimary(d.ID)">
-            <select class="bs-pool-select bs-pool-cat"
-                    ng-show="savedPools.categories.length > 1"
-                    ng-model="boardCategories.failover[d.ID]"
-                    ng-change="bsCategoryChanged(d.ID, 'failover')"
-                    ng-options="c.id as c.name for c in savedPools.categories">
-              <option value="">— category —</option>
-            </select>
+            <span class="bs-pool-category-select" ng-show="savedPools.categories.length > 1">
+              <select class="bs-pool-select bs-pool-cat" aria-label="Failover pool category for board {{d.ID}}"
+                      ng-model="boardCategories.failover[d.ID]"
+                      ng-change="bsCategoryChanged(d.ID, 'failover')"
+                      ng-options="c.id as bsCategoryOptionLabel(c) for c in bsFailoverCategoriesForBoard(d.ID)">
+                <option value="">— category —</option>
+              </select>
+              <span class="bs-pool-category-value" aria-hidden="true" ng-bind="(bsCategoryById(boardCategories.failover[d.ID]).name || '— category —')"></span>
+            </span>
             <select class="bs-pool-select bs-pool-pool"
                     ng-model="assignments[d.ID].failover"
                     ng-change="bsAssignBoard(d.ID, 'failover')"
-                    ng-options="p.id as p.name for p in bsFailoverPoolsForBoard(d.ID)"
+                    ng-options="choice.id as choice.label for choice in bsPoolChoices(d.ID, 'failover', bsFailoverPoolsForBoard(d.ID))"
+                    bs-pool-choice-headings="bsPoolChoices(d.ID, 'failover', bsFailoverPoolsForBoard(d.ID))"
                     ng-disabled="savedPools.categories.length > 1 && !boardCategories.failover[d.ID]">
               <option value="">— none —</option>
             </select>
@@ -217,17 +223,23 @@
     </tr>
   </tbody>
   <tfoot>
-    <tr class="bs-totals-row">
-      <th class='text-left'>Totals</th>                                       <!-- Name -->
+    <tr class="bs-totals-row" ng-class="{'bs-totals-conflict': bsAssignmentAlgorithmWarning()}">
+      <th class="text-left bs-totals-label">
+        <span ng-class="{'bs-totals-hidden': bsAssignmentAlgorithmWarning()}">Totals</span>
+        <div class="bs-totals-warning" ng-if="bsAssignmentAlgorithmWarning()">
+          <span class="bs-totals-warning-text" role="status" tabindex="0" ng-bind="bsAssignmentAlgorithmWarning()"></span>
+        </div>
+      </th>
       <th></th>                                                                <!-- ID -->
       <th class='text-center bs-apply-cell'>                                   <!-- Pool -->
         <button type="button" class="btn btn-success btn-sm"
-                ng-show="bsAssignmentsDirty"
+                ng-class="{'bs-totals-hidden': !bsAssignmentsDirty}"
+                ng-disabled="bsAssignmentAlgorithmWarning()"
                 ng-click="bsApplyAssignments()">Apply &amp; restart</button>
       </th>
       <th class='text-center bs-cancel-cell'>                                  <!-- Algo -->
         <button type="button" class="btn btn-default btn-sm"
-                ng-show="bsAssignmentsDirty"
+                ng-class="{'bs-totals-hidden': !bsAssignmentsDirty}"
                 ng-click="bsRevertAssignments()">Cancel</button>
       </th>
       <th></th>                                                                <!-- Temp -->

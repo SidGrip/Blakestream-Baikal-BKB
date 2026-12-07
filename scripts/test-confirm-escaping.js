@@ -17,7 +17,6 @@ for (const payload of ['<img src=x onerror=alert(1)>', '" onfocus="alert(1)', "'
   assert(escaped.includes('&'), 'escaping changed the payload');
 }
 for (const expression of [
-  '$scope.bsHtmlEscape(cat.name)',
   '$scope.bsHtmlEscape(pname)',
   '$scope.bsHtmlEscape(profile.name)',
   '$scope.bsHtmlEscape(label)',

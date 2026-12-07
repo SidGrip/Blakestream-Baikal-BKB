@@ -31,6 +31,11 @@ import socket
 import sys
 import time
 
+try:
+    string_types = (basestring,)
+except NameError:
+    string_types = (str,)
+
 ETC = '/opt/scripta/etc'
 SCRIPTA_CONF = os.path.join(ETC, 'scripta.conf')
 RUNTIME_RAM = '/run/blakestream'
@@ -160,10 +165,15 @@ def index_saved_by_url(saved):
     """Return dict {clean_url: (pool_id, pool_dict, category_name)}."""
     out = {}
     for cat in saved.get('categories', []):
+        raw_algo = cat.get('algo')
+        cat_algo = raw_algo.strip().lower() if isinstance(raw_algo, string_types) else ''
         for pool in cat.get('pools', []):
             url = pool.get('url', '')
             if url:
-                out[url] = (pool.get('id'), pool, cat.get('name', ''))
+                entry = dict(pool)
+                if cat_algo:
+                    entry['algo'] = cat_algo
+                out[url] = (pool.get('id'), entry, cat.get('name', ''))
     return out
 
 

@@ -43,55 +43,128 @@
     </p>
 
     <!-- Add category -->
-    <div class="input-group bs-add-pool-category">
-      <input type="text" class="form-control input-sm" placeholder="New category name"
-             ng-model="newCategoryName" ng-keyup="$event.keyCode==13 && bsAddCategory()">
-      <span class="input-group-btn">
-        <button class="btn btn-default btn-sm bs-tip" ng-click="bsAddCategory()" data-tip="Add category">+</button>
-      </span>
+    <div class="bs-add-pool-category">
+      <div class="bs-add-category-bar">
+        <input type="text" class="form-control input-sm bs-add-category-input" placeholder="New category name"
+               aria-label="New category name"
+               ng-model="newCategoryName"
+               ng-change="bsNewCategoryNameChanged()"
+               ng-keyup="bsNewCategoryKeyup($event)">
+        <button type="button" class="btn btn-default btn-sm bs-add-category-algo-btn"
+                ng-show="bsHasNewCategoryName()"
+                ng-class="{'has-algo': !!newCategoryAlgo, 'open': newCategoryAlgoOpen}"
+                ng-click="bsToggleNewCategoryAlgoMenu($event)"
+                aria-haspopup="listbox"
+                aria-expanded="{{!!newCategoryAlgoOpen}}"
+                aria-label="Select algorithm for new category">
+          <span>{{newCategoryAlgo ? bsNewCategoryAlgoShortLabel() : 'Algo'}}</span>
+          <i class="fa fa-caret-down" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="btn btn-default btn-sm bs-save-pool-btn bs-add-category-submit bs-tip bs-tip-right"
+                ng-show="bsHasNewCategoryName() && newCategoryAlgo"
+                ng-click="bsAddCategory()"
+                ng-disabled="bsPoolSaveInProgress"
+                aria-label="Add category"
+                data-tip="Add category">+</button>
+      </div>
+      <ul class="bs-category-algo-menu" role="listbox" aria-label="New category algorithm"
+          ng-if="newCategoryAlgoOpen && bsHasNewCategoryName()">
+        <li ng-repeat="a in bsPoolAlgorithms" role="option" aria-selected="{{newCategoryAlgo === a.value}}">
+          <button type="button" class="bs-category-algo-option"
+                  ng-class="{selected: newCategoryAlgo === a.value}"
+                  ng-click="bsSelectNewCategoryAlgo(a.value, $event)">
+            <span class="bs-category-algo-opt-name">{{a.shortLabel}}</span>
+            <span class="bs-category-algo-opt-id" ng-if="a.detail">{{a.detail}}</span>
+          </button>
+        </li>
+      </ul>
     </div>
 
     <div class="bs-pool-categories" role="region" aria-label="Pool categories" tabindex="0"
          bs-pool-categories-fit ng-show="savedPools.categories.length">
-      <div class="bs-pool-category" ng-repeat="cat in savedPools.categories track by cat.id">
+      <div class="bs-pool-category" ng-repeat="cat in savedPools.categories track by cat.id"
+           ng-class="{'bs-category-dragging': bsCategoryDrag.active && bsCategoryDrag.fromIndex === $index, 'bs-category-drop-before': bsCategoryDropClass($index) === 'before', 'bs-category-drop-after': bsCategoryDropClass($index) === 'after'}">
         <h4 class="bs-pool-category-title">
-          <button type="button" class="bs-pool-category-toggle" ng-click="bsTogglePoolCategory(cat.id)"
-                  aria-expanded="{{!bsCollapsedPoolCategories[cat.id]}}" aria-controls="pool-category-{{$index}}">
-            <i class="fa" ng-class="bsCollapsedPoolCategories[cat.id] ? 'fa-chevron-right' : 'fa-chevron-down'"
-               aria-hidden="true"></i>
-            <span class="bs-pool-category-name" data-bs-overflow-tip="{{cat.name}}">{{cat.name}}</span>
-          </button>
-          <span class="bs-pool-category-actions">
-            <button type="button" class="btn btn-default btn-xs bs-save-order-btn bs-tip"
-                    ng-click="bsSavePoolOrder(cat)"
-                    ng-show="bsPoolOrderIsDirty(cat.id)"
-                    data-tip="Save this category pool order">Save Order</button>
-            <button type="button" class="btn btn-default btn-xs bs-tip"
-                    ng-click="bsRemoveCategory(cat)"
-                    ng-show="cat.pools.length === 0"
-                    data-tip="Delete empty category">&times;</button>
-          </span>
+          <div class="bs-pool-category-flip" ng-class="{'is-flipped': confirmDeleteCategoryId === cat.id}">
+            <div class="bs-pool-category-face bs-pool-category-face-front" aria-hidden="{{confirmDeleteCategoryId === cat.id}}">
+              <button type="button" class="bs-pool-category-toggle"
+                      ng-click="bsTogglePoolCategory(cat.id)"
+                      ng-mousedown="bsCategoryDragMouseDown(cat, $index, $event)"
+                      tabindex="{{confirmDeleteCategoryId === cat.id ? -1 : 0}}"
+                      aria-expanded="{{!bsCollapsedPoolCategories[cat.id]}}" aria-controls="pool-category-{{$index}}">
+                <i class="fa" ng-class="bsCollapsedPoolCategories[cat.id] ? 'fa-chevron-right' : 'fa-chevron-down'"
+                   aria-hidden="true"></i>
+                <span class="bs-pool-category-name" data-bs-overflow-tip="{{cat.name}} ({{bsCategoryAlgoLabel(cat)}})">{{cat.name}}</span>
+                <span class="bs-category-algo-pill">{{bsCategoryAlgoLabel(cat)}}</span>
+              </button>
+              <span class="bs-pool-category-actions">
+                <button type="button" class="btn btn-default btn-xs bs-edit-category-btn bs-tip bs-tip-to-left"
+                        ng-click="bsEditCategory(cat, $event)"
+                        ng-class="{active: editingCategory && editingCategory.id === cat.id}"
+                        tabindex="{{confirmDeleteCategoryId === cat.id ? -1 : 0}}"
+                        aria-label="Edit category {{cat.name}}"
+                        data-tip="Edit category name or algorithm">
+                  <i class="fa fa-pencil" aria-hidden="true"></i>
+                </button>
+                <button type="button" class="btn btn-default btn-xs bs-delete-pool-btn"
+                        ng-click="bsRemoveCategory(cat, $event)"
+                        tabindex="{{confirmDeleteCategoryId === cat.id ? -1 : 0}}"
+                        aria-label="Delete category {{cat.name}}">&times;</button>
+              </span>
+            </div>
+            <div class="bs-pool-category-face bs-pool-category-face-back" aria-hidden="{{confirmDeleteCategoryId !== cat.id}}">
+              <span class="bs-category-delete-prompt" title="{{bsDeleteCategoryPrompt(cat)}}">{{bsDeleteCategoryPrompt(cat)}}</span>
+              <span class="bs-pool-category-actions">
+                <button type="button" class="btn btn-default btn-xs bs-category-delete-confirm-btn"
+                        ng-click="bsConfirmDeleteCategory(cat, $event)"
+                        ng-disabled="bsPoolSaveInProgress"
+                        tabindex="{{confirmDeleteCategoryId === cat.id ? 0 : -1}}">Delete</button>
+                <button type="button" class="btn btn-default btn-xs"
+                        ng-click="bsCancelDeleteCategory($event)"
+                        ng-disabled="bsPoolSaveInProgress"
+                        tabindex="{{confirmDeleteCategoryId === cat.id ? 0 : -1}}">Cancel</button>
+              </span>
+            </div>
+          </div>
         </h4>
+        <div class="bs-category-edit-box" ng-if="editingCategory && editingCategory.id === cat.id">
+          <div class="form-group">
+            <label class="sr-only">Category name</label>
+            <input type="text" class="form-control input-sm" ng-model="categoryDraft.name"
+                   placeholder="Category name" aria-label="Edit category name"
+                   ng-keyup="$event.keyCode==13 && bsSaveCategoryEdit()">
+          </div>
+          <div class="form-group">
+            <label class="sr-only">Category algorithm</label>
+            <select class="form-control input-sm" ng-model="categoryDraft.algo"
+                    aria-label="Edit category algorithm"
+                    ng-options="a.value as a.label for a in bsCategoryAlgoOptions(categoryDraft.algo)">
+            </select>
+          </div>
+          <p class="alert alert-warning bs-category-edit-warning" role="status"
+             ng-if="bsCategoryEditDuplicateName()">
+            A category with that name already exists.
+          </p>
+          <p class="alert alert-warning bs-category-edit-warning" role="status"
+             ng-if="!bsCategoryEditDuplicateName() && bsCategoryEditAlgorithmWarning()">
+            {{bsCategoryEditAlgorithmWarning()}} Change the board assignments on Status first.
+          </p>
+          <div class="bs-category-edit-actions">
+            <button type="button" class="btn btn-default btn-xs bs-save-pool-btn"
+                    ng-class="{'bs-needs-save': !bsSaveCategoryDisabled()}"
+                    ng-click="bsSaveCategoryEdit()"
+                    ng-disabled="bsSaveCategoryDisabled()">Save</button>
+            <button type="button" class="btn btn-default btn-xs"
+                    ng-click="bsCancelCategoryEdit()">Cancel</button>
+          </div>
+        </div>
         <div id="pool-category-{{$index}}" class="list-group" ng-show="!bsCollapsedPoolCategories[cat.id]">
           <div ng-repeat="pool in cat.pools track by pool.id"
                class="list-group-item bs-pool-item"
-               ng-class="{active: editingPool && editingPool.id === pool.id, 'bs-pool-dirty': bsPoolHasPendingEdits(pool.id), 'bs-tip': bsPoolHasPendingEdits(pool.id)}"
+               ng-class="{active: editingPool && editingPool.id === pool.id, 'bs-pool-dirty': bsPoolHasPendingEdits(pool.id), 'bs-tip': bsPoolHasPendingEdits(pool.id), 'bs-pool-dragging': bsPoolDrag.active && bsPoolDrag.catId === cat.id && bsPoolDrag.fromIndex === $index, 'bs-pool-drop-before': bsPoolDropClass(cat.id, $index) === 'before', 'bs-pool-drop-after': bsPoolDropClass(cat.id, $index) === 'after'}"
                ng-click="bsEditPool(pool, cat)"
+               ng-mousedown="bsPoolDragMouseDown(cat, $index, $event)"
                data-tip="Has pending changes — click Update Pool to save">
-            <span class="bs-pool-reorder" ng-click="$event.stopPropagation(); $event.preventDefault();">
-              <button type="button" class="btn btn-default btn-xs bs-pool-move-btn bs-tip"
-                      ng-click="bsMovePool(cat, $index, -1, $event)"
-                      ng-disabled="$first"
-                      data-tip="Move pool up">
-                <i class="fa fa-chevron-up"></i>
-              </button>
-              <button type="button" class="btn btn-default btn-xs bs-pool-move-btn bs-tip"
-                      ng-click="bsMovePool(cat, $index, 1, $event)"
-                      ng-disabled="$last"
-                      data-tip="Move pool down">
-                <i class="fa fa-chevron-down"></i>
-              </button>
-            </span>
             <span class="bs-pool-label" tabindex="0"
                   data-bs-overflow-tip="{{pool.name || pool.url}}&#10;{{pool.user ? 'User: ' + pool.user : ''}}">
               <span class="bs-pool-name" data-bs-overflow-text>
@@ -129,7 +202,8 @@
           <div class="form-group">
             <label>Category</label>
             <select class="form-control" ng-model="poolDraft.categoryId"
-                    ng-options="c.id as c.name for c in savedPools.categories" required>
+                    ng-change="bsPoolDraftCategoryChanged()"
+                    ng-options="c.id as bsCategoryOptionLabel(c) for c in savedPools.categories" required>
               <option value="">-- choose category --</option>
             </select>
           </div>
@@ -156,15 +230,10 @@
         <!-- ===== Right column ===== -->
         <div class="col-sm-6">
           <div class="form-group">
-            <label>Algo</label>
-            <select class="form-control" ng-model="poolDraft.algo" required>
-              <option value="blake256r8">Blakecoin (blake256r8)</option>
-              <option value="blake256r14">blake256r14</option>
-              <option value="decred">decred</option>
-              <option value="sia">sia</option>
-              <option value="lbry">lbry</option>
-              <option value="pascal">pascal</option>
-            </select>
+            <label>Algo <small class="text-muted">(from category)</small></label>
+            <div class="form-control bs-readonly-algo" aria-label="Algorithm inherited from category" aria-readonly="true" tabindex="0">
+              {{bsPoolDraftAlgoDisplay()}}
+            </div>
           </div>
 
           <div class="form-group">
@@ -180,18 +249,20 @@
         </div>
       </div>
 
-      <!-- Buttons row, full width below the 2 columns -->
+      <p class="alert alert-warning" role="status" ng-if="bsPoolEditAlgorithmWarning()">
+        {{bsPoolEditAlgorithmWarning()}} Change the board assignments on Status or save this pool as a new entry.
+      </p>
       <div class="row">
         <div class="col-sm-12 bs-pool-form-actions">
           <button type="button" class="btn btn-default bs-save-pool-btn"
                   ng-click="bsSavePoolDraft()"
-                  ng-disabled="bsSavePoolDraftDisabled()">
+                  ng-disabled="bsPoolSaveInProgress || bsSavePoolDraftDisabled()">
             {{bsUpdatePoolLabel()}}
           </button>
           <button type="button" class="btn btn-default bs-save-new-pool-btn bs-tip"
                   ng-show="editingPool"
                   ng-click="bsSavePoolAsNew()"
-                  ng-disabled="bsSavePoolAsNewDisabled()"
+                  ng-disabled="bsPoolSaveInProgress || bsSavePoolAsNewDisabled()"
                   data-tip="Create another saved pool from this form without changing the current pool">
             Save as New
           </button>
