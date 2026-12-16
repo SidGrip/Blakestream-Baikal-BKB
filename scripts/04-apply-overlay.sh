@@ -31,6 +31,7 @@ for path in opt opt/scripta opt/scripta/bin opt/scripta/startup opt/scripta/firm
     fi
 done
 chmod 0644 "${ROOTFS}/etc/sysctl.d/90-blakestream-dual-network.conf"
+chmod 0644 "${ROOTFS}/etc/NetworkManager/conf.d/99-blakestream-wifi-powersave.conf"
 mkdir -p "${ROOTFS}/etc/systemd/system/multi-user.target.wants"
 ln -sfn ../blakestream-measured-rates.service "${ROOTFS}/etc/systemd/system/multi-user.target.wants/blakestream-measured-rates.service"
 mkdir -p "${ROOTFS}/etc/systemd/system/timers.target.wants"

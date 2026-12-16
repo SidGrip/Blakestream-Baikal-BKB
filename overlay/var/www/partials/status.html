@@ -1,42 +1,60 @@
+<div class="bs-glass-page bs-status-page">
+<h3 class="sr-only">Status</h3>
 
 <!-- Per-board hashrate cards. Always shown. -->
-<div>
-<h3>
-  Per-Board Hashrate
-  <small>
-    <span ng-show="bsHashrateUpdated"> &mdash; updated {{1000*bsHashrateUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
-    <a href ng-click="bsLoadHashrateHistory(bsHashrateWindow)" class="pull-right">refresh</a>
-  </small>
-</h3>
+<section class="bs-status-boards-section">
+<div class="bs-status-section-bar">
+  <div class="bs-status-section-title-group">
+    <span class="bs-ui-card-title">Per-Board Hashrate</span>
+    <span class="bs-status-updated" ng-show="bsHashrateUpdated">Updated {{1000*bsHashrateUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+  </div>
+  <div class="bs-status-fw-indicator" ng-if="status &amp;&amp; status.firmware">
+    <span class="bs-status-fw-badge"
+          ng-class="{'bs-fw-stock': status.firmware.identity==='STOCK', 'bs-fw-dev': status.firmware.is_dev, 'bs-fw-unknown': !status.firmware.identity || status.firmware.identity==='UNKNOWN'}">
+      {{status.firmware.identity || 'UNVERIFIED'}}
+    </span>
+    <span class="bs-status-fw-caps" ng-if="status.firmware.clocks_supported">
+      Adjustable Clocks<span ng-if="status.firmware.mixed_algorithms_supported"> &middot; Per Board Algo</span>
+    </span>
+    <span class="bs-status-fw-caps" ng-if="status.firmware.identity==='STOCK'">Factory Firmware</span>
+    <span class="bs-status-fw-caps" ng-if="!status.firmware.identity || status.firmware.identity==='UNKNOWN'">Bridge Firmware</span>
+  </div>
+  <button type="button" class="btn btn-default btn-xs bs-status-refresh-btn" ng-click="bsLoadHashrateHistory(bsHashrateWindow)">
+    <i class="fa fa-refresh" aria-hidden="true"></i> Refresh
+  </button>
+</div>
 
-<div class="row bs-hashrate-cards" ng-show="bsHashrate.boards.length > 0">
-  <div class="col-md-4" ng-repeat="board in bsHashrate.boards track by board.id">
-    <div class="box box-solid bs-board-card" ng-class="{'bs-board-idle': !board.enabled || board.current_mhs5s === 0,
-                                                          'bs-board-card-failover': bsBoardFailoverActive(board.id)}">
-      <div class="box-header">
-        <h4 class="box-title">Board {{board.id}}</h4>
-        <span class="pull-right text-muted">
-          <span ng-show="bsBoardCurrentPoolName(board.id)">{{bsBoardCurrentPoolName(board.id)}}</span>
-          <span ng-hide="bsBoardCurrentPoolName(board.id)">&mdash; idle &mdash;</span>
-        </span>
+<div class="bs-hashrate-cards" ng-show="bsHashrate.boards.length > 0">
+  <div class="bs-ui-card bs-board-card" ng-repeat="board in bsHashrate.boards track by board.id"
+       ng-class="{'bs-board-idle': !board.enabled || board.current_mhs5s === 0,
+                  'bs-board-card-failover': bsBoardFailoverActive(board.id)}">
+    <div class="bs-ui-card-head bs-board-card-head">
+      <div class="bs-board-head-left">
+        <span class="bs-ui-card-title bs-board-title">Board {{board.id}}</span>
+        <span ng-show="bsBoardFailoverActive(board.id)" class="bs-failover-tag">FAILOVER</span>
       </div>
-      <div class="box-body">
+      <span class="bs-board-pool-pill" ng-class="{'bs-board-pool-idle': !bsBoardCurrentPoolName(board.id)}">
+        <span ng-show="bsBoardCurrentPoolName(board.id)">{{bsBoardCurrentPoolName(board.id)}}</span>
+        <span ng-hide="bsBoardCurrentPoolName(board.id)">idle</span>
+      </span>
+    </div>
+    <div class="bs-ui-card-body bs-board-card-body">
+      <div class="bs-board-metric-row">
         <div class="bs-hashrate-current">
           <span ng-if="bsBoardHashrate(board.id) != null">{{bsBoardHashrate(board.id)|mhs}}<span class="bs-hashrate-unit">h/s</span></span>
           <span ng-if="bsBoardHashrate(board.id) == null" class="text-muted">&mdash;</span>
-          <span ng-show="bsBoardFailoverActive(board.id)" class="bs-failover-tag pull-right">FAILOVER</span>
         </div>
         <ul class="nav nav-pills nav-sm bs-range-tabs">
           <li ng-class="{active: board.range==='hour'}"><a href ng-click="bsSetBoardRange(board, 'hour')">Hour</a></li>
           <li ng-class="{active: board.range==='day'}"><a href ng-click="bsSetBoardRange(board, 'day')">Day</a></li>
           <li ng-class="{active: board.range==='week'}"><a href ng-click="bsSetBoardRange(board, 'week')">Week</a></li>
         </ul>
-        <div class="bs-hashrate-graph"
-             bs-hashrate-chart
-             experimental="bsBoardExperimentalClockIndex(board.id)"
-             board-data="board"
-             range="board.range"></div>
       </div>
+      <div class="bs-hashrate-graph"
+           bs-hashrate-chart
+           experimental="bsBoardExperimentalClockIndex(board.id)"
+           board-data="board"
+           range="board.range"></div>
     </div>
   </div>
 </div>
@@ -44,322 +62,417 @@
 <div ng-show="bsHashrate.boards.length === 0 && !status.minerUp" class="alert alert-info bs-history-empty">
   No hashrate history yet. The recorder runs every minute &mdash; data will appear shortly after sgminer starts hashing.
 </div>
-</div><!-- /ng-if settings.userCharts !== false -->
+</section>
 
-<br ng-hide="status.devs">
-<div ng-hide="status.devs" class='alert alert-danger'>No devices running</div>
-<div ng-show="status.devs" class="bs-devices-heading">
-  <h3>
-    Devices
-    <small>
-      <a href ng-click="bsLoadStatusPools()" class="bs-tip" data-tip="Reload saved pools and assignments">reload pools</a>
-      -
-      <a href ng-click="bsRestart()" class="bs-tip" data-tip="Restart sgminer with current assignments">restart miner</a>
-    </small>
-  </h3>
-  <div class="bs-auto-fan-status bs-tip"
-       ng-show="bsAutoFanStatusVisible()"
-       ng-class="bsAutoFanStatusClass()"
-       data-tip="{{bsAutoFanTooltip()}}">
-    <span class="bs-fan-dot"></span>
-    <span class="bs-auto-fan-status-label">{{bsAutoFanLabel()}}</span>
-    <span class="bs-auto-fan-status-value" ng-if="!bsAutoFanPending()">{{bsAutoFanActual()}}%</span>
-    <span class="bs-auto-fan-status-value" ng-if="bsAutoFanPending() && bsAutoFanCountdown() > 0">{{bsAutoFanCountdown()}}s</span>
-    <span class="bs-auto-fan-status-min" ng-show="bsAutoFanShowMin()">min {{bsAutoFanMin()}}%</span>
-  </div>
-  <div></div>
-</div>
-<div class="bs-devices-wrapper">
-<table ng-show="status.devs" id="statusDevs" class="table table-bordered table-right table-hover">
-  <thead>
-    <tr>
-      <th>Name</th>
-      <th>ID</th>
-      <th class="bs-pool-header">
-        <select class="bs-pool-header-select"
-                ng-model="bsAssignmentsView"
-                ng-change="bsSetAssignmentsView(bsAssignmentsView)"
-                ng-options="opt.v as opt.label for opt in [{v:'primary',label:'MAIN POOL'},{v:'failover',label:'FAILOVER'}]"></select>
-      </th>
-      <th>Algo</th>
-      <th>Temp</th>
-      <th>Chips</th>
-      <th>
-        <button type="button" class="bs-device-clock-toggle" ng-click="bsToggleDeviceClockView()"
-                aria-label="{{bsDeviceClockView === 'clock_index' ? 'Show clock labels' : 'Show clock-table index'}}"
-                aria-pressed="{{bsDeviceClockView === 'clock_index'}}">
-          <span>{{bsDeviceClockView === 'clock_index' ? 'Index' : 'Clock'}}</span>
-          <i class="fa fa-refresh" aria-hidden="true"></i>
+<div ng-hide="status.devs" class="alert alert-danger bs-status-alert">No devices running</div>
+<section class="bs-ui-card bs-status-table-card bs-status-devices-card" ng-show="status.devs" ng-class="{'bs-clock-card-flipped': bsStatusProfileConfirm.open}">
+  <div class="bs-ui-card-head bs-devices-heading">
+    <div class="bs-devices-head-left">
+      <span class="bs-ui-card-title">Devices</span>
+      <div class="bs-devices-head-actions">
+        <button type="button" class="btn btn-default btn-xs bs-tip" ng-click="bsLoadStatusPools()" data-tip="Reload saved pools and assignments">
+          <i class="fa fa-refresh" aria-hidden="true"></i> Reload pools
         </button>
-      </th>
-      <th>Estimate</th>
-      <th>Accepted<br>15m</th>
-      <th>Accepted<br>1h</th>
-      <th>Accepted</th>
-      <th>Rejected</th>
-      <th>HW<br>Errors</th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Accepted shares per minute">Utility</span></th>
-      <th>Last Share<br>Time</th>
-      <th>Identify</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr ng-repeat="d in status.devs" ng-class="{'text-muted':d.MHS5s==0, 'bs-row-disabled':bsBoardDisabled(d.ID)}">
-      <td ng-bind="d.Name" class='text-left' ng-class="{danger:d.MHS5s>0 && (d.Rejected/d.TotalShares > .1 || d.HardwareErrors/d.TotalShares > .1)}"></td>
-      <td ng-bind="d.ID"></td>
-      <!-- DISABLED: single colspan cell with the centered banner message -->
-      <td ng-if="bsBoardDisabled(d.ID)" colspan="14" class="bs-disabled-banner">
-        <strong>Disabled</strong>
-        &mdash; {{bsBoardDisabledReason(d.ID)}}
-        &mdash; will resume when temp &le; {{bsTempConfig.recover_at}}&deg;C
-      </td>
+        <button type="button" class="btn btn-default btn-xs bs-tip" ng-click="bsRestart()" data-tip="Restart sgminer with current assignments">
+          <i class="fa fa-power-off" aria-hidden="true"></i> Restart miner
+        </button>
+      </div>
+      <span class="bs-status-restarting-pill bs-tip"
+            ng-show="bsStatusProfileRestarting.active"
+            role="status"
+            data-tip="Profile &ldquo;{{bsStatusProfileRestarting.name}}&rdquo; applied &mdash; waiting for sgminer to restart">
+        <span class="bs-spinner" aria-hidden="true"></span>
+        <span>Restarting miner&hellip;</span>
+      </span>
+    </div>
+    <div class="bs-auto-fan-status bs-tip"
+         ng-show="bsAutoFanStatusVisible()"
+         ng-class="bsAutoFanStatusClass()"
+         data-tip="{{bsAutoFanTooltip()}}">
+      <span class="bs-fan-dot"></span>
+      <span class="bs-auto-fan-status-label">{{bsAutoFanLabel()}}</span>
+      <span class="bs-auto-fan-status-value" ng-if="!bsAutoFanPending() && !bsAutoFanIdle()">{{bsAutoFanActual()}}%</span>
+      <span class="bs-auto-fan-status-value" ng-if="bsAutoFanIdle()">Idle</span>
+      <span class="bs-auto-fan-status-value" ng-if="bsAutoFanPending() && bsAutoFanCountdown() > 0">{{bsAutoFanCountdown()}}s</span>
+      <span class="bs-auto-fan-status-min" ng-show="bsAutoFanShowMin()">min {{bsAutoFanMin()}}%</span>
+    </div>
+    <div class="bs-status-profile-switcher" ng-show="bsStatusProfileSwitcherVisible()">
+      <label class="sr-only" for="bsStatusProfileSelect">Quick switch profile</label>
+      <select id="bsStatusProfileSelect" class="form-control input-sm bs-status-profile-select"
+              ng-model="bsStatusProfileId"
+              ng-options="p.id as bsStatusProfileOptionLabel(p) for p in bsStatusClockProfiles"
+              ng-disabled="bsStatusProfileApplying || bsStatusProfileConfirm.open || bsStatusProfileRestarting.active"
+              aria-label="Quick switch profile">
+        <option value="">-- Profile --</option>
+      </select>
+      <button type="button" class="btn btn-default btn-sm bs-btn-accent bs-status-profile-apply"
+              ng-click="bsApplyStatusProfile()"
+              ng-disabled="!bsStatusProfileId || bsStatusProfileApplying || bsStatusProfileConfirm.open || bsStatusProfileRestarting.active">
+        <span class="bs-spinner" ng-show="bsStatusProfileApplying || bsStatusProfileRestarting.active" aria-hidden="true"></span>
+        <span>{{bsStatusProfileApplying ? 'Applying...' : (bsStatusProfileRestarting.active ? 'Restarting...' : 'Apply')}}</span>
+      </button>
+    </div>
+  </div>
+  <div class="bs-card-flip bs-status-devices-flip" ng-class="{'is-flipped': bsStatusProfileConfirm.open}">
+    <div class="bs-card-flip-inner">
+      <div class="bs-card-flip-face bs-card-flip-front bs-status-devices-front" aria-hidden="{{bsStatusProfileConfirm.open}}">
+  <div class="bs-devices-wrapper">
+  <table ng-show="status.devs" id="statusDevs" class="table table-bordered table-right table-hover">
+    <thead>
+      <tr>
+        <th>Name</th>
+        <th>ID</th>
+        <th class="bs-pool-header">
+          <select class="bs-pool-header-select"
+                  ng-model="bsAssignmentsView"
+                  ng-change="bsSetAssignmentsView(bsAssignmentsView)"
+                  ng-options="opt.v as opt.label for opt in [{v:'primary',label:'MAIN POOL'},{v:'failover',label:'FAILOVER'}]"></select>
+        </th>
+        <th>Algo</th>
+        <th>Temp</th>
+        <th>Chips</th>
+        <th>
+          <button type="button" class="bs-device-clock-toggle" ng-click="bsToggleDeviceClockView()"
+                  aria-label="{{bsDeviceClockView === 'clock_index' ? 'Show clock labels' : 'Show clock-table index'}}"
+                  aria-pressed="{{bsDeviceClockView === 'clock_index'}}">
+            <span>{{bsDeviceClockView === 'clock_index' ? 'Index' : 'Clock'}}</span>
+            <i class="fa fa-refresh" aria-hidden="true"></i>
+          </button>
+        </th>
+        <th>Estimate</th>
+        <th>Accepted<br>15m</th>
+        <th>Accepted<br>1h</th>
+        <th>Accepted</th>
+        <th>Rejected</th>
+        <th>HW<br>Errors</th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Accepted shares per minute">Utility</span></th>
+        <th>Last Share<br>Time</th>
+        <th>Identify</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr ng-repeat="d in status.devs" ng-class="{'text-muted':d.MHS5s==0, 'bs-row-disabled':bsBoardDisabled(d.ID)}">
+        <td ng-bind="d.Name" class='text-left' ng-class="{danger:d.MHS5s>0 && (d.Rejected/d.TotalShares > .1 || d.HardwareErrors/d.TotalShares > .1)}"></td>
+        <td ng-bind="d.ID"></td>
+        <!-- DISABLED: single colspan cell with the centered banner message -->
+        <td ng-if="bsBoardDisabled(d.ID)" colspan="14" class="bs-disabled-banner">
+          <strong>Disabled</strong>
+          &mdash; {{bsBoardDisabledReason(d.ID)}}
+          &mdash; will resume when temp &le; {{bsTempConfig.recover_at}}&deg;C
+        </td>
 
-      <!-- ACTIVE: normal columns. Pool cell switches lane on bsAssignmentsView. -->
-      <td ng-if="!bsBoardDisabled(d.ID)" class="text-center bs-pool-cell" ng-switch="bsAssignmentsView">
-        <!-- MAIN POOL view (default). When the board is temporarily failed
-             over, REPLACE the dropdown with the tag so the row height stays
-             stable. -->
-        <span ng-switch-default>
-          <span ng-if="bsBoardFailoverActive(d.ID) && !bsPrimaryEditorVisible(d.ID)"
-                class="bs-failover-tag bs-failover-cell-tag bs-failover-cell-action"
-                role="button"
-                tabindex="0"
-                ng-click="bsShowPrimaryEditor(d.ID, $event)"
-                ng-keydown="($event.keyCode==13 || $event.keyCode==32) && bsShowPrimaryEditor(d.ID, $event)"
-                title="Click to change this board's main pool. Current main pool is {{bsPoolName(assignments[d.ID].primary)}}; sgminer is temporarily routing to backup.">
-            FAILOVER &rarr; {{bsBoardCurrentPoolName(d.ID) || 'backup'}}
-          </span>
-          <span ng-if="!bsBoardFailoverActive(d.ID) || bsPrimaryEditorVisible(d.ID)">
-            <span class="bs-pool-category-select" ng-show="savedPools.categories.length > 1">
-              <select class="bs-pool-select bs-pool-cat" aria-label="Main pool category for board {{d.ID}}"
-                      ng-model="boardCategories.primary[d.ID]"
-                      ng-change="bsCategoryChanged(d.ID, 'primary')"
-                      ng-options="c.id as bsCategoryOptionLabel(c) for c in savedPools.categories">
-                <option value="">— category —</option>
-              </select>
-              <span class="bs-pool-category-value" aria-hidden="true" ng-bind="(bsCategoryById(boardCategories.primary[d.ID]).name || '— category —')"></span>
+        <!-- ACTIVE: normal columns. Pool cell switches lane on bsAssignmentsView. -->
+        <td ng-if="!bsBoardDisabled(d.ID)" class="text-center bs-pool-cell" ng-switch="bsAssignmentsView">
+          <!-- MAIN POOL view (default). When the board is temporarily failed
+               over, REPLACE the dropdown with the tag so the row height stays
+               stable. -->
+          <span ng-switch-default>
+            <span ng-if="bsBoardFailoverActive(d.ID) && !bsPrimaryEditorVisible(d.ID)"
+                  class="bs-failover-tag bs-failover-cell-tag bs-failover-cell-action bs-tip"
+                  role="button"
+                  tabindex="0"
+                  ng-click="bsShowPrimaryEditor(d.ID, $event)"
+                  ng-keydown="($event.keyCode==13 || $event.keyCode==32) && bsShowPrimaryEditor(d.ID, $event)"
+                  data-tip="Click to change this board's main pool. Current main pool is {{bsPoolName(assignments[d.ID].primary)}}; sgminer is temporarily routing to backup.">
+              FAILOVER &rarr; {{bsBoardCurrentPoolName(d.ID) || 'backup'}}
             </span>
-            <select class="bs-pool-select bs-pool-pool"
-                    ng-model="assignments[d.ID].primary"
-                    ng-change="bsAssignBoard(d.ID, 'primary')"
-                    ng-options="choice.id as choice.label for choice in bsPoolChoices(d.ID, 'primary', bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary')))"
-                    bs-pool-choice-headings="bsPoolChoices(d.ID, 'primary', bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary')))"
-                    ng-disabled="savedPools.categories.length > 1 && !boardCategories.primary[d.ID]">
-              <option value="">— idle —</option>
-            </select>
-          </span>
-        </span>
-        <!-- FAILOVER view: pure config — no runtime-state tag here. -->
-        <span ng-switch-when="failover">
-          <span ng-if="bsHasPrimary(d.ID)">
-            <span class="bs-pool-category-select" ng-show="savedPools.categories.length > 1">
-              <select class="bs-pool-select bs-pool-cat" aria-label="Failover pool category for board {{d.ID}}"
-                      ng-model="boardCategories.failover[d.ID]"
-                      ng-change="bsCategoryChanged(d.ID, 'failover')"
-                      ng-options="c.id as bsCategoryOptionLabel(c) for c in bsFailoverCategoriesForBoard(d.ID)">
-                <option value="">— category —</option>
+            <span ng-if="!bsBoardFailoverActive(d.ID) || bsPrimaryEditorVisible(d.ID)">
+              <span class="bs-pool-category-select" ng-show="savedPools.categories.length > 1">
+                <select class="bs-pool-select bs-pool-cat" aria-label="Main pool category for board {{d.ID}}"
+                        ng-model="boardCategories.primary[d.ID]"
+                        ng-change="bsCategoryChanged(d.ID, 'primary')"
+                        ng-options="c.id as bsCategoryOptionLabel(c) for c in savedPools.categories"
+                        bs-category-select-colors="savedPools.categories">
+                  <option value="">— category —</option>
+                </select>
+                <span class="bs-pool-category-value" aria-hidden="true"
+                      ng-style="bsCategoryValueStyle(boardCategories.primary[d.ID])"
+                      ng-bind="(bsCategoryById(boardCategories.primary[d.ID]).name || '— category —')"></span>
+              </span>
+              <select class="bs-pool-select bs-pool-pool"
+                      ng-model="assignments[d.ID].primary"
+                      ng-change="bsAssignBoard(d.ID, 'primary')"
+                      ng-options="choice.id as choice.label for choice in bsPoolChoices(d.ID, 'primary', bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary')))"
+                      bs-pool-choice-headings="bsPoolChoices(d.ID, 'primary', bsPoolsInCategory(bsEffectiveCategory(d.ID, 'primary')))"
+                      ng-disabled="savedPools.categories.length > 1 && !boardCategories.primary[d.ID]">
+                <option value="">— idle —</option>
               </select>
-              <span class="bs-pool-category-value" aria-hidden="true" ng-bind="(bsCategoryById(boardCategories.failover[d.ID]).name || '— category —')"></span>
             </span>
-            <select class="bs-pool-select bs-pool-pool"
-                    ng-model="assignments[d.ID].failover"
-                    ng-change="bsAssignBoard(d.ID, 'failover')"
-                    ng-options="choice.id as choice.label for choice in bsPoolChoices(d.ID, 'failover', bsFailoverPoolsForBoard(d.ID))"
-                    bs-pool-choice-headings="bsPoolChoices(d.ID, 'failover', bsFailoverPoolsForBoard(d.ID))"
-                    ng-disabled="savedPools.categories.length > 1 && !boardCategories.failover[d.ID]">
-              <option value="">— none —</option>
-            </select>
           </span>
-          <span class="bs-set-primary-first" ng-if="!bsHasPrimary(d.ID)">Set Primary First</span>
-        </span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)">{{d.Algo}}</td>
-      <td ng-if="!bsBoardDisabled(d.ID)">{{d.Temperature}} °C</td>
-      <td ng-if="!bsBoardDisabled(d.ID)" class="bs-chip-cell">
-        <span ng-if="d.StartupSuccessCount!=null">{{d.StartupSuccessCount}}</span><span ng-if="d.StartupSuccessCount==null">&mdash;</span>/<span ng-if="d.Chips!=null">{{d.Chips}}</span><span ng-if="d.Chips==null">&mdash;</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)" class="bs-device-clock-cell">
-        <span>{{bsDeviceClockText(d)}}</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)">
-        <span ng-if="d.EstimatedHashrate!=null">{{d.EstimatedHashrate|mhs}}h/s</span><span ng-if="d.EstimatedHashrate==null">&mdash;</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)">
-        <span class="bs-tip bs-rate-detail" tabindex="0" ng-if="d.Accepted15mMeasuring || d.Accepted15m!=null"
-              data-tip="{{bsAcceptedCoverage(d, '15m')}}"
-              aria-label="Accepted {{d.Accepted15mMeasuring ? 'Measuring' : (d.Accepted15m==null ? 'Unavailable' : (d.Accepted15m|mhs)+'h/s')}}. {{(d.Accepted15mSeconds||0)/60|number:1}} of 15 min available">
-          <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m!=null">{{d.Accepted15m|mhs}}h/s</span>
-          <span ng-if="d.Accepted15mMeasuring" class="text-muted">Measuring&hellip;</span>
-        </span>
-        <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m==null">&mdash;</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)">
-        <span class="bs-tip bs-rate-detail" tabindex="0" ng-if="d.Accepted1hMeasuring || d.Accepted1h!=null"
-              data-tip="{{bsAcceptedCoverage(d, '1h')}}"
-              aria-label="Accepted {{d.Accepted1hMeasuring ? 'Measuring' : (d.Accepted1h==null ? 'Unavailable' : (d.Accepted1h|mhs)+'h/s')}}. {{(d.Accepted1hSeconds||0)/60|number:1}} of 60 min available">
-          <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h!=null">{{d.Accepted1h|mhs}}h/s</span>
-          <span ng-if="d.Accepted1hMeasuring" class="text-muted">Measuring&hellip;</span>
-        </span>
-        <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h==null">&mdash;</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="d.Accepted"></td>
-      <td ng-if="!bsBoardDisabled(d.ID)" ng-class="{danger:d.Rejected/d.TotalShares > .1&&d.MHS5s>0}">
-        <span class="bs-tip bs-rate-detail" tabindex="0"
-              data-tip="{{d.TotalShares > 0 ? (100*d.Rejected/d.TotalShares|number:2) + '%' : 'n/a'}}"
-              aria-label="Rejected {{d.Rejected}}; {{d.TotalShares > 0 ? (100*d.Rejected/d.TotalShares|number:2) + '%' : 'n/a'}}">{{d.Rejected}}</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)" ng-class="{danger:d.HardwareErrors/d.TotalShares > .1&&d.MHS5s>0}">
-        <span class="bs-tip bs-rate-detail" tabindex="0"
-              data-tip="{{d.TotalShares > 0 ? (100*d.HardwareErrors/d.TotalShares|number:2) + '%' : 'n/a'}}"
-              aria-label="HW errors {{d.HardwareErrors}}; {{d.TotalShares > 0 ? (100*d.HardwareErrors/d.TotalShares|number:2) + '%' : 'n/a'}}">{{d.HardwareErrors}}</span>
-      </td>
-      <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="d.Utility|number:2"></td>
-      <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="1000*d.LastShareTime|bsTzDate:'HH:mm:ss':bsTzNonce"></td>
-      <td ng-if="!bsBoardDisabled(d.ID)">
-        <div class="input-group-btn">
-      		 <button type="button" ng-click="cgminer('ascidentify','0{{d.ID}}')" class="btn btn-default">&#10003;</button>
+          <!-- FAILOVER view: pure config — no runtime-state tag here. -->
+          <span ng-switch-when="failover">
+            <span ng-if="bsHasPrimary(d.ID)">
+              <span class="bs-pool-category-select" ng-show="savedPools.categories.length > 1">
+                <select class="bs-pool-select bs-pool-cat" aria-label="Failover pool category for board {{d.ID}}"
+                        ng-model="boardCategories.failover[d.ID]"
+                        ng-change="bsCategoryChanged(d.ID, 'failover')"
+                        ng-options="c.id as bsCategoryOptionLabel(c) for c in bsFailoverCategoriesForBoard(d.ID)"
+                        bs-category-select-colors="bsFailoverCategoriesForBoard(d.ID)">
+                  <option value="">— category —</option>
+                </select>
+                <span class="bs-pool-category-value" aria-hidden="true"
+                      ng-style="bsCategoryValueStyle(boardCategories.failover[d.ID])"
+                      ng-bind="(bsCategoryById(boardCategories.failover[d.ID]).name || '— category —')"></span>
+              </span>
+              <select class="bs-pool-select bs-pool-pool"
+                      ng-model="assignments[d.ID].failover"
+                      ng-change="bsAssignBoard(d.ID, 'failover')"
+                      ng-options="choice.id as choice.label for choice in bsPoolChoices(d.ID, 'failover', bsFailoverPoolsForBoard(d.ID))"
+                      bs-pool-choice-headings="bsPoolChoices(d.ID, 'failover', bsFailoverPoolsForBoard(d.ID))"
+                      ng-disabled="savedPools.categories.length > 1 && !boardCategories.failover[d.ID]">
+                <option value="">— none —</option>
+              </select>
+            </span>
+            <span class="bs-set-primary-first" ng-if="!bsHasPrimary(d.ID)">Set Primary First</span>
+          </span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)">{{d.Algo}}</td>
+        <td ng-if="!bsBoardDisabled(d.ID)">{{d.Temperature}} °C</td>
+        <td ng-if="!bsBoardDisabled(d.ID)" class="bs-chip-cell">
+          <span ng-if="d.StartupSuccessCount!=null">{{d.StartupSuccessCount}}</span><span ng-if="d.StartupSuccessCount==null">&mdash;</span>/<span ng-if="d.Chips!=null">{{d.Chips}}</span><span ng-if="d.Chips==null">&mdash;</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)" class="bs-device-clock-cell">
+          <span>{{bsDeviceClockText(d)}}</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)">
+          <span ng-if="d.EstimatedHashrate!=null" class="bs-tip bs-rate-detail" tabindex="0" data-tip="{{bsEstimateTitle(d)}}" aria-label="{{bsEstimateAriaLabel(d)}}">{{d.EstimatedHashrate|mhs}}h/s</span><span ng-if="d.EstimatedHashrate==null">&mdash;</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)">
+          <span class="bs-tip bs-rate-detail" tabindex="0" ng-if="d.Accepted15mMeasuring || d.Accepted15m!=null"
+                data-tip="{{bsAcceptedCoverage(d, '15m')}}"
+                aria-label="Accepted {{d.Accepted15mMeasuring ? 'Measuring' : (d.Accepted15m==null ? 'Unavailable' : (d.Accepted15m|mhs)+'h/s')}}. {{(d.Accepted15mSeconds||0)/60|number:1}} of 15 min available">
+            <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m!=null">{{d.Accepted15m|mhs}}h/s</span>
+            <span ng-if="d.Accepted15mMeasuring" class="text-muted">Measuring&hellip;</span>
+          </span>
+          <span ng-if="!d.Accepted15mMeasuring && d.Accepted15m==null">&mdash;</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)">
+          <span class="bs-tip bs-rate-detail" tabindex="0" ng-if="d.Accepted1hMeasuring || d.Accepted1h!=null"
+                data-tip="{{bsAcceptedCoverage(d, '1h')}}"
+                aria-label="Accepted {{d.Accepted1hMeasuring ? 'Measuring' : (d.Accepted1h==null ? 'Unavailable' : (d.Accepted1h|mhs)+'h/s')}}. {{(d.Accepted1hSeconds||0)/60|number:1}} of 60 min available">
+            <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h!=null">{{d.Accepted1h|mhs}}h/s</span>
+            <span ng-if="d.Accepted1hMeasuring" class="text-muted">Measuring&hellip;</span>
+          </span>
+          <span ng-if="!d.Accepted1hMeasuring && d.Accepted1h==null">&mdash;</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="d.Accepted"></td>
+        <td ng-if="!bsBoardDisabled(d.ID)" ng-class="{danger:d.Rejected/d.TotalShares > .1&&d.MHS5s>0}">
+          <span class="bs-tip bs-rate-detail" tabindex="0"
+                data-tip="{{d.TotalShares > 0 ? (100*d.Rejected/d.TotalShares|number:2) + '%' : 'n/a'}}"
+                aria-label="Rejected {{d.Rejected}}; {{d.TotalShares > 0 ? (100*d.Rejected/d.TotalShares|number:2) + '%' : 'n/a'}}">{{d.Rejected}}</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)" ng-class="{danger:d.HardwareErrors/d.TotalShares > .1&&d.MHS5s>0}">
+          <span class="bs-tip bs-rate-detail" tabindex="0"
+                data-tip="{{d.TotalShares > 0 ? (100*d.HardwareErrors/d.TotalShares|number:2) + '%' : 'n/a'}}"
+                aria-label="HW errors {{d.HardwareErrors}}; {{d.TotalShares > 0 ? (100*d.HardwareErrors/d.TotalShares|number:2) + '%' : 'n/a'}}">{{d.HardwareErrors}}</span>
+        </td>
+        <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="d.Utility|number:2"></td>
+        <td ng-if="!bsBoardDisabled(d.ID)" ng-bind="1000*d.LastShareTime|bsTzDate:'HH:mm:ss':bsTzNonce"></td>
+        <td ng-if="!bsBoardDisabled(d.ID)" class="text-center">
+          <button type="button" ng-click="cgminer('ascidentify','0{{d.ID}}')" class="btn btn-default btn-xs bs-identify-btn">&#10003;</button>
+        </td>
+      </tr>
+    </tbody>
+    <tfoot>
+      <tr class="bs-totals-row" ng-class="{'bs-totals-conflict': bsAssignmentAlgorithmWarning()}">
+        <th class="text-left bs-totals-label">
+          <span ng-class="{'bs-totals-hidden': bsAssignmentAlgorithmWarning()}">Totals</span>
+          <div class="bs-totals-warning" ng-if="bsAssignmentAlgorithmWarning()">
+            <span class="bs-totals-warning-text" role="status" tabindex="0" ng-bind="bsAssignmentAlgorithmWarning()"></span>
+          </div>
+        </th>
+        <th></th>
+        <th class='text-center bs-apply-cell'>
+          <button type="button" class="btn btn-default btn-sm bs-btn-accent"
+                  ng-class="{'bs-totals-hidden': !bsAssignmentsDirty}"
+                  ng-disabled="bsAssignmentAlgorithmWarning()"
+                  ng-click="bsApplyAssignments()">Apply &amp; restart</button>
+        </th>
+        <th class='text-center bs-cancel-cell'>
+          <button type="button" class="btn btn-default btn-sm"
+                  ng-class="{'bs-totals-hidden': !bsAssignmentsDirty}"
+                  ng-click="bsRevertAssignments()">Cancel</button>
+          <span ng-if="!bsAssignmentsDirty &amp;&amp; status.dtot.MixedAlgorithms" class="text-muted">Mixed</span>
+        </th>
+        <th></th>
+        <th></th>
+        <th>{{status.dtot.devices}} devs</th>
+        <th>
+          <span ng-if="status.dtot.EstimatedHashrate!=null" class="bs-tip bs-rate-detail" tabindex="0" data-tip="{{bsEstimateTitle(status.dtot)}}" aria-label="{{bsEstimateAriaLabel(status.dtot)}}">{{status.dtot.EstimatedHashrate|mhs}}h/s</span><span ng-if="status.dtot.EstimatedHashrate==null &amp;&amp; status.dtot.EstimateSource==='Mixed algorithms'" class="bs-tip bs-rate-detail" tabindex="0" data-tip="{{bsEstimateTitle(status.dtot)}}" aria-label="{{bsEstimateAriaLabel(status.dtot)}}">&mdash;</span><span ng-if="status.dtot.EstimatedHashrate==null &amp;&amp; status.dtot.EstimateSource!=='Mixed algorithms'">&mdash;</span>
+        </th>
+        <th>
+          <span class="bs-tip bs-rate-detail" tabindex="0"
+                data-tip="{{bsAcceptedCoverage(status.dtot, '15m')}}"
+                aria-label="Total accepted {{status.dtot.Accepted15mMeasuring ? 'Measuring' : (status.dtot.Accepted15m==null ? 'Unavailable' : (status.dtot.Accepted15m|mhs)+'h/s')}}. {{(status.dtot.Accepted15mSeconds||0)/60|number:1}} of 15 min available">
+            <span ng-if="!status.dtot.Accepted15mMeasuring && status.dtot.Accepted15m!=null">{{status.dtot.Accepted15m|mhs}}h/s</span>
+            <span ng-if="status.dtot.Accepted15mMeasuring" class="text-muted">Measuring&hellip;</span>
+            <span ng-if="!status.dtot.Accepted15mMeasuring && status.dtot.Accepted15m==null">&mdash;</span>
+          </span>
+        </th>
+        <th>
+          <span class="bs-tip bs-rate-detail" tabindex="0"
+                data-tip="{{bsAcceptedCoverage(status.dtot, '1h')}}"
+                aria-label="Total accepted {{status.dtot.Accepted1hMeasuring ? 'Measuring' : (status.dtot.Accepted1h==null ? 'Unavailable' : (status.dtot.Accepted1h|mhs)+'h/s')}}. {{(status.dtot.Accepted1hSeconds||0)/60|number:1}} of 60 min available">
+            <span ng-if="!status.dtot.Accepted1hMeasuring && status.dtot.Accepted1h!=null">{{status.dtot.Accepted1h|mhs}}h/s</span>
+            <span ng-if="status.dtot.Accepted1hMeasuring" class="text-muted">Measuring&hellip;</span>
+            <span ng-if="!status.dtot.Accepted1hMeasuring && status.dtot.Accepted1h==null">&mdash;</span>
+          </span>
+        </th>
+        <th ng-bind="status.dtot.Accepted"></th>
+        <th>
+          <span class="bs-tip bs-rate-detail" tabindex="0"
+                data-tip="{{status.dtot.TotalShares > 0 ? (100*status.dtot.Rejected/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}"
+                aria-label="Total rejected {{status.dtot.Rejected}}; {{status.dtot.TotalShares > 0 ? (100*status.dtot.Rejected/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}">{{status.dtot.Rejected}}</span>
+        </th>
+        <th>
+          <span class="bs-tip bs-rate-detail" tabindex="0"
+                data-tip="{{status.dtot.TotalShares > 0 ? (100*status.dtot.HardwareErrors/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}"
+                aria-label="Total HW errors {{status.dtot.HardwareErrors}}; {{status.dtot.TotalShares > 0 ? (100*status.dtot.HardwareErrors/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}">{{status.dtot.HardwareErrors}}</span>
+        </th>
+        <th ng-bind="status.dtot.Utility|number:2"></th>
+        <th></th>
+        <th></th>
+      </tr>
+    </tfoot>
+  </table>
+  </div><!-- /.bs-devices-wrapper -->
+      </div>
+      <div class="bs-card-flip-face bs-card-flip-back bs-status-profile-confirm-back"
+           ng-class="{'bs-clock-confirm-experimental': bsStatusProfileConfirm.experimental}"
+           aria-hidden="{{!bsStatusProfileConfirm.open}}">
+        <div class="bs-status-profile-confirm-head">
+          <strong class="bs-status-profile-confirm-title">Apply Profile: {{bsStatusProfileConfirm.name}}</strong>
+          <div class="bs-status-profile-confirm-meta">
+            <span class="bs-status-profile-chip">Temps: <b>{{bsStatusProfileConfirm.temps}}</b></span>
+            <span class="bs-status-profile-chip">{{bsStatusProfileConfirm.fan}}</span>
+          </div>
         </div>
-      </td>
-    </tr>
-  </tbody>
-  <tfoot>
-    <tr class="bs-totals-row" ng-class="{'bs-totals-conflict': bsAssignmentAlgorithmWarning()}">
-      <th class="text-left bs-totals-label">
-        <span ng-class="{'bs-totals-hidden': bsAssignmentAlgorithmWarning()}">Totals</span>
-        <div class="bs-totals-warning" ng-if="bsAssignmentAlgorithmWarning()">
-          <span class="bs-totals-warning-text" role="status" tabindex="0" ng-bind="bsAssignmentAlgorithmWarning()"></span>
+        <div class="bs-status-profile-confirm-boards">
+          <div class="bs-status-profile-board-tile" ng-repeat="b in bsStatusProfileConfirm.boards">
+            <div class="bs-status-profile-board-head">
+              <strong class="bs-status-profile-board-id">Board {{b.board}}</strong>
+              <span class="bs-status-profile-board-idx" ng-if="!b.idle">Index {{b.index}}</span>
+              <span class="bs-status-profile-board-idx bs-status-profile-board-idle" ng-if="b.idle">Idle</span>
+            </div>
+            <div class="bs-status-profile-board-pool" ng-if="bsStatusProfileConfirm.includeAssignments &amp;&amp; !b.idle">
+              <span class="bs-status-profile-pool-name">{{b.pool}}</span>
+              <span class="bs-status-profile-pool-algo">{{b.algo}}</span>
+            </div>
+            <div class="bs-status-profile-board-pool bs-status-profile-board-muted" ng-if="bsStatusProfileConfirm.includeAssignments &amp;&amp; b.idle">
+              Unassigned (idle)
+            </div>
+            <div class="bs-status-profile-board-pool bs-status-profile-board-muted" ng-if="!bsStatusProfileConfirm.includeAssignments">
+              Current pool &amp; algorithm unchanged
+            </div>
+          </div>
         </div>
-      </th>
-      <th></th>                                                                <!-- ID -->
-      <th class='text-center bs-apply-cell'>                                   <!-- Pool -->
-        <button type="button" class="btn btn-success btn-sm"
-                ng-class="{'bs-totals-hidden': !bsAssignmentsDirty}"
-                ng-disabled="bsAssignmentAlgorithmWarning()"
-                ng-click="bsApplyAssignments()">Apply &amp; restart</button>
-      </th>
-      <th class='text-center bs-cancel-cell'>                                  <!-- Algo -->
-        <button type="button" class="btn btn-default btn-sm"
-                ng-class="{'bs-totals-hidden': !bsAssignmentsDirty}"
-                ng-click="bsRevertAssignments()">Cancel</button>
-      </th>
-      <th></th>                                                                <!-- Temp -->
-      <th></th>                                                                <!-- Total Chips -->
-      <th>{{status.dtot.devices}} devs</th>                                    <!-- Clock -->
-      <th>
-        <span ng-if="status.dtot.EstimatedHashrate!=null">{{status.dtot.EstimatedHashrate|mhs}}h/s</span><span ng-if="status.dtot.EstimatedHashrate==null">&mdash;</span>
-      </th>
-      <th>
-        <span class="bs-tip bs-rate-detail" tabindex="0"
-              data-tip="{{bsAcceptedCoverage(status.dtot, '15m')}}"
-              aria-label="Total accepted {{status.dtot.Accepted15mMeasuring ? 'Measuring' : (status.dtot.Accepted15m==null ? 'Unavailable' : (status.dtot.Accepted15m|mhs)+'h/s')}}. {{(status.dtot.Accepted15mSeconds||0)/60|number:1}} of 15 min available">
-          <span ng-if="!status.dtot.Accepted15mMeasuring && status.dtot.Accepted15m!=null">{{status.dtot.Accepted15m|mhs}}h/s</span>
-          <span ng-if="status.dtot.Accepted15mMeasuring" class="text-muted">Measuring&hellip;</span>
-          <span ng-if="!status.dtot.Accepted15mMeasuring && status.dtot.Accepted15m==null">&mdash;</span>
-        </span>
-      </th>
-      <th>
-        <span class="bs-tip bs-rate-detail" tabindex="0"
-              data-tip="{{bsAcceptedCoverage(status.dtot, '1h')}}"
-              aria-label="Total accepted {{status.dtot.Accepted1hMeasuring ? 'Measuring' : (status.dtot.Accepted1h==null ? 'Unavailable' : (status.dtot.Accepted1h|mhs)+'h/s')}}. {{(status.dtot.Accepted1hSeconds||0)/60|number:1}} of 60 min available">
-          <span ng-if="!status.dtot.Accepted1hMeasuring && status.dtot.Accepted1h!=null">{{status.dtot.Accepted1h|mhs}}h/s</span>
-          <span ng-if="status.dtot.Accepted1hMeasuring" class="text-muted">Measuring&hellip;</span>
-          <span ng-if="!status.dtot.Accepted1hMeasuring && status.dtot.Accepted1h==null">&mdash;</span>
-        </span>
-      </th>
-      <th ng-bind="status.dtot.Accepted"></th>                                 <!-- Accepted -->
-      <th>
-        <span class="bs-tip bs-rate-detail" tabindex="0"
-              data-tip="{{status.dtot.TotalShares > 0 ? (100*status.dtot.Rejected/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}"
-              aria-label="Total rejected {{status.dtot.Rejected}}; {{status.dtot.TotalShares > 0 ? (100*status.dtot.Rejected/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}">{{status.dtot.Rejected}}</span>
-      </th>
-      <th>
-        <span class="bs-tip bs-rate-detail" tabindex="0"
-              data-tip="{{status.dtot.TotalShares > 0 ? (100*status.dtot.HardwareErrors/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}"
-              aria-label="Total HW errors {{status.dtot.HardwareErrors}}; {{status.dtot.TotalShares > 0 ? (100*status.dtot.HardwareErrors/status.dtot.TotalShares|number:2) + '%' : 'n/a'}}">{{status.dtot.HardwareErrors}}</span>
-      </th>
-      <th ng-bind="status.dtot.Utility|number:2"></th>
-      <th></th>                                                                <!-- Last Share Time -->
-      <th></th>                                                                <!-- Identify -->
-    </tr>
-  </tfoot>
-</table>
-</div><!-- /.bs-devices-wrapper -->
+        <div class="bs-status-profile-confirm-foot">
+          <span class="bs-status-profile-confirm-note" ng-show="!bsStatusProfileApplying">Applies all settings in one miner restart.</span>
+          <span class="bs-status-profile-confirm-note bs-status-profile-applying-note" ng-show="bsStatusProfileApplying" role="status">
+            <span class="bs-spinner" aria-hidden="true"></span>
+            <span>Applying &ldquo;{{bsStatusProfileConfirm.name}}&rdquo; and restarting miner&hellip;</span>
+          </span>
+          <div class="bs-status-profile-confirm-actions">
+            <button type="button" class="btn btn-default btn-sm"
+                    ng-click="bsCancelStatusProfileConfirm()"
+                    ng-disabled="bsStatusProfileApplying"
+                    ng-attr-tabindex="{{bsStatusProfileConfirm.open ? 0 : -1}}">Cancel</button>
+            <button type="button" class="btn btn-default btn-sm bs-btn-accent"
+                    ng-click="bsConfirmStatusProfile()"
+                    ng-disabled="bsStatusProfileApplying"
+                    ng-attr-tabindex="{{bsStatusProfileConfirm.open ? 0 : -1}}">
+              <span class="bs-spinner" ng-show="bsStatusProfileApplying" aria-hidden="true"></span>
+              <span>{{bsStatusProfileApplying ? 'Applying...' : 'Apply profile'}}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
 
 <div ng-show="!status.pools && (!bsPoolRows || bsPoolRows.length > 0)"
-     class="alert alert-danger">No pools loaded</div>
-<h3 ng-show="status.pools || (bsPoolRows && bsPoolRows.length === 0)">
-  Pools
-  <span ng-show="bsAllPoolsDisabled" class="bs-pools-banner-disabled">All pools disabled</span>
-</h3>
-<div ng-show="bsPoolRows && bsPoolRows.length === 0"
-     class="alert alert-warning bs-pool-warning">
-  No pools are currently serving any board. Stratum may be down on every
-  configured pool, or sgminer has not yet reconnected.
-</div>
-<div class="bs-pools-wrapper">
-<table ng-show="bsPoolRows.length > 0"
-       id="statusPools" class="table table-bordered table-right table-hover">
-  <thead>
-    <tr>
-      <th class="text-center bs-pools-bid-col"><span class="bs-tip bs-tip-down bs-tip-left" tabindex="0" data-tip="Board IDs routing to this pool">ID</span></th>
-      <th class="bs-pool-text-cell bs-pool-url-cell">URL</th>
-      <th class="bs-pool-text-cell bs-pool-user-cell">User</th>
-      <th>Status</th>
-      <th>Active</th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="GetWorks">GW</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Accepted">Acc</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Rejected">Rej</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Discarded">Disc</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Last Share Time">Last</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Difficulty 1 Shares">Diff1</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Difficulty Accepted">DAcc</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Difficulty Rejected">DRej</span></th>
-      <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Last Share Difficulty">DLast</span></th>
-      <th><span class="bs-tip bs-tip-down bs-tip-right" tabindex="0" data-tip="Best Share">Best</span></th>
-      <th>SWITCH</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr ng-repeat="row in bsPoolRows track by row.key"
-        ng-class="{'bs-pool-row-failover': row.role === 'failover',
-                   'bs-pool-row-disabled': row.role === 'disabled'}">
-      <td class="text-center bs-pools-bid-col">
-        <span ng-repeat="bid in row.boards" class="bs-board-chip">{{bid}}</span>
-      </td>
-      <td class="text-left bs-pool-text-cell bs-pool-url-cell">
-        <span class="bs-pool-text" tabindex="0">
-          <span class="bs-pool-text-short" ng-bind="row.p.URL|cleanPoolUrl:true"></span>
-          <span class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.URL|cleanPoolUrl"></span>
-        </span>
-        <span ng-show="row.role === 'failover'" class="text-warning"> (failover)</span>
-        <span ng-show="row.role === 'disabled'" class="text-muted"> (disabled)</span>
-      </td>
-      <td class="text-left bs-pool-text-cell bs-pool-user-cell">
-        <span class="bs-pool-text" tabindex="0">
-          <span class="bs-pool-text-short" ng-bind="row.p.User"></span>
-          <span class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.User"></span>
-        </span>
-      </td>
-      <td ng-bind="row.p.Status" class='text-left' ng-class="{success:row.p.Status=='Alive',danger:row.p.Status!='Alive'}"></td>
-      <td class='text-left ellipsis' ng-class="{success:row.p.StratumActive,danger:!row.p.StratumActive}">{{row.p.StratumActive ? 'True' : 'False'}}</td>
+     class="alert alert-danger bs-status-alert">No pools loaded</div>
+<section class="bs-ui-card bs-status-table-card bs-status-pools-card" ng-show="status.pools || (bsPoolRows && bsPoolRows.length === 0)">
+  <div class="bs-ui-card-head">
+    <div class="bs-pools-head-left">
+      <span class="bs-ui-card-title">Pools</span>
+      <span ng-show="bsAllPoolsDisabled" class="bs-ui-badge bs-pools-banner-disabled">All pools disabled</span>
+    </div>
+    <span class="bs-ui-card-meta" ng-show="bsPoolRows && bsPoolRows.length > 0">
+      {{bsPoolRows.length}} {{bsPoolRows.length === 1 ? 'pool' : 'pools'}}
+    </span>
+  </div>
+  <div ng-show="bsPoolRows && bsPoolRows.length === 0"
+       class="alert alert-warning bs-pool-warning">
+    No pools are currently serving any board. Stratum may be down on every
+    configured pool, or sgminer has not yet reconnected.
+  </div>
+  <div class="bs-pools-wrapper">
+  <table ng-show="bsPoolRows.length > 0"
+         id="statusPools" class="table table-bordered table-right table-hover">
+    <thead>
+      <tr>
+        <th class="text-center bs-pools-bid-col"><span class="bs-tip bs-tip-down bs-tip-left" tabindex="0" data-tip="Board IDs routing to this pool">ID</span></th>
+        <th class="bs-pool-text-cell bs-pool-url-cell">URL</th>
+        <th class="bs-pool-text-cell bs-pool-user-cell">User</th>
+        <th>Status</th>
+        <th>Active</th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="GetWorks">GW</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Accepted">Acc</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Rejected">Rej</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Discarded">Disc</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Last Share Time">Last</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Difficulty 1 Shares">Diff1</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Difficulty Accepted">DAcc</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Difficulty Rejected">DRej</span></th>
+        <th><span class="bs-tip bs-tip-down" tabindex="0" data-tip="Last Share Difficulty">DLast</span></th>
+        <th><span class="bs-tip bs-tip-down bs-tip-right" tabindex="0" data-tip="Best Share">Best</span></th>
+        <th>SWITCH</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr ng-repeat="row in bsPoolRows track by row.key"
+          ng-class="{'bs-pool-row-failover': row.role === 'failover',
+                     'bs-pool-row-disabled': row.role === 'disabled'}">
+        <td class="text-center bs-pools-bid-col">
+          <span ng-repeat="bid in row.boards" class="bs-board-chip">{{bid}}</span>
+        </td>
+        <td class="text-left bs-pool-text-cell bs-pool-url-cell">
+          <span class="bs-pool-text" tabindex="0">
+            <span class="bs-pool-text-short" ng-bind="row.p.URL|cleanPoolUrl:true"></span>
+            <span class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.URL|cleanPoolUrl"></span>
+          </span>
+          <span ng-show="row.role === 'disabled'" class="text-muted"> (disabled)</span>
+        </td>
+        <td class="text-left bs-pool-text-cell bs-pool-user-cell">
+          <span class="bs-pool-text" tabindex="0">
+            <span class="bs-pool-text-short" ng-bind="row.p.User"></span>
+            <span class="bs-pool-text-full" aria-hidden="true" ng-bind="row.p.User"></span>
+          </span>
+        </td>
+        <td ng-bind="row.p.Status" class='text-left' ng-class="{success:row.p.Status=='Alive',danger:row.p.Status!='Alive'}"></td>
+        <td class='text-left ellipsis' ng-class="{success:row.p.StratumActive,danger:!row.p.StratumActive}">{{row.p.StratumActive ? 'True' : 'False'}}</td>
 
-      <td ng-bind="row.p.Getworks"></td>
-      <td ng-bind="row.p.Accepted"></td>
-      <td ng-bind="row.p.Rejected"></td>
-      <td ng-bind="row.p.Discarded"></td>
-      <td ng-bind="1000*row.p.LastShareTime|bsTzDate:'HH:mm:ss':bsTzNonce"></td>
-      <td ng-bind="row.p.Diff1Shares"></td>
-      <td ng-bind-template="{{row.p.DifficultyAccepted}}&nbsp;[{{100*row.p.DifficultyAccepted/row.p.Diff1Shares|number:2}}%]"></td>
-      <td ng-bind-template="{{row.p.DifficultyRejected}}&nbsp;[{{100*row.p.DifficultyRejected/row.p.Diff1Shares|number:2}}%]"></td>
-      <td ng-bind="row.p.LastShareDifficulty"></td>
-      <td ng-bind="row.p.BestShare"></td>
-      <td class="text-center bs-switch-cell">
-        <button type="button"
-                ng-click="bsSwitchAllToPool(row.p)"
-                data-tip="Assign all 3 boards to this pool"
-                class="btn btn-default btn-sm bs-switch-btn bs-tip bs-tip-right">&#10003;</button>
-      </td>
-    </tr>
-  </tbody>
-</table>
+        <td ng-bind="row.p.Getworks"></td>
+        <td ng-bind="row.p.Accepted"></td>
+        <td ng-bind="row.p.Rejected"></td>
+        <td ng-bind="row.p.Discarded"></td>
+        <td ng-bind="1000*row.p.LastShareTime|bsTzDate:'HH:mm:ss':bsTzNonce"></td>
+        <td ng-bind="row.p.Diff1Shares"></td>
+        <td ng-bind-template="{{row.p.DifficultyAccepted}}&nbsp;[{{100*row.p.DifficultyAccepted/row.p.Diff1Shares|number:2}}%]"></td>
+        <td ng-bind-template="{{row.p.DifficultyRejected}}&nbsp;[{{100*row.p.DifficultyRejected/row.p.Diff1Shares|number:2}}%]"></td>
+        <td ng-bind="row.p.LastShareDifficulty"></td>
+        <td ng-bind="row.p.BestShare"></td>
+        <td class="text-center bs-switch-cell">
+          <button type="button"
+                  ng-click="bsSwitchAllToPool(row.p)"
+                  data-tip="Assign all 3 boards to this pool"
+                  class="btn btn-default btn-xs bs-switch-btn bs-tip bs-tip-right">&#10003;</button>
+        </td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+</section>
 </div>

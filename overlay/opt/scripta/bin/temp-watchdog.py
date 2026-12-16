@@ -165,6 +165,36 @@ def report_api_status(api_port, error=None):
                              % (api_port, error))
 
 
+def is_connection_refused_error(err):
+    if getattr(err, 'errno', None) == errno.ECONNREFUSED:
+        return True
+    text = str(err or '').lower()
+    return 'connection refused' in text or 'errno 111' in text
+
+
+def all_boards_idle(path=None):
+    target = os.path.join(os.path.dirname(CONFIG), 'board-assignments.json') if path is None else path
+    try:
+        with open(target, 'r') as f:
+            data = json.load(f)
+    except (IOError, OSError, ValueError):
+        return False
+    if not isinstance(data, dict) or not data:
+        return False
+    for bid in ('0', '1', '2'):
+        if bid not in data:
+            return False
+        slot = data.get(bid)
+        if slot is None:
+            continue
+        if isinstance(slot, dict):
+            pri = slot.get('primary')
+            if pri is None or (isinstance(pri, (str, type(u''))) and not pri.strip()):
+                continue
+        return False
+    return True
+
+
 def query_sgminer_devs(api_port):
     """Return dict {board_id_str: temperature_celsius_float} from sgminer API."""
     s = None
@@ -184,6 +214,14 @@ def query_sgminer_devs(api_port):
                 break
             data += chunk
     except Exception as e:
+        if is_connection_refused_error(e) and all_boards_idle():
+            try:
+                previous = load_state(API_STATE)
+                if isinstance(previous, dict) and previous.get('unavailable_since') is not None:
+                    write_json_atomic(API_STATE, {})
+            except (IOError, OSError, TypeError, ValueError):
+                pass
+            return {}
         report_api_status(api_port, e)
         return {}
     finally:

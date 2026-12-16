@@ -30,6 +30,10 @@ try {
     expect_runtime(firmware_flash_runtime('verify', $path)['seconds'] === 43, 'read learned separately');
     expect_runtime(firmware_flash_runtime('', $path)['seconds'] === 171, 'read cannot replace last flash');
     expect_runtime(firmware_flash_runtime('revert', $path)['label'] === '~171s', 'next duration stays an estimate');
+    expect_runtime(firmware_flash_runtime('flash-custom-v2', $path)['seconds'] === 164, 'V2 fallback');
+    expect_runtime(firmware_record_flash_runtime('flash-custom-v2', 168, $path), 'record V2');
+    expect_runtime(firmware_flash_runtime('flash-custom-v2', $path)['seconds'] === 168, 'V2 learned separately');
+    expect_runtime(!firmware_record_flash_runtime('flash-custom-v2-dev', 169, $path), 'retired dev op rejected');
     $before = file_get_contents($path);
     foreach (array(0, -1, 3601, 'not-time', true, null, INF, NAN) as $bad) {
         expect_runtime(!firmware_record_flash_runtime('stock', $bad, $path), 'invalid elapsed rejected');

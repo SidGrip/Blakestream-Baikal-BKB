@@ -3,7 +3,7 @@ Description=Detect bridge firmware for a fresh Blakestream SD image
 Requires=blakestream-system-perms.service blakestream-firmware-recovery.service
 Wants=rc-local.service
 After=local-fs.target blakestream-system-perms.service blakestream-firmware-recovery.service rc-local.service
-Before=cron.service lighttpd.service
+Before=cron.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 /opt/scripta/bin/firmware-firstboot.py

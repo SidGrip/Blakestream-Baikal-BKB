@@ -1,8 +1,10 @@
-# BK-B Bridge Firmware V1
+# BK-B Bridge Firmware (V1 & V2)
 
-This tree builds the **Blakestream-GaintB V2.3** controller software and
-includes the **V1** bridge firmware and stock rollback image. Historical
-experimental images remain in the original development archive.
+This tree builds the **Blakestream-GaintB V2.4** controller software and
+includes the **V1** (adjustable clocks), **V2** (adjustable clocks + per-board
+multi-algorithm), **V2-dev** (V2 with diagnostic trace), and stock rollback
+images. Historical experimental images remain in the original development
+archive.
 
 ## Command Contract
 
@@ -50,9 +52,13 @@ that evidence. No higher-index firmware has been built or flashed for this UI.
 | --- | --- | --- |
 | V1 | `build/bkb-stm32f407-flash-clockmod-v1.bin` | `18babe0c4c67d9146e230f9dc423f2f2` |
 | Staged V1 | `../overlay/opt/scripta/firmware/custom.bin` | `18babe0c4c67d9146e230f9dc423f2f2` |
+| V2 | `build/bkb-stm32f407-flash-clockmod-v2.bin` | `f3970aba479665c8677b75135eb2698b` |
+| Staged V2 | `../overlay/opt/scripta/firmware/custom-v2.bin` | `f3970aba479665c8677b75135eb2698b` |
 | Stock | `../overlay/opt/scripta/firmware/stock.bin` | `d5f844be2952fd713717a71a67e2be61` |
 
-V1 SHA256: `d2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a`.
+- V1 SHA256: `d2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a`
+- V2 SHA256: `3f3e4f292ac91045235212754b4248f1c86ba5c93b007145d57e82e643b5f969`
+- Local V2-dev build (gitignored, not staged in SD image): MD5 `baaa6c44cafaa87ebbf0ebc34804fb2b`, SHA256 `a909c020140856d042bd6b60045d3aeaf08ccdab50e5699ea2dede83321aa87a`
 Recognition requires the verified hash, not just a release label.
 
 ## Verification And Build
@@ -60,7 +66,7 @@ Recognition requires the verified hash, not just a release label.
 From the repository root:
 
 ```sh
-./scripts/qa emulation-v1 emulation-active-slots
+./scripts/qa emulation-v1 emulation-active-slots emulation-v2
 BKB_STOCK_DUMP="$PWD/overlay/opt/scripta/firmware/stock.bin" \
   ./scripts/qa firmware-build
 ```

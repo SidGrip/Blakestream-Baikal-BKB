@@ -91,9 +91,10 @@ assert.strictEqual(ctrl.indexOf("command: enable ? 'ascenable' : 'ascdisable'"),
 assert.strictEqual(ctrl.indexOf("command: 'restart'"), -1);
 assert.strictEqual(ctrl.indexOf('Restart sgminer now? This briefly interrupts mining on all boards.'), -1);
 assert.strictEqual(ctrl.indexOf("title: 'Restart miner'"), -1);
-assert.ok(ctrl.indexOf('Clear the trace?') !== -1);
+assert.ok(panel.indexOf('Clear the trace?') !== -1 && panel.indexOf('devActivityConfirmClear()') !== -1 && panel.indexOf('devActivityClearCancel()') !== -1);
+assert.ok(ctrl.indexOf('devActivityClearConfirm = true') !== -1 && ctrl.indexOf("devActivityMutate('clear')") !== -1);
 assert.strictEqual(ctrl.indexOf("window.confirm('Restart sgminer now?')"), -1);
-assert.ok(ctrl.indexOf("window.confirm('Clear the trace?')") !== -1);
+assert.strictEqual(ctrl.indexOf("window.confirm('Clear the trace?')"), -1);
 assert.ok(ctrl.indexOf("|| 'no board data'") !== -1);
 assert.ok(ctrl.indexOf("devBoards.error = 'request failed'") !== -1);
 
@@ -330,10 +331,58 @@ poller.destroy();
 assert.ok(timers.length > 0 && timers[timers.length - 1].cancelled === true || timers.some(function (timer) { return timer.cancelled; }));
 
 assert.ok(app.indexOf("?v=" + tag) !== -1);
-assert.ok(app.indexOf('partials/clock-history.html?v=wide-pages-1') !== -1);
-assert.ok(index.indexOf('ng/app.js?v=category-algo-6') !== -1);
-assert.ok(index.indexOf('ng/controllers.js?v=category-algo-7') !== -1);
-assert.ok(index.indexOf('css/blakestream-dark.css?v=category-algo-6') !== -1);
+assert.ok(app.indexOf('partials/clock-history.html?v=v24-multi-algo-36') !== -1);
+assert.ok(app.indexOf('partials/terminal.html?v=v24-multi-algo-23') !== -1);
+assert.ok(app.indexOf('partials/status.html?v=v24-multi-algo-80') !== -1);
+assert.ok(app.indexOf('partials/miner.html?v=v24-multi-algo-91') !== -1);
+assert.ok(app.indexOf('partials/dev-tools.html?v=v24-multi-algo-99') !== -1);
+assert.ok(app.indexOf('partials/backup.html?v=v24-multi-algo-75') !== -1);
+assert.ok(index.indexOf('ng/app.js?v=v24-multi-algo-99') !== -1);
+assert.ok(index.indexOf('ng/controllers.js?v=v24-multi-algo-99') !== -1);
+assert.ok(index.indexOf('ng/directives.js?v=v24-multi-algo-85') !== -1);
+assert.ok(index.indexOf('css/blakestream-dark.css?v=v24-multi-algo-97') !== -1);
+assert.ok(index.indexOf('js/blakestream-tooltips.js?v=v24-multi-algo-84') !== -1);
+assert.ok(html.indexOf('bs-glass-page bs-devtools-page bs-wide-page') !== -1 && html.indexOf('bs-dev-tabs bs-glass-tabs') !== -1 && html.indexOf('bs-btn-danger-glass') !== -1);
+// Regression: Dev Tools tabs use direct aria-selected (AngularJS 1.1.5 safe),
+// roving tabindex, arrow-key navigation, and role="tabpanel" associations.
+assert.ok(html.indexOf('ng-attr-aria-') === -1,
+  'Dev Tools must not use Angular 1.1.5-incompatible ng-attr-aria-*');
+['boards', 'logs', 'network', 'api', 'firmware'].forEach(function (tabName) {
+  assert.ok(html.indexOf('id="bs-dev-tab-' + tabName + '" href="" role="tab" aria-selected="{{devTab==\'' + tabName + '\'}}" aria-controls="bs-dev-panel-' + tabName + '" tabindex="{{devTab==\'' + tabName + '\' ? 0 : -1}}" ng-keydown="bsDevTabKeydown($event, \'' + tabName + '\')"') !== -1,
+    'Dev Tools tab ' + tabName + ' must have full WAI-ARIA tab semantics and arrow navigation');
+  assert.ok(html.indexOf('id="bs-dev-panel-' + tabName + '" role="tabpanel" aria-labelledby="bs-dev-tab-' + tabName + '"') !== -1,
+    'Dev Tools panel ' + tabName + ' must have tabpanel linkage');
+});
+// Regression: inline flip directives wait past
+// rotate animations (430ms clock / 350ms history / 0ms reduced-motion) and never steal focus
+// moved to another control inside or outside the flip panel.
+var directivesJs = fs.readFileSync(path.join(root, 'overlay/var/www/ng/directives.js'), 'utf8');
+assert.ok(directivesJs.indexOf('function bsAttachFlipFocus(') !== -1
+  && directivesJs.indexOf(".directive('bsHistoryFlip'") !== -1
+  && directivesJs.indexOf(".directive('bsInlineRowFlip'") !== -1
+  && directivesJs.indexOf(".directive('bsCardFlip'") !== -1
+  && directivesJs.indexOf(".directive('bsClockFlip'") !== -1
+  && directivesJs.indexOf(".directive('bsPoolCategoryFlip'") !== -1
+  && directivesJs.indexOf("el.classList.contains('bs-clock-flip-panel')) return 430;") !== -1
+  && directivesJs.indexOf("el.classList.contains('bs-history-flip')) return 350;") !== -1
+  && directivesJs.indexOf('el.contains(active)') === -1);
+// Regression: Clock History controller guards async callbacks after $destroy
+var ctrlJs = fs.readFileSync(path.join(root, 'overlay/var/www/ng/controllers.js'), 'utf8');
+assert.ok(ctrlJs.indexOf('var bsClockHistoryDestroyed = false;') !== -1
+  && ctrlJs.indexOf('if (bsClockHistoryDestroyed) return;') !== -1
+  && ctrlJs.indexOf("document.body.classList.add('bs-route-terminal')") !== -1
+  && ctrlJs.indexOf("document.body.classList.remove('bs-route-terminal')") !== -1
+  && ctrlJs.indexOf("document.body.classList.add('bs-route-dev-api')") !== -1
+  && ctrlJs.indexOf("document.body.classList.remove('bs-route-dev-api')") !== -1);
+// Regression: short-viewport Terminal height bound + dark clock-rule accent
+assert.ok(css.indexOf('body.layout-top-nav.bs-route-terminal') !== -1
+  && css.indexOf('body.layout-top-nav.bs-route-dev-api') !== -1
+  && css.indexOf('min-height: 400px;') === -1
+  && css.indexOf('body.bs-dark small.bs-clock-board-rule') !== -1);
+var terminalHtml = fs.readFileSync(path.join(root, 'overlay/var/www/partials/terminal.html'), 'utf8');
+assert.ok(terminalHtml.indexOf('bs-glass-page bs-terminal-page') !== -1 && terminalHtml.indexOf('id="shellinaboxframe"') !== -1 && terminalHtml.indexOf('src="/terminal/"') !== -1 && terminalHtml.indexOf('bsConfirmTerminalReconnect()') !== -1);
+var terminalCss = fs.readFileSync(path.join(root, 'overlay/etc/shellinabox/blakestream-terminal.css'), 'utf8');
+assert.ok(terminalCss.indexOf('scrollbar-color: #4fc3f7 #0f1722') !== -1 && terminalCss.indexOf('#vt100 #scrollable::-webkit-scrollbar') !== -1);
 assert.ok(index.indexOf('ng/dev-activity.js?v=clock-index-1') !== -1);
 assert.ok(css.indexOf('.bs-activity-health') !== -1);
 assert.ok(css.indexOf('width: 7.5rem;') !== -1 && css.indexOf('width: 127.5rem;') !== -1);

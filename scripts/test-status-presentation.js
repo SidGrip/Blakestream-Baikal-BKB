@@ -48,7 +48,17 @@ assert.equal(scope.bsAcceptedCoverage({Accepted15mSeconds:480}, '15m'), '8.0 / 1
 assert.equal(scope.bsAcceptedCoverage({Accepted15mSeconds:900}, '15m'), '');
 assert.equal(scope.bsAcceptedCoverage({Accepted1hSeconds:3600}, '1h'), '');
 assert.equal(scope.bsAcceptedCoverage({}, '1h'), 'Waiting for accepted work');
+assert.equal(scope.bsEstimateTitle({EstimatedHashrate: 61640, EstimateSource: 'Your history', EstimateStage: '1h'}), 'Your history (1h)');
+assert.equal(scope.bsEstimateTitle({EstimatedHashrate: 43120, EstimateSource: 'Your history', EstimateStage: '4w'}), 'Your history (4w finalized)');
+assert.equal(scope.bsEstimateTitle({EstimatedHashrate: 52630, EstimateSource: 'Sibling history', EstimateStage: '1h'}), 'Sibling history (1h)');
+assert.equal(scope.bsEstimateTitle({EstimatedHashrate: 61500, EstimateSource: 'Lab baseline', EstimateStage: null}), 'Lab baseline');
+assert.equal(scope.bsEstimateTitle({EstimatedHashrate: null, EstimateSource: 'Idle'}), '');
+assert.equal(scope.bsEstimateTitle({EstimatedHashrate: null, EstimateSource: 'Mixed algorithms'}), 'Mixed algorithms');
+assert.equal(scope.bsEstimateAriaLabel({EstimatedHashrate: 52630, EstimateSource: 'Sibling history', EstimateStage: '1h'}), 'Estimate 52.63 Gh/s — Sibling history (1h)');
+assert.equal(scope.bsEstimateAriaLabel({EstimatedHashrate: null, EstimateSource: 'Idle'}), 'Estimated hashrate unavailable');
+assert.equal(scope.bsEstimateAriaLabel({EstimatedHashrate: null, EstimateSource: 'Mixed algorithms'}), 'Estimated hashrate unavailable — Mixed algorithms');
 const html = fs.readFileSync(path.join(root, 'partials/status.html'), 'utf8');
+assert(html.includes('class="bs-status-fw-indicator"') && html.includes('status.firmware.identity'), 'Status header shows centered active firmware indicator');
 assert(!html.includes('Index test') && !html.includes('bs-clock-index-test-tag'));
 assert(html.includes('bsBoardHashrate(board.id)|mhs'));
 assert(!html.includes('bsBoardAcceptedRate'));
@@ -121,4 +131,144 @@ const css = fs.readFileSync(path.join(root, 'css/blakestream-dark.css'), 'utf8')
 assert(!/\.bs-tip[^\n]*:focus::/.test(css), 'pointer focus must not keep tooltips open');
 assert(css.includes('.bs-tip[data-tip]:focus-visible::after'));
 assert(fs.readFileSync(path.join(root, 'index.php'), 'utf8').includes('js/blakestream-tooltips.js?v='));
-console.log('PASS clock-adjusted headlines, accepted history, tooltip-free clocks/rates and action-tooltip dismissal');
+assert(html.includes('bs-glass-page bs-status-page') && html.includes('bs-board-metric-row'), 'Status uses frosted glass page and inline board metric/range row');
+assert(html.includes('bs-status-devices-card') && html.includes('bs-status-pools-card'), 'Devices and Pools are framed in frosted glass cards');
+assert.equal(charts[1].options.chart.height, 150, 'Per-board charts use compact 150px height');
+assert(css.includes('.bs-status-page .bs-hashrate-graph') && css.includes('height: 150px;'), 'Status CSS matches compact chart height');
+assert(css.includes('border-right-color: #070b12;') && css.includes('border-top-color: #070b12;'), 'Status tables keep crisp dark column and row dividers');
+assert(css.includes('.bs-status-page #statusDevs td.danger') && css.includes('color: #fb923c !important;'), 'Status warning/success states color text cleanly without cell background blocks');
+assert(css.includes('.bs-pool-text-overlay') && css.includes('html.bs-pool-text-js .bs-pool-text:hover .bs-pool-text-full'), 'Pool URL/User hover popover uses fixed body overlay so table scrollbars never trigger');
+assert(html.includes('class="bs-tip bs-rate-detail" tabindex="0" data-tip="{{bsEstimateTitle(d)}}" aria-label="{{bsEstimateAriaLabel(d)}}"'),
+  'Status Estimate cell exposes focus-visible tooltip and accessible source/stage detail');
+// Regression: Status scroll-table tooltips render as fixed body overlays clamped to narrow viewports.
+assert(css.includes('html.bs-pool-text-js .bs-devices-wrapper .bs-tip[data-tip]:hover::after'),
+  'CSS delegates Status scroll-table tooltips to fixed body overlay when JS is active');
+const narrowListeners = {};
+const appended = [];
+const mockDoc = {
+  documentElement: {clientWidth: 320, clientHeight: 600, classList: {add: ()=>{}}},
+  body: {appendChild: el => { appended.push(el); return el; }},
+  createElement: () => ({
+    className: '', textContent: '', style: {}, offsetWidth: 200, offsetHeight: 28,
+    setAttribute: ()=>{},
+    remove: function() { const i = appended.indexOf(this); if (i >= 0) appended.splice(i, 1); }
+  }),
+  addEventListener: (name, handler) => {
+    const prev = narrowListeners[name];
+    narrowListeners[name] = prev ? ev => { prev(ev); handler(ev); } : handler;
+  }
+};
+const edgeEstimate = {
+  classList: {contains: ()=>false},
+  getAttribute: k => (k === 'data-tip' ? 'Your history (4w finalized)' : null),
+  getBoundingClientRect: () => ({left: 260, top: 120, bottom: 138, width: 52, height: 18}),
+  closest: sel => (sel === '.bs-tip[data-tip]' ? edgeEstimate : (sel.includes('.bs-devices-wrapper') ? {} : null)),
+  matches: sel => (sel === ':focus-visible'),
+  hasAttribute: () => false,
+  contains: n => n === edgeEstimate
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, 'js/blakestream-tooltips.js'), 'utf8'), {
+  document: mockDoc,
+  window: {addEventListener: ()=>{}, innerWidth: 320, innerHeight: 600}
+});
+narrowListeners.focusin({target: edgeEstimate});
+assert.equal(appended.length, 1, 'keyboard focus on Status estimate inside scroll table renders fixed body overlay');
+assert.equal(appended[0].className, 'bs-tip-overlay');
+assert.equal(appended[0].textContent, 'Your history (4w finalized)');
+assert.equal(appended[0].style.left, '112px', 'tooltip near right table edge is clamped inside 320px viewport (320 - 200 - 8)');
+narrowListeners.focusout({target: edgeEstimate, relatedTarget: null});
+assert.equal(appended.length, 0, 'blur dismisses fixed Status estimate tooltip');
+// Native [title] attributes across the UI render with the shared frosted-glass .bs-tip-overlay and suppress browser popups.
+let nativeTitleAttr = 'Show password';
+const titleBtn = {
+  tagName: 'BUTTON',
+  classList: {contains: ()=>false},
+  hasAttribute: k => k === 'title' && nativeTitleAttr !== null,
+  getAttribute: k => (k === 'title' ? nativeTitleAttr : null),
+  setAttribute: (k, v) => { if (k === 'title') nativeTitleAttr = v; },
+  removeAttribute: k => { if (k === 'title') nativeTitleAttr = null; },
+  getBoundingClientRect: () => ({left: 100, top: 80, bottom: 110, width: 34, height: 30}),
+  closest: sel => (sel === '[title]' ? titleBtn : null),
+  contains: n => n === titleBtn
+};
+narrowListeners.mouseover({target: titleBtn});
+assert.equal(appended.length, 1, 'hovering [title] renders custom frosted-glass tooltip overlay');
+assert.equal(appended[0].textContent, 'Show password');
+assert.equal(nativeTitleAttr, null, 'native browser title attribute is temporarily suppressed while hovered');
+narrowListeners.mouseout({target: titleBtn, relatedTarget: null});
+assert.equal(appended.length, 0, 'mouseout dismisses custom tooltip overlay');
+assert.equal(nativeTitleAttr, 'Show password', 'native title attribute is restored on mouseout');
+const terminalIframe = {
+  tagName: 'IFRAME',
+  getAttribute: k => (k === 'title' ? 'SSH terminal' : null),
+  closest: sel => (sel === '[title]' ? terminalIframe : null),
+  contains: n => n === terminalIframe
+};
+narrowListeners.mouseover({target: terminalIframe});
+assert.equal(appended.length, 0, 'iframe accessibility titles never render hover tooltips');
+
+// Regression: detached tooltip trigger & route hashchange remove orphan overlay and restore native title.
+let detachedConnected = true;
+let detachedTitle = 'Stale row tip';
+const detachedBtn = {
+  tagName: 'BUTTON',
+  classList: {contains: ()=>false},
+  hasAttribute: k => k === 'title' && detachedTitle !== null,
+  getAttribute: k => (k === 'title' ? detachedTitle : null),
+  setAttribute: (k, v) => { if (k === 'title') detachedTitle = v; },
+  removeAttribute: k => { if (k === 'title') detachedTitle = null; },
+  getBoundingClientRect: () => ({left: 80, top: 80, bottom: 110, width: 32, height: 24}),
+  closest: sel => (sel === '[title]' ? detachedBtn : null),
+  contains: n => n === detachedBtn
+};
+const winListeners = {};
+let mutCb = null, mutDisconnected = 0;
+const detAppended = [];
+const detListeners = {};
+const detDoc = {
+  documentElement: {clientWidth: 800, clientHeight: 600, classList: {add: ()=>{}}},
+  body: {
+    appendChild: el => { detAppended.push(el); return el; },
+    contains: el => (el === detachedBtn ? detachedConnected : false)
+  },
+  createElement: () => ({
+    className: '', textContent: '', style: {}, offsetWidth: 100, offsetHeight: 24,
+    setAttribute: ()=>{},
+    remove: function() { const i = detAppended.indexOf(this); if (i >= 0) detAppended.splice(i, 1); }
+  }),
+  addEventListener: (name, handler) => {
+    const prev = detListeners[name];
+    detListeners[name] = prev ? ev => { prev(ev); handler(ev); } : handler;
+  }
+};
+vm.runInNewContext(fs.readFileSync(path.join(root, 'js/blakestream-tooltips.js'), 'utf8'), {
+  document: detDoc,
+  window: {addEventListener: (k, fn) => { winListeners[k] = fn; }, innerWidth: 800, innerHeight: 600},
+  MutationObserver: class { constructor(cb) { mutCb = cb; } observe() {} disconnect() { mutDisconnected++; } }
+});
+detListeners.mouseover({target: detachedBtn});
+assert.equal(detAppended.length, 1);
+assert.equal(detachedTitle, null);
+detachedConnected = false;
+mutCb();
+assert.equal(detAppended.length, 0, 'detaching active tooltip trigger removes orphan overlay');
+assert.equal(detachedTitle, 'Stale row tip', 'detaching active tooltip trigger restores native title');
+assert(mutDisconnected >= 1, 'MutationObserver disconnects when no overlay is active');
+detachedConnected = true;
+detListeners.mouseover({target: detachedBtn});
+assert.equal(detAppended.length, 1);
+winListeners.hashchange();
+assert.equal(detAppended.length, 0, 'hashchange clears active tooltip overlays on route switch');
+assert.equal(detachedTitle, 'Stale row tip', 'hashchange restores native title');
+
+// Regression: flip focus scopes to direct face, registers bsFeatureFlip,
+// cleans tab confirmations, and overrides glass .btn backdrop-filter inside inline row flips.
+const directivesCode = fs.readFileSync(path.join(root, 'ng/directives.js'), 'utf8');
+assert(directivesCode.includes('function findOwnFlipFace(') && directivesCode.includes(".directive('bsFeatureFlip'"),
+  'directives.js scopes flip focus to direct face and registers bsFeatureFlip');
+const ctrlCode = fs.readFileSync(path.join(root, 'ng/controllers.js'), 'utf8');
+assert(ctrlCode.includes('cancelPendingSettingsFlips()') && ctrlCode.includes("bsCancelDeleteCategory === 'function'"),
+  'Settings and Miner tab switches cancel pending flip confirmations');
+assert(css.includes('.bs-glass-page .bs-inline-row-flip .btn {\n    backdrop-filter: none;'),
+  'inline row flip buttons override .bs-glass-page .btn backdrop-filter with higher specificity');
+console.log('PASS clock-adjusted headlines, accepted history, tooltip-free clocks/rates, action-tooltip dismissal and frosted glass Status dashboard');

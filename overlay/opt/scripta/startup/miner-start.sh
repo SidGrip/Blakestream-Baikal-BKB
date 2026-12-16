@@ -33,8 +33,12 @@ PREPARE_RUNTIME=/opt/scripta/bin/prepare-runtime-dir.sh
 LOCK=/var/run/blakestream-miner-restart.lock
 FW_OPERATION_LOCK=/run/blakestream-firmware/bkb-firmware.lock
 FW_OPERATION_PID=/run/blakestream-firmware/bkb-firmware.pid
+FW_OPERATION_PHASE=/run/blakestream-firmware/bkb-firmware-phase
+FW_EMERGENCY_HOLD=/run/blakestream-firmware/bkb-firmware-emergency-hold
 FW_OPERATION_MAX_AGE=1200
 FW_RECOVERY_REQUIRED=/var/lib/blakestream-firstboot/firmware-recovery-required
+FW_SWAP_PENDING=/var/lib/blakestream-firstboot/hardware-swap.pending
+FIRSTBOOT_HELPER=/opt/scripta/bin/firmware-firstboot.py
 SCRIPTA_CONF=/opt/scripta/etc/scripta.conf
 LOG_WRITER=/opt/scripta/bin/capped-log-writer.py
 SGMINER_LOG_MAX=${SGMINER_LOG_MAX:-4194304}
@@ -44,10 +48,24 @@ SGMINER_LOG_KEEP=${SGMINER_LOG_KEEP:-2097152}
 # leaves RAM; absent or unreadable settings keep bounded RAM capture enabled.
 SGMINER_LOG_CONFIG_OK=0
 SGMINER_LOG_TARGET=$(/usr/bin/python -c "
-import json,sys
+import json,os,stat,sys
 valid=True
+c={}
 try:
-  c=json.load(open('$SCRIPTA_CONF'))
+  flags=os.O_RDONLY|getattr(os,'O_NOFOLLOW',0)|getattr(os,'O_NONBLOCK',0)
+  fd=os.open('$SCRIPTA_CONF',flags)
+  owned=True
+  try:
+    st=os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_size>262144:
+      raise IOError('unsafe')
+    h=os.fdopen(fd,'r')
+    owned=False
+    with h:
+      c=json.loads(h.read(262145))
+  finally:
+    if owned:
+      os.close(fd)
 except Exception:
   c={}
   valid=False
@@ -73,9 +91,24 @@ esac
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" | logger -t "$LOG_TAG"; echo "$*"; }
 
+firmware_emergency_hold_active() {
+    if [[ -e "$FW_EMERGENCY_HOLD" || -L "$FW_EMERGENCY_HOLD" ]]; then
+        return 0
+    fi
+    if [[ -f "$FW_OPERATION_PHASE" && ! -L "$FW_OPERATION_PHASE" ]]; then
+        local phase
+        phase=$(head -n 1 "$FW_OPERATION_PHASE" 2>/dev/null || true)
+        [[ "$phase" == "hold-failed" ]] && return 0
+    fi
+    return 1
+}
+
 firmware_operation_active() {
     local pid now mtime age
 
+    if firmware_emergency_hold_active; then
+        return 0
+    fi
     [[ -f "$FW_OPERATION_LOCK" ]] || return 1
     pid=$(head -n 1 "$FW_OPERATION_PID" 2>/dev/null | tr -dc '0-9')
     if [[ -n "$pid" && -d "/proc/$pid" ]]; then
@@ -215,12 +248,41 @@ write_api_hang_count() {
     mv -f -- "$tmp" "$API_HANG_COUNT_FILE"
 }
 
+# If a transient boot lock deferred a hardware swap check (marked busy_retry=1),
+# run firmware-firstboot.py once before acquiring $LOCK so mining recovers
+# automatically instead of staying stranded after the lock clears.
+if [[ "${BS_LAUNCHER_LOCKED:-}" != "1" && "${BS_FIRMWARE_RESTART:-}" != "1" && \
+      "${BS_EXPLICIT_RESTART:-}" != "1" && -f "$FW_SWAP_PENDING" && \
+      ! -f "$FW_RECOVERY_REQUIRED" ]] && \
+   grep -q '^busy_retry=1$' "$FW_SWAP_PENDING" 2>/dev/null && \
+   ! firmware_operation_active; then
+    /usr/bin/python3 /opt/scripta/bin/firmware-firstboot.py >/dev/null 2>&1 || true
+fi
+
 # Re-exec under flock if we don't already hold it. -n means non-blocking:
 # if another start/restart is already running, we exit immediately rather
 # than queue up (cron will fire us again in 30s anyway).
 if [[ "${BS_LAUNCHER_LOCKED:-}" != "1" ]]; then
     export BS_LAUNCHER_LOCKED=1
     exec flock -n "$LOCK" "$0" "$@" || exit 0
+fi
+
+# Emergency holds and pending swaps must never be bypassed by explicit restarts
+# or silently expire after 1,200s.
+if firmware_emergency_hold_active; then
+    stop_sgminer
+    if [[ "${BS_FIRMWARE_RESTART:-}" == "1" || "${BS_EXPLICIT_RESTART:-}" == "1" ]]; then
+        log "ERROR: firmware emergency hold active; explicit restart refused"
+        exit 1
+    fi
+    log "ERROR: firmware emergency hold active; miner start refused"
+    exit 0
+fi
+
+if [[ -f "$FW_SWAP_PENDING" ]] && [[ "${BS_FIRMWARE_RESTART:-}" == "1" || "${BS_EXPLICIT_RESTART:-}" == "1" ]]; then
+    stop_sgminer
+    log "ERROR: hardware swap verification pending; explicit restart refused"
+    exit 1
 fi
 
 # Firmware reads and writes temporarily remove the STM32 USB bridge. Starting
@@ -243,6 +305,33 @@ if [[ -f "$FW_RECOVERY_REQUIRED" ]]; then
     log "ERROR: firmware recovery required; bridge is held in DFU and miner start is refused"
     stop_sgminer
     exit 1
+fi
+
+if [[ -f "$FW_SWAP_PENDING" ]]; then
+    stop_sgminer
+    if [[ "${BS_FIRMWARE_RESTART:-}" == "1" || "${BS_EXPLICIT_RESTART:-}" == "1" ]]; then
+        log "ERROR: hardware swap verification pending; explicit restart refused"
+        exit 1
+    fi
+    log "ERROR: hardware swap verification pending; miner start deferred"
+    exit 0
+fi
+
+# Close any concurrent boot/swap race under LAUNCH_LOCK: verify read-only that
+# no firstboot, hardware swap, or active reconciliation is pending before launch.
+if [[ ! -f "$FIRSTBOOT_HELPER" || -L "$FIRSTBOOT_HELPER" ]]; then
+    stop_sgminer
+    log "ERROR: bridge firmware verification helper unavailable; miner start refused"
+    exit 1
+fi
+if ! fb_reason=$(/usr/bin/python3 "$FIRSTBOOT_HELPER" --check-required 2>&1); then
+    stop_sgminer
+    if [[ "${BS_FIRMWARE_RESTART:-}" == "1" || "${BS_EXPLICIT_RESTART:-}" == "1" ]]; then
+        log "ERROR: bridge firmware verification required ($fb_reason); explicit restart refused"
+        exit 1
+    fi
+    log "ERROR: bridge firmware verification required ($fb_reason); miner start deferred"
+    exit 0
 fi
 
 cleanup_legacy_log_tails

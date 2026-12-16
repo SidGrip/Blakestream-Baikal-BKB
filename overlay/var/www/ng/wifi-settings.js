@@ -4,7 +4,7 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
   var timer = null, closed = false, loading = false, token = '', generation = 0;
   var scanTimer = null, scanDeadline = 0, scanCooldownSeconds = 15;
   var radioEnabling = false;
-  var connectPosting = false, connectTarget = null, connectedTimer = null;
+  var connectPosting = false, connectTarget = null, connectedTimer = null, dismissedResultAt = 0;
   $scope.wifi = {adapter:{present:false}, radio:{enabled:false, hardware:true, blocked:false}, connection:null, saved:[], networks:[], pending:null, ethernet_connected:false};
   $scope.wifiDraft = {ssid:'', security:'wpa-psk', psk:'', hidden:false};
   $scope.wifiPasswordVisible = false;
@@ -54,16 +54,16 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
     cancelTimer();
     if (!closed && $scope.bsSettingsTab === 'wifi') timer = $timeout(function() { load(false); }, $scope.wifi.pending || $scope.wifiAdapterStarting() ? 5000 : 10000);
   }
-  function message(error) {
+  function message(error, isResult) {
     if (/Scanning not allowed/i.test(error || '')) return 'Scanning is temporarily unavailable. Try again shortly.';
-    if (/NoReply|timed out|timeout/i.test(error || '')) return 'Wi-Fi service is busy. Retrying status...';
+    if (!isResult && /NoReply|timed out|timeout/i.test(error || '')) return 'Wi-Fi service is busy. Retrying status...';
     return error || 'Wi-Fi service unavailable';
   }
   function adopt(data, partial) {
     if (closed) return;
     if (data.csrf) token = data.csrf;
     if (Object.prototype.hasOwnProperty.call(data, 'scan_retry_after')) scanCooldown(data.scan_retry_after);
-    if (!data.ok) { clearConnectFeedback(); $scope.wifiError = message(data.error); return false; }
+    if (!data.ok) { clearConnectFeedback(); $scope.wifiError = message(data.error, false); return false; }
     if (data.adapter) $scope.wifi.adapter = data.adapter;
     if (data.radio) $scope.wifi.radio = data.radio;
     if (Object.prototype.hasOwnProperty.call(data, 'connection')) $scope.wifi.connection = data.connection;
@@ -74,10 +74,22 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
     if (Object.prototype.hasOwnProperty.call(data, 'ethernet_connected')) $scope.wifi.ethernet_connected = data.ethernet_connected;
     $scope.wifiReady = true;
     var last = $scope.wifi.last_result;
-    if (last && last.ok === false && last.error) $scope.wifiError = message(last.error);
-    else $scope.wifiError = '';
+    var lastAt = (last && typeof last.at === 'number') ? last.at : 0;
+    if (last && last.ok === false && last.error && $scope.wifi.radio && $scope.wifi.radio.enabled &&
+        (!dismissedResultAt || !lastAt || lastAt > dismissedResultAt)) {
+      $scope.wifiError = message(last.error, true);
+    } else {
+      $scope.wifiError = '';
+    }
     updateConnectFeedback();
     return true;
+  }
+  function dismissLastError() {
+    var last = $scope.wifi && $scope.wifi.last_result;
+    if (last && last.ok === false && typeof last.at === 'number' && last.at > 0) {
+      dismissedResultAt = last.at;
+    }
+    $scope.wifiError = '';
   }
   function ssidByteLength(value) {
     if (typeof value !== 'string') return 0;
@@ -102,10 +114,12 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
     clearConnectFeedback();
     if (action === 'radio' && !body.enabled) $scope.wifiPasswordVisible = false;
     if (action === 'connect') {
+      dismissedResultAt = 0;
       $scope.wifiPasswordVisible = false;
       connectPosting = true;
       connectTarget = {uuid:body.uuid, ssid:body.ssid, security:body.security};
     }
+    if (action === 'scan') dismissLastError();
     generation++;
     $scope.wifiBusy = true;
     $scope.wifiError = '';
@@ -180,6 +194,7 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
   $scope.wifiSelectNetwork = function(network) {
     if (!network || !network.supported || !$scope.wifiCanMutate()) return;
     clearConnectFeedback();
+    dismissLastError();
     $scope.wifiPasswordVisible = false;
     for (var i = 0; i < $scope.wifi.saved.length; i++) {
       var saved = $scope.wifi.saved[i];
@@ -251,6 +266,25 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
     if (p.state === 'rollback-failed') return 'Restoring the previous Wi-Fi network';
     return p.ssid ? ('Connecting to ' + p.ssid) : 'Connecting';
   };
+  $scope.wifiDismissError = dismissLastError;
+  $scope.wifiNetworksReady = function() {
+    return !!($scope.wifi && $scope.wifi.adapter && $scope.wifi.adapter.present &&
+      $scope.wifi.radio && $scope.wifi.radio.enabled &&
+      !$scope.wifiAdapterStarting() && !$scope.wifiAdapterUnavailable());
+  };
+  $scope.wifiErrorTitle = function() {
+    if ($scope.wifiError && $scope.wifiError.indexOf('Wi-Fi connection failed:') === 0) return 'Connection failed';
+    return 'Wi-Fi error';
+  };
+  $scope.wifiErrorDetail = function() {
+    if (!$scope.wifiError) return '';
+    var prefix = 'Wi-Fi connection failed:';
+    if ($scope.wifiError.indexOf(prefix) === 0) {
+      var rest = $scope.wifiError.slice(prefix.length).trim();
+      return rest ? (rest.charAt(0).toUpperCase() + rest.slice(1)) : $scope.wifiError;
+    }
+    return $scope.wifiError;
+  };
   $scope.wifiConnecting = function() { return connectPosting || !!$scope.wifi.pending; };
   $scope.wifiConnectLabel = function() {
     if ($scope.wifiConnecting()) {
@@ -258,7 +292,19 @@ angular.module('Scripta.controllers').controller('CtrlWifiSettings', function($s
     }
     return $scope.wifiConnected ? 'Connected' : 'Connect';
   };
-  $scope.wifiClearConnectFeedback = clearConnectFeedback;
+  $scope.wifiClearConnectFeedback = function() { clearConnectFeedback(); dismissLastError(); };
+  $scope.wifiSignalTitle = function(network) {
+    if (!network) return '';
+    var parts = ['Signal quality ' + (network.strength || 0) + '%'];
+    if (network.channel) {
+      parts.push('Ch ' + network.channel + (network.frequency ? ' (' + network.frequency + ' MHz)' : ''));
+    } else if (network.frequency) {
+      parts.push(network.frequency + ' MHz');
+    }
+    if (network.bssid) parts.push(network.bssid);
+    if (network.ap_count && network.ap_count > 1) parts.push(network.ap_count + ' APs');
+    return parts.join(' \u00b7 ');
+  };
   $scope.wifiSecurityChanged = function() {
     clearConnectFeedback();
     $scope.wifiPasswordVisible = false;

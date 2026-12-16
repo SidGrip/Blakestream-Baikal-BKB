@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Portable V2.3 QA entry point. Run it from any working directory.
+# Portable V2.4 QA entry point. Run it from any working directory.
 # Default phases need no miner, network, root, stock dump, or sgminer source.
 # Optional phases fail closed when their prerequisites are missing. A phase
 # that was not requested is reported as not run; that is not a pass.
@@ -15,7 +15,7 @@ PHP_BIN=${BKB_PHP:-php}
 NODE_BIN=${BKB_NODE:-node}
 PY_BIN=${BKB_PYTHON:-python3}
 
-DEFAULT_PHASES=(contract-php contract-node contract-python emulation-v1 emulation-active-slots)
+DEFAULT_PHASES=(contract-php contract-node contract-python emulation-v1 emulation-active-slots emulation-v2)
 OPTIONAL_PHASES=(network source-baseline native native-tsan driver firmware-build arm-compat firmware-container)
 ALL_HOST_PHASES=("${DEFAULT_PHASES[@]}" native native-tsan driver)
 
@@ -31,14 +31,15 @@ Default phases (no arguments):
   contract-python    Python clock, recorder, report, wire-contract, and QA entry tests
   emulation-v1       Unicorn smoke of the tracked v1 image (no stock dump)
   emulation-active-slots  V1 inactive-slot selection and strict active failures
+  emulation-v2       Unicorn smoke of the tracked v2 image (and local v2-dev if present)
 
 Optional phases, each a failure if its tools or inputs are missing:
   network           Offline network transaction, filesystem and real D-Bus type tests
-  source-baseline    Offline source bundle restoration and all 37 patches (git, patch)
+  source-baseline    Offline source bundle restoration and all 39 patches (git, patch)
   native             ASan/UBSan diagnostic helper tests (patched sgminer tree, gcc)
   native-tsan        ThreadSanitizer concurrency test (x86_64 setarch -R)
   driver             Host harness that includes driver-baikalu.c
-  firmware-build     Rebuild v1 from a verified stock dump (ARM bare-metal gcc)
+  firmware-build     Rebuild v1, v2, and optional local v2-dev from a verified stock dump (ARM bare-metal gcc)
   arm-compat         Docker ARMv7 configure/build plus the native tests
   firmware-container Offline firmware/HTTP/sudo/screen integration (prepared Docker image)
 
@@ -48,7 +49,7 @@ Optional phases, each a failure if its tools or inputs are missing:
 Paths come from this script's location, not the current directory. Overrides:
   BKB_PHP BKB_NODE BKB_PYTHON
   BKB_SGMINER_SRC BKB_QA_OUT
-  BKB_V1_IMAGE
+  BKB_V1_IMAGE BKB_V2_IMAGE BKB_V2_DEV_IMAGE
   BKB_STOCK_DUMP BKB_FIRMWARE_OUT
   BKB_ARM_IMAGE BKB_ARM_OUTPUT
   BKB_FIRMWARE_QA_IMAGE
@@ -88,6 +89,7 @@ phase_contract_php() {
     "${PHP_BIN}" "${ROOT}/scripts/test-hashrate-history.php"
     "${PHP_BIN}" "${ROOT}/scripts/test-clock-history-endpoint.php"
     "${PHP_BIN}" "${ROOT}/scripts/test-web-auth.php"
+    "${PHP_BIN}" "${ROOT}/scripts/test-boot-status.php"
     "${PHP_BIN}" "${ROOT}/scripts/test-web-security.php"
     "${PHP_BIN}" "${ROOT}/scripts/test-sgminer-api-policy.php"
     "${PHP_BIN}" "${ROOT}/scripts/test-accepted-work.php"
@@ -146,6 +148,7 @@ phase_contract_node() {
     "${NODE_BIN}" "${ROOT}/scripts/test-network-settings-ui.js"
     "${NODE_BIN}" "${ROOT}/scripts/test-wifi-settings-ui.js"
     "${NODE_BIN}" "${ROOT}/scripts/test-network-login.js"
+    "${NODE_BIN}" "${ROOT}/scripts/test-login-ui.js"
 }
 
 phase_network() {
@@ -168,6 +171,7 @@ phase_contract_python() {
     "${PY_BIN}" "${ROOT}/scripts/test-web-tls.py"
     "${PY_BIN}" "${ROOT}/scripts/test-firmware-firstboot.py"
     "${PY_BIN}" "${ROOT}/scripts/test-clock-config.py"
+    "${PY_BIN}" "${ROOT}/scripts/test-clock-estimates.py"
     "${PY_BIN}" "${ROOT}/scripts/test-pool-algorithm-runtime.py"
     BKB_PHP="${PHP_BIN}" "${PY_BIN}" "${ROOT}/scripts/test-pool-algorithm-endpoint.py"
     "${PY_BIN}" "${ROOT}/scripts/test-clock-index-names.py"
@@ -226,6 +230,40 @@ phase_emulation_active_slots() {
     phase_emulation_image active_slots "${BKB_V1_IMAGE:-${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin}"
 }
 
+phase_emulation_v2() {
+    local v2_image=${BKB_V2_IMAGE:-${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-v2.bin}
+    local v2_dev_image=${BKB_V2_DEV_IMAGE:-}
+    local v1_image=${BKB_V1_IMAGE:-${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin}
+    require_exec python3 "${PY_BIN}"
+    local pair label path
+    for pair in "v2:${v2_image}" "v1:${v1_image}"; do
+        label=${pair%%:*}
+        path=${pair#*:}
+        if [[ ! -f "${path}" ]]; then
+            echo "missing ${label} reference image: ${path}" >&2
+            echo "Set BKB_V2_IMAGE / BKB_V1_IMAGE or keep tracked firmware-custom/build images." >&2
+            echo "This phase does not rebuild from a stock dump and does not skip." >&2
+            return 1
+        fi
+    done
+    if [[ -n "${v2_dev_image}" && ! -f "${v2_dev_image}" ]]; then
+        echo "missing requested v2-dev image: ${v2_dev_image}" >&2
+        return 1
+    fi
+    if [[ -z "${v2_dev_image}" && -f "${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-v2-dev.bin" ]]; then
+        v2_dev_image="${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-v2-dev.bin"
+    fi
+    if ! "${PY_BIN}" -c 'import unicorn' >/dev/null 2>&1; then
+        echo "missing required Python module: unicorn (tested with 2.1.4)" >&2
+        echo "Install it yourself, for example: ${PY_BIN} -m pip install --user 'unicorn==2.1.4'" >&2
+        echo "Default QA does not install Python packages." >&2
+        return 1
+    fi
+    PYTHONDONTWRITEBYTECODE=1 "${PY_BIN}" "${ROOT}/firmware-custom/smoke_assert_v2.py" "${v2_image}" "${v2_dev_image}" "${v1_image}"
+    PYTHONDONTWRITEBYTECODE=1 "${PY_BIN}" "${ROOT}/firmware-custom/smoke_assert_v1.py" "${v2_image}"
+    PYTHONDONTWRITEBYTECODE=1 "${PY_BIN}" "${ROOT}/firmware-custom/smoke_assert_active_slots.py" "${v2_image}"
+}
+
 phase_source_baseline() {
     require_exec python3 "${PY_BIN}"
     require_exec git git
@@ -250,25 +288,29 @@ phase_firmware_build() {
     local out=${BKB_FIRMWARE_OUT:-${ROOT}/sgminer-build/build/firmware-rebuild}
     local version built ref ref_sha built_sha
     local -a args
-    for version in v1; do
+    for version in v1 v2 v2-dev; do
         args=(--out-dir "${out}" "${version}")
         if [[ -n "${BKB_STOCK_DUMP:-}" ]]; then
             args=(--dump "${BKB_STOCK_DUMP}" "${args[@]}")
         fi
         bash "${ROOT}/firmware-custom/build.sh" "${args[@]}" || return
         built="${out}/bkb-stm32f407-flash-clockmod-${version}.bin"
-        ref="${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-${version}.bin"
-        ref_sha=$(sha256sum "${ref}" | awk '{print $1}')
         built_sha=$(sha256sum "${built}" | awk '{print $1}')
+        if [[ "${version}" == "v2-dev" ]]; then
+            ref_sha="a909c020140856d042bd6b60045d3aeaf08ccdab50e5699ea2dede83321aa87a"
+        else
+            ref="${ROOT}/firmware-custom/build/bkb-stm32f407-flash-clockmod-${version}.bin"
+            ref_sha=$(sha256sum "${ref}" | awk '{print $1}')
+        fi
         echo "reference ${version} sha256 ${ref_sha}"
         echo "rebuilt   ${version} sha256 ${built_sha}"
         if [[ "${ref_sha}" != "${built_sha}" ]]; then
-            echo "rebuilt ${version} image does not match the tracked reference" >&2
+            echo "rebuilt ${version} image does not match the expected reference" >&2
             echo "The reference was built with gcc-arm-none-eabi 13.2. A different compiler can change stub bytes." >&2
             echo "The tracked image was not replaced." >&2
             return 1
         fi
-        echo "rebuilt ${version} matches the tracked reference and was not copied over it"
+        echo "rebuilt ${version} matches the expected reference and was not copied over it"
     done
 }
 
@@ -319,7 +361,7 @@ else
                 requested+=( "${ALL_HOST_PHASES[@]}" driver )
                 shift
                 ;;
-            contract-php|contract-node|contract-python|emulation-v1|emulation-active-slots|network|source-baseline|native|native-tsan|driver|firmware-build|arm-compat|firmware-container)
+            contract-php|contract-node|contract-python|emulation-v1|emulation-active-slots|emulation-v2|network|source-baseline|native|native-tsan|driver|firmware-build|arm-compat|firmware-container)
                 requested+=("$1")
                 shift
                 ;;
@@ -341,6 +383,7 @@ for phase in "${requested[@]}"; do
         contract-python) run_phase contract-python phase_contract_python ;;
         emulation-v1) run_phase emulation-v1 phase_emulation_v1 ;;
         emulation-active-slots) run_phase emulation-active-slots phase_emulation_active_slots ;;
+        emulation-v2) run_phase emulation-v2 phase_emulation_v2 ;;
         network) run_phase network phase_network ;;
         source-baseline) run_phase source-baseline phase_source_baseline ;;
         native) run_phase native phase_native ;;

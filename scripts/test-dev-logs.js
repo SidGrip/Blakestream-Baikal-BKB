@@ -4,7 +4,7 @@ var root = path.join(__dirname, '..');
 function read(file) { return fs.readFileSync(path.join(root, file), 'utf8'); }
 var source = read('overlay/var/www/ng/controllers.js');
 var html = read('overlay/var/www/partials/dev-tools.html');
-var logs = html.slice(html.indexOf('<div ng-switch-when="logs">'), html.indexOf('<!-- ============================== NETWORK'));
+var logs = html.slice(html.indexOf('<div ng-switch-when="logs"'), html.indexOf('<!-- ============================== NETWORK'));
 assert.equal((logs.match(/<div\b/g) || []).length, (logs.match(/<\/div>/g) || []).length, 'Logs divs balance');
 for (var removed of ['recorders', 'diagnostics']) {
   assert(!html.includes('ng-switch-when="' + removed + '"'));
@@ -48,9 +48,11 @@ function harness() {
     call.success = function(fn) {call.ok=fn;return call;};
     call.error = function(fn) {call.fail=fn;return call;}; return call;
   }
-  var context = {$scope:scope, devToolsDestroyed:false, devLogDestroyed:false,
+  var timeoutFn = function(fn){var t={fn:fn,cancelled:false}; timers.push(t); return t;};
+  timeoutFn.cancel = function(t){if(t) t.cancelled=true;};
+  var context = {$scope:scope, devToolsDestroyed:false, devLogDestroyed:false, devStorageTimer:null,
     angular:{isArray:Array.isArray, forEach:function(a,fn){a.forEach(fn);}},
-    $timeout:function(fn){timers.push(fn);},
+    $timeout:timeoutFn,
     $http:{get:function(url,data){return request('GET',url,data);},post:function(url,data){return request('POST',url,data);}},
     bsDevTabs:{boards:true,logs:true,network:true,api:true,firmware:true},bsDevTabSave:function(){},
     devActivityStart:function(){},devActivityStop:function(){}};
@@ -164,6 +166,17 @@ ts.devStorageSetTarget(sgminerTarget);
 targetHarness.take('storage_set_target').ok({ok:true,key:'userDevLogTarget',target:'SD'});
 assert.equal(ts.settings.userDevLogTarget,'SD','sgminer choice updates the settings draft');
 assert(baselineFields.includes('userDevLogTarget'),'sgminer choice updates the saved settings baseline');
+// history destinations update $scope.settings and baseline too
+ts.settings.userChartsSaveTo='RAM';
+ts.settings.userPersistPoolHistory=false;
+ts.devStorageSetTarget({name:'hashrate-history.json',target_key:'hashrate-history.json',target:'SD'});
+targetHarness.take('storage_set_target').ok({ok:true,key:'userChartsSaveTo',target:'SD'});
+assert.equal(ts.settings.userChartsSaveTo,'SD','hashrate history choice updates settings');
+assert(baselineFields.includes('userChartsSaveTo'),'hashrate history choice updates baseline');
+ts.devStorageSetTarget({name:'pool-history.json',target_key:'pool-history.json',target:'SD'});
+targetHarness.take('storage_set_target').ok({ok:true,key:'userPersistPoolHistory',target:'SD'});
+assert.strictEqual(ts.settings.userPersistPoolHistory,true,'pool history choice updates settings bool');
+assert(baselineFields.includes('userPersistPoolHistory'),'pool history choice updates baseline');
 targetHarness.calls.length=0;
 ts.devStorageView({present:true,name:'network-events.log',path:'/run/blakestream/network-events.log',clearable:true});
 ts.devStorageSetTarget(diagnostic); ts.devStorageSetTarget(diagnostic);
@@ -188,5 +201,57 @@ ts.devStorageSetTarget(diagnostic);
 targetHarness.take('storage_set_target').fail();
 assert(!diagnostic.saving);
 targetHarness.take('storage');
-assert(read('overlay/var/www/ng/app.js').includes('partials/dev-tools.html?v=wide-pages-1'));
+assert(logs.includes('bs-history-flip bs-dev-inline-flip') && logs.includes('devLogConfirmClear()') && logs.includes('devLogClearCancel()'), 'Logs clear uses inline flip confirmation');
+assert(logs.includes('bs-storage-clearall-flip') && logs.includes('devStorageClearAllConfirmGo()') && logs.includes('devStorageClearAllCancel()'), 'Clear All RAM/SD headers flip inline in place');
+// Test inline Clear All RAM/SD header flip without modal bsConfirm:
+// Unavailable Measured Rates target blocks Clear All until refreshed.
+ts.devMeasured = {target: ''};
+assert.strictEqual(ts.devStorageClearAllAllowed(), false, 'missing measured target disables Clear All');
+ts.devStorageClearAll('RAM');
+assert.strictEqual(ts.devStorageClearAllConfirm.side, '', 'unavailable target refuses to open Clear All flip');
+ts.devMeasured = {target: 'RAM'};
+assert.strictEqual(ts.devStorageClearAllAllowed(), true);
+var clearAllBefore = targetHarness.calls.length;
+ts.devStorageClearAll('RAM');
+assert.strictEqual(ts.devStorageClearAllConfirm.side, 'RAM', 'Clear All RAM opens inline header flip');
+assert.strictEqual(targetHarness.calls.length, clearAllBefore, 'Clear All RAM waits for inline confirmation');
+ts.devStorageClearAllCancel();
+assert.strictEqual(ts.devStorageClearAllConfirm.side, '');
+ts.devStorageClearAll('SD');
+assert.strictEqual(ts.devStorageClearAllConfirm.side, 'SD', 'Clear All SD opens inline header flip');
+ts.devStorageClearAllConfirmGo();
+assert.strictEqual(ts.devStorageClearAllConfirm.side, '');
+var clearAllPost = targetHarness.take('storage_clear_all');
+assert.strictEqual(clearAllPost.data.side, 'SD');
+assert(logs.includes('bs-storage-cell-flip') && logs.includes('devStorageClearConfirmGo()') && logs.includes('devStorageClearCancel()'), 'Storage table cell clear flips inline');
+var cellFile = file('ram', 'sgminer.log');
+var cellClearBefore = targetHarness.calls.length;
+ts.devStorageClear(cellFile);
+assert.strictEqual(ts.devStorageFileClearConfirm.key, cellFile.path, 'Storage cell clear flips inline for target file');
+assert.strictEqual(targetHarness.calls.length, cellClearBefore, 'Storage cell clear waits for confirmation');
+ts.devStorageClearCancel();
+assert.strictEqual(ts.devStorageFileClearConfirm.key, '');
+ts.devStorageClear(cellFile);
+ts.devStorageClearConfirmGo();
+assert.strictEqual(ts.devStorageFileClearConfirm.key, '');
+var cellClearPost = targetHarness.take('storage_clear');
+assert.strictEqual(cellClearPost.data.path, cellFile.path);
+assert(source.includes("devLogClearBtnLabel = 'Prune'") && logs.includes("devLogClearBtnLabel || 'Clear'"), 'Prune 7 days uses inline log viewer flip');
+assert(read('overlay/var/www/ng/app.js').includes('partials/dev-tools.html?v=v24-multi-algo-99'));
+// Regression: Dev Tools Logs 60s storage timer is tracked, cancelled on tab switch, and stops after destroy
+var hDestroy = harness();
+hDestroy.tab('logs');
+assert(hDestroy.timers.length >= 1, 'logs tab schedules devStorageTimer');
+var firstTimer = hDestroy.timers[hDestroy.timers.length - 1];
+assert.strictEqual(firstTimer.cancelled, false);
+hDestroy.tab('boards');
+assert.strictEqual(firstTimer.cancelled, true, 'leaving logs tab cancels devStorageTimer');
+hDestroy.tab('logs');
+var secondTimer = hDestroy.timers[hDestroy.timers.length - 1];
+var callsBeforeDestroy = hDestroy.calls.length;
+hDestroy.c.devToolsDestroyed = true;
+secondTimer.fn();
+assert.strictEqual(hDestroy.calls.length, callsBeforeDestroy, 'destroyed controller timer fires no further refreshes');
+assert(source.includes('if (devStorageTimer && $timeout.cancel)') && source.includes('$scope.devStorageGen++;\n    if (devStorageTimer && $timeout.cancel)'),
+  '$destroy cancels devStorageTimer and bumps devStorageGen');
 console.log('PASS shared Logs viewer, problem-only collector warnings, recovery, snapshots and response races');

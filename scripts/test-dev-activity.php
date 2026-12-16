@@ -1,6 +1,7 @@
 <?php
 
 require_once(__DIR__ . '/../overlay/var/www/inc/dev-activity.php');
+require_once(__DIR__ . '/../overlay/var/www/inc/firmware-identity.php');
 
 function fail_test($message) {
     fwrite(STDERR, "FAIL: " . $message . "\n");
@@ -538,7 +539,294 @@ $js_at = strpos($index, 'ng/dev-activity.js');
 $ctrl_at = strpos($index, 'ng/controllers.js');
 expect($js_at !== false && $ctrl_at !== false && $js_at < $ctrl_at, 'activity helper loads before the controller');
 expect(strpos($app, '20260930-ui-backup') !== false, 'partial cache tag bumped');
-expect(strpos($index, 'ng/controllers.js?v=category-algo-7') !== false, 'controller cache tag bumped');
-expect(strpos($index, 'blakestream-dark.css?v=category-algo-6') !== false, 'css cache tag bumped');
+expect(strpos($app, 'v24-multi-algo-99') !== false, 'v2.4 partial cache tag bumped');
+expect(strpos($index, 'ng/controllers.js?v=v24-multi-algo-99') !== false, 'controller cache tag bumped');
+expect(strpos($index, 'blakestream-dark.css?v=v24-multi-algo-97') !== false, 'css cache tag bumped');
+$fdev = file_get_contents($root . '/overlay/var/www/f_dev.php');
+expect(strpos($fdev, 'function firmware_all_boards_idle(') !== false, 'all-idle firmware readiness helper exists');
+expect(strpos($fdev, "(\$mining || \$all_idle)") !== false, 'intentional all-idle boards keep firmware flashing ready');
+$fw_fn_start = strpos($fdev, 'function firmware_mixed_algorithm_assignments_active(');
+$fw_fn_end = strpos($fdev, 'function firmware_write_identity(', $fw_fn_start);
+expect($fw_fn_start !== false && $fw_fn_end !== false, 'firmware helper range located');
+if (!function_exists('read_json')) {
+    function read_json($path, $default = null) {
+        if (!file_exists($path)) return $default;
+        $d = @json_decode(@file_get_contents($path), true);
+        return $d === null ? $default : $d;
+    }
+}
+require_once $root . '/overlay/var/www/inc/experimental-clock.php';
+eval(substr($fdev, $fw_fn_start, $fw_fn_end - $fw_fn_start));
+$fw_tmp = sys_get_temp_dir() . '/bkb-fw-helper-test-' . getmypid();
+@mkdir($fw_tmp, 0700, true);
+try {
+    expect(firmware_all_boards_idle($fw_tmp) === false, 'missing assignments file is not intentional idle');
+    file_put_contents($fw_tmp . '/board-assignments.json', json_encode(array(
+        '0' => array('primary' => null, 'failover' => null),
+        '1' => array('primary' => null, 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT));
+    expect(firmware_all_boards_idle($fw_tmp) === true, 'all-null boards detected as intentional idle');
+    file_put_contents($fw_tmp . '/saved-pools.json', json_encode(array('categories' => array(
+        array('name' => 'SIA', 'algo' => 'sia', 'pools' => array(
+            array('id' => 'p_sia'),
+            array('id' => 'p_bad', 'algo' => 'x11'),
+        )),
+        array('name' => 'BLC', 'algo' => 'blakecoin', 'pools' => array(
+            array('id' => 'p_blc'),
+        )),
+    ))));
+    file_put_contents($fw_tmp . '/board-assignments.json', json_encode(array(
+        '0' => array('primary' => 'p_bad', 'failover' => null),
+        '1' => array('primary' => null, 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT));
+    expect(firmware_all_boards_idle($fw_tmp) === false, 'assigned board is not idle');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'invalid explicit legacy pool algo under valid category triggers clear warning');
+    file_put_contents($fw_tmp . '/board-assignments.json', json_encode(array(
+        '0' => array('primary' => 'p_sia', 'failover' => null),
+        '1' => array('primary' => 'p_sia', 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT));
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === false, 'single valid algo is not mixed');
+    file_put_contents($fw_tmp . '/board-assignments.json', json_encode(array(
+        '0' => array('primary' => 'p_sia', 'failover' => null),
+        '1' => array('primary' => 'p_blc', 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT));
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'mixed algos detected');
+    // Regression: legacy string pool ID "0" must NOT be skipped by PHP empty().
+    file_put_contents($fw_tmp . '/saved-pools.json', json_encode(array('categories' => array(
+        array('name' => 'SIA', 'algo' => 'sia', 'pools' => array(array('id' => '0'))),
+        array('name' => 'BLC', 'algo' => 'blakecoin', 'pools' => array(array('id' => 'p_blc'))),
+    ))));
+    file_put_contents($fw_tmp . '/board-assignments.json', json_encode(array(
+        '0' => array('primary' => '0', 'failover' => null),
+        '1' => array('primary' => 'p_blc', 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT));
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'legacy pool ID "0" participates in mixed-algorithm warning parity');
+
+    // Regression: executed PHP tests for strict boolean allow_mixed_clear,
+    // uniform pool-settings.lock acquisition across verify/revert/V2 flashes, Clear All destination
+    // expectation validation, and Clock Rules resolution for legacy string ID "0".
+    $fw_lock_start = strpos($fdev, 'function firmware_acquire_pool_lock(');
+    $fw_lock_end = strpos($fdev, 'function firmware_job_start(', $fw_lock_start);
+    expect($fw_lock_start !== false && $fw_lock_end !== false, 'firmware lock helper range located');
+    if (!function_exists('firmware_audit')) {
+        function firmware_audit($msg) { /* test stub */ }
+    }
+    eval(substr($fdev, $fw_lock_start, $fw_lock_end - $fw_lock_start));
+    $lock_file = $fw_tmp . '/pool-settings.lock';
+    $started_ops = array();
+    $starter = function($op) use (&$started_ops, $lock_file) {
+        $probe = @fopen($lock_file, 'c');
+        $probe_locked = ($probe !== false) ? flock($probe, LOCK_EX | LOCK_NB) : false;
+        if ($probe !== false) {
+            if ($probe_locked) flock($probe, LOCK_UN);
+            fclose($probe);
+        }
+        $started_ops[] = array('op' => $op, 'lock_held' => !$probe_locked);
+        return array('ok' => true, 'started' => true, 'op' => $op);
+    };
+    // Missing or non-boolean allow_mixed_clear must reject with HTTP 409 without invoking starter.
+    foreach (array(array(), array('allow_mixed_clear' => false), array('allow_mixed_clear' => 'false'), array('allow_mixed_clear' => 'true'), array('allow_mixed_clear' => 1), array('allow_mixed_clear' => array(true))) as $bad_body) {
+        $rej = firmware_start_job_under_pool_lock('revert', 'firmware-revert start', true, $bad_body, $fw_tmp, $lock_file, $starter);
+        expect($rej['http'] === 409 && $rej['body']['code'] === 'mixed_assignments_ack_required', 'strict boolean consent rejects non-true allow_mixed_clear');
+    }
+    expect(count($started_ops) === 0, 'rejected consent never starts firmware job');
+    // Strict boolean true passes and holds pool-settings.lock across job acceptance.
+    $ok_rev = firmware_start_job_under_pool_lock('revert', 'firmware-revert start', true, array('allow_mixed_clear' => true), $fw_tmp, $lock_file, $starter);
+    expect($ok_rev['http'] === 200 && count($started_ops) === 1 && $started_ops[0]['lock_held'] === true, 'strict boolean true starts revert while holding pool lock');
+    // Held pool-settings.lock blocks verify, revert, AND flash-custom-v2 uniformly (HTTP 503).
+    $held = fopen($lock_file, 'c');
+    expect($held !== false && flock($held, LOCK_EX | LOCK_NB), 'test lock acquired');
+    foreach (array(array('verify', false), array('revert', true), array('flash-custom-v2', false)) as $pair) {
+        $busy = firmware_start_job_under_pool_lock($pair[0], 'test', $pair[1], array('allow_mixed_clear' => true), $fw_tmp, $lock_file, $starter);
+        expect($busy['http'] === 503, 'held pool lock blocks ' . $pair[0] . ' with HTTP 503');
+    }
+    flock($held, LOCK_UN);
+    fclose($held);
+    // Verify flash-custom-v2 succeeds once pool lock is free and holds the lock during start.
+    $ok_v2 = firmware_start_job_under_pool_lock('flash-custom-v2', 'test', false, array(), $fw_tmp, $lock_file, $starter);
+    expect($ok_v2['http'] === 200 && count($started_ops) === 2 && $started_ops[1]['op'] === 'flash-custom-v2' && $started_ops[1]['lock_held'] === true, 'V2 flash holds pool lock during start');
+    // Regression: pool-settings.lock is restricted to 0660 (no world bits), including tightening an existing 0644 file.
+    clearstatcache(true, $lock_file);
+    expect((fileperms($lock_file) & 0007) === 0, 'pool-settings.lock created without world permissions');
+    chmod($lock_file, 0644);
+    $tight_fp = firmware_acquire_pool_lock($lock_file);
+    expect($tight_fp !== false, 're-acquired lock');
+    flock($tight_fp, LOCK_UN);
+    fclose($tight_fp);
+    clearstatcache(true, $lock_file);
+    expect((fileperms($lock_file) & 0777) === 0660, 'existing 0644 pool-settings.lock tightened to 0660');
+    // Regression: unreadable/non-writable/corrupt/list/unresolved board-assignments.json or saved-pools.json
+    // MUST fail closed (return true) starting from a SINGLE-ALGO (non-mixed) baseline so tests cannot pass by accident.
+    $single_pools = json_encode(array('categories' => array(
+        array('name' => 'SIA', 'algo' => 'sia', 'pools' => array(array('id' => 'p_sia'))),
+    )));
+    $single_assign = json_encode(array(
+        '0' => array('primary' => 'p_sia', 'failover' => null),
+        '1' => array('primary' => null, 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT);
+    file_put_contents($fw_tmp . '/saved-pools.json', $single_pools);
+    file_put_contents($fw_tmp . '/board-assignments.json', $single_assign);
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === false, 'single-algo baseline is not mixed');
+
+    file_put_contents($fw_tmp . '/board-assignments.json', '{corrupt json');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'corrupt board-assignments.json fails closed');
+    file_put_contents($fw_tmp . '/board-assignments.json', '["p_sia"]');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'top-level JSON list board-assignments.json fails closed');
+    file_put_contents($fw_tmp . '/board-assignments.json', '{"0":["not-an-object"],"1":null,"2":null}');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'nested JSON list board slot fails closed');
+    file_put_contents($fw_tmp . '/board-assignments.json', json_encode(array(
+        '0' => array('primary' => 'p_missing_from_catalog', 'failover' => null),
+        '1' => array('primary' => null, 'failover' => null),
+        '2' => array('primary' => null, 'failover' => null),
+    ), JSON_FORCE_OBJECT));
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'unresolved active primary pool ID fails closed');
+    file_put_contents($fw_tmp . '/board-assignments.json', $single_assign);
+    unlink($fw_tmp . '/saved-pools.json');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'missing saved-pools.json with single active assignment fails closed');
+    file_put_contents($fw_tmp . '/saved-pools.json', $single_pools);
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === false, 'restored single-algo baseline returns false');
+    if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+        chmod($fw_tmp . '/board-assignments.json', 0444);
+        expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'read-only single-algo board-assignments.json in writable dir fails closed');
+        chmod($fw_tmp . '/board-assignments.json', 0644);
+        chmod($fw_tmp . '/saved-pools.json', 0444);
+        expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'read-only saved-pools.json with single active assignment fails closed');
+        chmod($fw_tmp . '/saved-pools.json', 0644);
+        $unreadable_dir = $fw_tmp . '/no-access-etc';
+        @mkdir($unreadable_dir, 0700);
+        file_put_contents($unreadable_dir . '/board-assignments.json', $single_assign);
+        chmod($unreadable_dir, 0000);
+        expect(firmware_mixed_algorithm_assignments_active($unreadable_dir) === true, 'stat/access error on unreadable etc dir fails closed');
+        chmod($unreadable_dir, 0700);
+        @unlink($unreadable_dir . '/board-assignments.json');
+        @rmdir($unreadable_dir);
+    }
+    $assign_real = $fw_tmp . '/board-assignments-real.json';
+    rename($fw_tmp . '/board-assignments.json', $assign_real);
+    symlink($assign_real, $fw_tmp . '/board-assignments.json');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'symlink single-algo board-assignments.json fails closed');
+    unlink($fw_tmp . '/board-assignments.json');
+    rename($assign_real, $fw_tmp . '/board-assignments.json');
+    file_put_contents($fw_tmp . '/saved-pools.json', '{corrupt json');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'corrupt saved-pools.json with active assignment fails closed');
+    // JSON-object categories or pools must fail closed (matching Python list requirement)
+    file_put_contents($fw_tmp . '/saved-pools.json', '{"categories":{"0":{"algo":"sia","pools":[{"id":"p_sia"}]}}}');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'JSON-object categories fails closed');
+    file_put_contents($fw_tmp . '/saved-pools.json', '{"categories":[{"algo":"sia","pools":{"0":{"id":"p_sia"}}}]}');
+    expect(firmware_mixed_algorithm_assignments_active($fw_tmp) === true, 'JSON-object pools fails closed');
+    file_put_contents($fw_tmp . '/saved-pools.json', $single_pools);
+
+    // Regression: FIFO at pool-settings.lock must fail closed immediately under an independent process timeout.
+    $fifo_lock = $fw_tmp . '/fifo-pool.lock';
+    $mkfifo_ok = function_exists('posix_mkfifo') ? @posix_mkfifo($fifo_lock, 0660) : false;
+    if (!$mkfifo_ok) {
+        @exec('mkfifo -m 0660 ' . escapeshellarg($fifo_lock));
+        $mkfifo_ok = file_exists($fifo_lock);
+    }
+    expect($mkfifo_ok, 'created FIFO for pool lock test');
+    $fifo_probe = $fw_tmp . '/fifo-probe.php';
+    file_put_contents($fifo_probe, '<?php
+require_once ' . var_export($root . '/overlay/var/www/inc/firmware-identity.php', true) . ';
+$fdev = file_get_contents(' . var_export($root . '/overlay/var/www/f_dev.php', true) . ');
+$s = strpos($fdev, "function firmware_acquire_pool_lock(");
+$e = strpos($fdev, "function firmware_job_start(", $s);
+function firmware_audit($m) {}
+eval(substr($fdev, $s, $e - $s));
+$ok = (firmware_acquire_pool_lock(' . var_export($fifo_lock, true) . ') === false);
+$res = firmware_start_job_under_pool_lock("revert", "test", true, array("allow_mixed_clear" => true), ' . var_export($fw_tmp, true) . ', ' . var_export($fifo_lock, true) . ', function($op) { return array("ok" => true); });
+echo ($ok && $res["http"] === 503) ? "FIFO_OK" : "FIFO_BAD";
+');
+    $fifo_out = array();
+    $fifo_rc = 1;
+    exec('timeout 5 ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg($fifo_probe), $fifo_out, $fifo_rc);
+    @unlink($fifo_probe);
+    @unlink($fifo_lock);
+    expect($fifo_rc === 0 && implode('', $fifo_out) === 'FIFO_OK', 'FIFO pool lock rejected promptly under independent 5s timeout');
+
+    // Regression: bs_firmware_job_active() detects active firmware-firstboot.py via bkb-firstboot-active.
+    $fb_run = $fw_tmp . '/fb-run';
+    @mkdir($fb_run, 0700);
+    expect(bs_firmware_job_active($fb_run) === false, 'empty firmware runtime is idle');
+    file_put_contents($fb_run . '/bkb-firstboot-active', json_encode(array('pid' => getmypid(), 'reason' => 'hardware_swap')));
+    expect(bs_firmware_job_active($fb_run) === true, 'active bkb-firstboot-active blocks concurrent settings mutations');
+    // fresh bkb-firstboot-active with dead PID still guards ExecStopPost recovery window
+    file_put_contents($fb_run . '/bkb-firstboot-active', json_encode(array('pid' => 999999, 'reason' => 'hardware_swap')));
+    expect(bs_firmware_job_active($fb_run) === true, 'fresh bkb-firstboot-active with dead PID still blocks concurrent mutations during recovery window');
+    @unlink($fb_run . '/bkb-firstboot-active');
+    @rmdir($fb_run);
+
+    // Regression: storage_set_target guards BOTH diagnostic and standard branches with pool lock + active-firmware check.
+    $storage_start = strpos($fdev, "case 'storage_set_target':");
+    $storage_end = strpos($fdev, "case 'file_download':", $storage_start);
+    $storage_slice = substr($fdev, $storage_start, $storage_end - $storage_start);
+    $diag_pos = strpos($storage_slice, 'bs_diagnostic_set_target(');
+    expect($diag_pos !== false && strpos(substr($storage_slice, 0, $diag_pos), 'firmware_acquire_pool_lock()') !== false &&
+           strpos(substr($storage_slice, 0, $diag_pos), 'bs_firmware_job_active()') !== false,
+           'storage_set_target diagnostic branch acquires pool lock and checks active firmware before bs_diagnostic_set_target');
+    expect(strpos($storage_slice, 'bs_path_definitely_absent($SCRIPTA_CONF)') !== false, 'storage_set_target fails closed instead of erasing scripta.conf');
+
+    // Clear All destination helper rejects missing/malformed targets and accepts RAM/SD only.
+    foreach (array(array(), array('expected_measured_target' => ''), array('expected_measured_target' => 'UNKNOWN'), array('expected_measured_target' => null), array('expected_measured_target' => true)) as $bad_target) {
+        expect(firmware_storage_clear_all_expected_target($bad_target) === null, 'invalid Clear All expected_measured_target rejected');
+    }
+    expect(firmware_storage_clear_all_expected_target(array('expected_measured_target' => 'RAM')) === 'RAM', 'RAM Clear All expectation accepted');
+    expect(firmware_storage_clear_all_expected_target(array('expected_measured_target' => 'SD')) === 'SD', 'SD Clear All expectation accepted');
+    // Clock rules resolve legacy string category/pool ID "0" cleanly.
+    require_once $root . '/overlay/var/www/inc/experimental-clock.php';
+    $zero_res = bkb_resolve_board_clock_rules(
+        array('0' => array('primary' => '0', 'failover' => null), '1' => null, '2' => null),
+        array('categories' => array(array('id' => '0', 'name' => 'Zero', 'pools' => array(array('id' => '0'))))),
+        array('version' => 1, 'categories' => array('0' => 24), 'pools' => array()),
+        array()
+    );
+    expect($zero_res['clock_indices'][0] === 24, 'Clock Rules resolves legacy category/pool ID "0"');
+} finally {
+    @unlink($fw_tmp . '/pool-settings.lock');
+    @unlink($fw_tmp . '/board-assignments.json');
+    @unlink($fw_tmp . '/saved-pools.json');
+    @rmdir($fw_tmp);
+}
+
+// V2 and V2-dev bridge telemetry parsing & diagnostic labels
+$v2_row = wire_row(1);
+$v2_row['FWV'] = 33; // 0x21 (Custom V2 dev)
+$v2_row['BridgeMultiAlgo'] = 1;
+$v2_row['BridgeDevMode'] = 1;
+$v2_row['Algo'] = 'sia';
+$v2_row['BoardAlgoCode'] = 52; // 0x34
+$v2_row['AlgoSwitches'] = 4;
+$v2_row['MixedAlgoBlocked'] = 0;
+$v2_row['BridgeSetOptionDiagCode'] = 0xB5; // host 1 unit 1 not ready
+$v2_parsed = dev_activity_parse_board_fields($v2_row);
+expect($v2_parsed['fw_ver'] === '33', 'V2-dev FWV parsed');
+expect($v2_parsed['bridge_multi_algo'] === true, 'BridgeMultiAlgo true');
+expect($v2_parsed['bridge_dev_mode'] === true, 'BridgeDevMode true');
+expect($v2_parsed['algo'] === 'sia', 'Board Algo parsed');
+expect($v2_parsed['board_algo_code'] === '52', 'BoardAlgoCode parsed');
+expect($v2_parsed['algo_switches'] === '4', 'AlgoSwitches parsed');
+expect($v2_parsed['mixed_algo_blocked'] === '0', 'MixedAlgoBlocked 0 stays decimal string 0');
+expect($v2_parsed['set_option_diag_code'] === '181', 'BridgeSetOptionDiagCode 0xB5 parsed');
+expect($v2_parsed['set_option_diag_label'] === 'host 1 unit 1 not ready', 'V2-dev diag label for 0xB5');
+expect(dev_activity_v2_diag_label('0') === null, 'diag code 0 has no error label');
+expect(dev_activity_v2_diag_label((string) 0xE0) === 'bad host index', 'diag label 0xE0');
+expect(dev_activity_v2_diag_label((string) 0xE1) === 'bad dest selector', 'diag label 0xE1');
+expect(dev_activity_v2_diag_label((string) 0xE2) === 'bad clock code', 'diag label 0xE2');
+expect(dev_activity_v2_diag_label((string) 0xA1) === 'host 1 state gate rejected', 'diag label 0xA1');
+expect(dev_activity_v2_diag_label((string) 0xD3) === 'SPI board sender failed (mask 0x3)', 'diag label 0xD3');
+expect(dev_activity_safe_label('<script>') === null, 'unsafe Algo label rejected');
+
+$v2_invalid = $v2_row;
+$v2_invalid['DiagInfoValid'] = 0;
+$v2_invalid_parsed = dev_activity_parse_board_fields($v2_invalid);
+expect($v2_invalid_parsed['fw_ver'] === null, 'DiagInfoValid 0 nulls fw_ver');
+expect($v2_invalid_parsed['bridge_multi_algo'] === null, 'DiagInfoValid 0 nulls bridge_multi_algo');
+expect($v2_invalid_parsed['bridge_dev_mode'] === null, 'DiagInfoValid 0 nulls bridge_dev_mode');
+expect($v2_invalid_parsed['set_option_diag_code'] === '181', 'SET_OPTION diag code stays available even when info_valid is 0');
 
 echo "ok\n";

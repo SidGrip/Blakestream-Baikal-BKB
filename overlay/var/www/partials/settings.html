@@ -1,294 +1,377 @@
-<div class="clearfix">
-  <div class="pull-right" style="margin-top:20px;">
-    <button type="button" class="btn btn-default" ng-click="bsReloadSettingsTab()">Reload settings</button>
-  </div>
-  <h3 style="margin-top:20px;">Settings</h3>
+<div class="bs-glass-page bs-settings-page">
+<div class="bs-page-head bs-page-head-row">
+  <h3 class="sr-only">Settings</h3>
+  <ul class="nav nav-pills bs-dev-tabs bs-glass-tabs bs-settings-tabs" role="tablist" aria-label="Settings sections">
+    <li ng-class="{active: bsSettingsTab === 'scripta'}"><a href="" role="tab" id="settings-scripta-tab" aria-controls="settings-scripta" aria-selected="{{bsSettingsTab === 'scripta'}}" ng-click="bsSelectSettingsTab('scripta')">Scripta</a></li>
+    <li ng-class="{active: bsSettingsTab === 'mining'}"><a href="" role="tab" id="settings-mining-tab" aria-controls="settings-mining" aria-selected="{{bsSettingsTab === 'mining'}}" ng-click="bsSelectSettingsTab('mining')">Mining</a></li>
+    <li ng-class="{active: bsSettingsTab === 'network'}"><a href="" role="tab" id="settings-network-tab" aria-controls="settings-network" aria-selected="{{bsSettingsTab === 'network'}}" ng-click="bsSelectSettingsTab('network')">Network</a></li>
+    <li ng-class="{active: bsSettingsTab === 'wifi'}"><a href="" role="tab" id="settings-wifi-tab" aria-controls="settings-wifi" aria-selected="{{bsSettingsTab === 'wifi'}}" ng-click="bsSelectSettingsTab('wifi')">Wi-Fi</a></li>
+  </ul>
+  <button type="button" class="btn btn-default btn-sm bs-settings-reload-btn" ng-click="bsReloadSettingsTab()">
+    <i class="fa fa-refresh" aria-hidden="true"></i> Reload settings
+  </button>
 </div>
-<ul class="nav nav-pills bs-dev-tabs" role="tablist" aria-label="Settings sections">
-  <li ng-class="{active: bsSettingsTab === 'scripta'}"><a href="" role="tab" id="settings-scripta-tab" aria-controls="settings-scripta" aria-selected="{{bsSettingsTab === 'scripta'}}" ng-click="bsSelectSettingsTab('scripta')">Scripta</a></li>
-  <li ng-class="{active: bsSettingsTab === 'mining'}"><a href="" role="tab" id="settings-mining-tab" aria-controls="settings-mining" aria-selected="{{bsSettingsTab === 'mining'}}" ng-click="bsSelectSettingsTab('mining')">Mining</a></li>
-  <li ng-class="{active: bsSettingsTab === 'network'}"><a href="" role="tab" id="settings-network-tab" aria-controls="settings-network" aria-selected="{{bsSettingsTab === 'network'}}" ng-click="bsSelectSettingsTab('network')">Network</a></li>
-  <li ng-class="{active: bsSettingsTab === 'wifi'}"><a href="" role="tab" id="settings-wifi-tab" aria-controls="settings-wifi" aria-selected="{{bsSettingsTab === 'wifi'}}" ng-click="bsSelectSettingsTab('wifi')">Wi-Fi</a></li>
-</ul>
+
 <section id="settings-scripta" role="tabpanel" aria-labelledby="settings-scripta-tab" ng-show="bsSettingsTab === 'scripta'">
-<form name="formUser" class="form-horizontal">
-  <fieldset>
-    <!-- <div class="form-group"> -->
-    <!--  <label for="userHelp" class="control-label col-sm-3 col-md-2">Help text</label> -->
-      <!-- <div class="col-sm-9 col-md-10"> -->
-        <!-- <div class="checkbox"> -->
-        <!--  <label> -->
-        <!--    <input type="checkbox" id="userHelp" ng-model="settings.userHelp"> Show more information about settings and how the interface works -->
-        <!--  </label> -->
-        <!-- </div> -->
-      <!-- </div> -->
-    <!-- </div> -->
-    <div class="form-group">
-      <label class="control-label col-sm-3 col-md-2">Graph interval</label>
-      <div class="col-sm-3 col-md-4">
-        <div class="btn-group bs-interval-buttons bs-setting-choices">
-          <button type="button" class="btn btn-default btn-sm" ng-class="{active: intervalAuto}" ng-click="intervalSet(0)">Auto<span ng-show="intervalAuto">: {{interval}}</span></button>
-          <!-- <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==3}" ng-click="intervalSet(3)">3</button> -->
-          <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==10}" ng-click="intervalSet(10)">10</button>
-          <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==50}" ng-click="intervalSet(50)">50</button>
-          <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==200}" ng-click="intervalSet(200)">200</button>
+<form name="formUser" class="bs-ui-card bs-settings-card">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Display &amp; Time</span>
+    <span class="bs-ui-card-meta">Live graph cadence &amp; dashboard timezone</span>
+  </div>
+  <div class="bs-ui-card-body">
+    <fieldset>
+      <div class="bs-settings-display-grid">
+        <div class="form-group">
+          <label class="bs-field-label">Graph interval</label>
+          <div class="btn-group bs-interval-buttons bs-setting-choices">
+            <button type="button" class="btn btn-default btn-sm" ng-class="{active: intervalAuto}" ng-click="intervalSet(0)">Auto<span ng-show="intervalAuto">: {{interval}}</span></button>
+            <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==10}" ng-click="intervalSet(10)">10</button>
+            <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==50}" ng-click="intervalSet(50)">50</button>
+            <button type="button" class="btn btn-default btn-sm" ng-class="{active: !intervalAuto && intervalMax==200}" ng-click="intervalSet(200)">200</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="liveMax" class="bs-field-label">Graph points</label>
+          <input type="number" id="liveMax" ng-model="settings.liveMax" placeholder="Default: 50" class="form-control" required>
+        </div>
+        <div class="form-group bs-settings-tz-group">
+          <label for="userTimezone" class="bs-field-label">Timezone</label>
+          <div ng-model="settings.userTimezone" ng-include="'partials/timezone.html'">x</div>
         </div>
       </div>
-      <label for="liveMax" class="control-label col-sm-3 col-md-2">Graph points</label>
-      <div class="col-sm-3 col-md-4">
-        <input type="number" id="liveMax" ng-model="settings.liveMax" placeholder="Default: 50" class="form-control" required>
-      </div>
-      <div class="col-sm-9 col-md-10 col-sm-offset-3 col-md-offset-2">
-        <p class="help-block" ng-show="settings.userHelp">
-          <b>Auto</b>matic will refresh quickly on page load or if the miner was down recently. The refresh interval will slowly rise.<br />
-          <b>Graph points</b> is the amount of data points shown on the live graph. 50 is good.
-        </p>
-      </div>
-    </div>
-    <div class="form-group">
-      <label for="userTimezone" class="control-label col-sm-3 col-md-2">Timezone</label>
-      <div class="col-sm-9 col-md-10">
-        <div ng-model="settings.userTimezone" ng-include="'partials/timezone.html'">x</div>
-      </div>
-      <div class="col-sm-9 col-md-10 col-sm-offset-3 col-md-offset-2">
-        <p class="help-block" ng-show="settings.userHelp">
-          Timezone affects how the dashboard renders dates and times (charts,
-          last-share times, history). The device's system clock stays in UTC,
-          so log files, cron, and stored data are UTC.
-        </p>
-      </div>
-    </div>
-  </fieldset>
+      <p class="help-block" ng-show="settings.userHelp">
+        <b>Auto</b>matic will refresh quickly on page load or if the miner was down recently. The refresh interval will slowly rise.<br />
+        <b>Graph points</b> is the amount of data points shown on the live graph. 50 is good.
+      </p>
+      <p class="help-block" ng-show="settings.userHelp">
+        Timezone affects how the dashboard renders dates and times (charts,
+        last-share times, history). The device's system clock stays in UTC,
+        so log files, cron, and stored data are UTC.
+      </p>
+    </fieldset>
+  </div>
 </form>
 
-<form name="formPass" class="form-horizontal">
-  <fieldset>
-    <div class="form-group">
-      <label for="userPassword" class="control-label col-sm-3 col-md-2">Web password</label>
-      <div class="col-sm-3 col-md-4">
-        <input type="password" placeholder="Web password" id="userPassword" name="userPassword" ng-model="userPassword" class="form-control">
-      </div>
-      <label for="userPassword2" class="control-label col-sm-3 col-md-2">Repeat</label>
-      <div class="col-sm-3 col-md-4">
-        <input type="password" placeholder="Repeat password" id="userPassword2" name="userPassword2" ng-model="userPassword2" class="form-control">
-      </div>
-      <div class="col-sm-9 col-md-10 col-sm-offset-3 col-md-offset-2">
-        <p class="help-block" ng-show="settings.userHelp">
-          <b>Web password</b> is needed to access this interface. Default password is <code>p</code>. It cannot be empty. Changing it will log you out.
-        </p>
-      </div>
-    </div>
-  </fieldset>
-</form>
+<form name="formUser2" class="bs-ui-card bs-settings-card" ng-keydown="bsFeatureConfirmKeydown($event)">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Features &amp; Hardware</span>
+    <span class="bs-ui-card-meta">Bridge clocks, fan automation &amp; diagnostics</span>
+  </div>
+  <div class="bs-ui-card-body">
+    <fieldset>
+      <div class="bs-feature-grid">
+        <div class="bs-feature-flip" ng-class="{'is-flipped': bsFeatureConfirm.clocksOpen}">
+          <div class="bs-feature-flip-inner">
+            <div class="bs-feature-tile bs-feature-flip-face bs-feature-flip-front"
+                 ng-class="{'bs-feature-tile-pending': settings.userAdjustableClocks &amp;&amp; !settingsFeatures.userAdjustableClocks &amp;&amp; bsFeatureConfirm.clocksAck &amp;&amp; !bsFeatureConfirm.clocksOpen}"
+                 aria-hidden="{{bsFeatureConfirm.clocksOpen}}">
+              <div class="bs-feature-tile-head">
+                <label for="userAdjustableClocks" class="bs-feature-label">
+                  <strong class="bs-feature-title">Adjustable Clocks</strong>
+                  <span class="bs-charts-toggle-label bs-feature-sub">Enable Adjustable Clocks</span>
+                </label>
+                <input type="checkbox" id="userAdjustableClocks" class="bs-toggle-switch"
+                       aria-label="Enable Adjustable Clocks"
+                       ng-model="settingsFeatures.userAdjustableClocks"
+                       ng-disabled="settingsFirmwareBusy() || bsFeatureConfirm.clocksOpen"
+                       ng-attr-tabindex="{{bsFeatureConfirm.clocksOpen ? -1 : 0}}"
+                       ng-change="adjustableClocksToggleChanged()">
+              </div>
+              <p class="bs-devtools-note" ng-hide="(settingsFeatures.userAdjustableClocks &amp;&amp; !settings.userAdjustableClocks &amp;&amp; !bsFeatureConfirm.clocksOpen) || (settings.userAdjustableClocks &amp;&amp; !settingsFeatures.userAdjustableClocks &amp;&amp; bsFeatureConfirm.clocksAck &amp;&amp; !bsFeatureConfirm.clocksOpen)">
+                <strong>{{bsSettingsCurrentFirmwareLabel() === 'Unverified' ? 'Firmware unverified' : bsSettingsCurrentFirmwareLabel() + ' Firmware'}}</strong>
+                &mdash;
+                <span ng-if="bsSettingsFirmwareCustomActive()">Unlocks per-board clock index controls on the Miner page.</span>
+                <span ng-if="!bsSettingsFirmwareCustomActive()">Enable Adjustable Clocks for per-board clock index controls.</span>
+              </p>
+              <p class="bs-devtools-note bs-feature-pending-note"
+                 ng-show="settings.userAdjustableClocks &amp;&amp; !settingsFeatures.userAdjustableClocks &amp;&amp; bsFeatureConfirm.clocksAck &amp;&amp; !bsFeatureConfirm.clocksOpen">
+                <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                <strong>Pending flash to Stock</strong> &mdash; click Save and Restore Stock below, or toggle back on to cancel.
+              </p>
+              <div class="bs-feature-extra" ng-show="settingsFeatures.userAdjustableClocks &amp;&amp; !settings.userAdjustableClocks &amp;&amp; !bsFeatureConfirm.clocksOpen">
+                <label for="settingsFirmwareVariant" class="bs-feature-extra-label">Firmware is {{bsSettingsCurrentFirmwareLabel()}}</label>
+                <span class="bs-feature-extra-ready" ng-if="bsSettingsFirmwareCustomActive()">&mdash; ready (no flash needed)</span>
+                <select id="settingsFirmwareVariant" class="form-control input-sm bs-feature-extra-select"
+                        ng-if="!bsSettingsFirmwareCustomActive()"
+                        ng-model="settingsFirmware.selectedVariant"
+                        ng-disabled="settingsFirmwareBusy()">
+                  <option value="v2">V2 (Adjustable Clocks + Per Board Algo)</option>
+                  <option value="v1">V1 (Adjustable Clocks)</option>
+                </select>
+              </div>
+            </div>
+            <div class="bs-feature-tile bs-feature-flip-face bs-feature-flip-back" aria-hidden="{{!bsFeatureConfirm.clocksOpen}}">
+              <div class="bs-feature-confirm-head">
+                <strong class="bs-feature-confirm-title">
+                  <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                  <span ng-if="!settings.userAdjustableClocks">Adjustable Clock Warning</span>
+                  <span ng-if="settings.userAdjustableClocks">Restore Stock Firmware?</span>
+                </strong>
+                <label class="bs-feature-confirm-toggle" for="confirmAdjustableClocks">
+                  <span>Confirm</span>
+                  <input type="checkbox" id="confirmAdjustableClocks" class="bs-toggle-switch bs-toggle-switch-sm"
+                         aria-label="{{settings.userAdjustableClocks ? 'Confirm stock firmware restore' : 'Confirm Enable Adjustable Clocks'}}"
+                         ng-model="bsFeatureConfirm.clocksAck"
+                         ng-disabled="!bsFeatureConfirm.clocksOpen"
+                         ng-attr-tabindex="{{bsFeatureConfirm.clocksOpen ? 0 : -1}}"
+                         ng-change="confirmAdjustableClocksToggle()">
+                </label>
+              </div>
+              <div class="bs-feature-confirm-body">
+                <p class="bs-feature-confirm-text" ng-if="!settings.userAdjustableClocks">Normal uses Index 30. Clocks above stock may add heat or instability; first save flashes custom firmware if chip is Stock.</p>
+                <p class="bs-feature-confirm-text" ng-if="settings.userAdjustableClocks">Saving restores stock firmware if custom firmware is installed. Mining pauses during the flash.<span ng-if="bsSettingsMixedAssignmentsActive()"> Mixed board pools will clear to Idle.</span></p>
+                <button type="button" class="btn btn-default btn-xs bs-feature-confirm-cancel"
+                        ng-click="cancelAdjustableClocksToggle()"
+                        ng-attr-tabindex="{{bsFeatureConfirm.clocksOpen ? 0 : -1}}">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
 
-<form name="formUser2" class="form-horizontal">
-  <fieldset>
-    <div class="form-group">
-      <label class="control-label col-sm-3 col-md-2">Adjustable Clocks</label>
-      <div class="col-sm-3 col-md-4">
-        <span class="bs-charts-toggle">
-          <input type="checkbox" id="userAdjustableClocks"
-                 ng-model="settingsFeatures.userAdjustableClocks"
-                 ng-disabled="settingsFirmwareBusy()"
-                 ng-change="adjustableClocksToggleChanged()">
-          <span class="bs-charts-toggle-label">Enable Adjustable Clocks</span>
-        </span>
-      </div>
-      <label class="control-label col-sm-3 col-md-2">Auto Fan</label>
-      <div class="col-sm-3 col-md-4">
-        <span class="bs-charts-toggle">
-          <input type="checkbox" id="userAutoFan"
-                 ng-model="settingsFeatures.userAutoFan"
-                 ng-disabled="settingsFirmwareBusy()"
-                 ng-change="autoFanToggleChanged()">
-          <span class="bs-charts-toggle-label">Enable Auto Fan Control</span>
-        </span>
-      </div>
-      <div class="col-sm-9 col-md-10 col-sm-offset-3 col-md-offset-2">
-        <p class="help-block" ng-show="settings.userHelp">
-          <strong>Adjustable Clocks</strong> shows the simple global BK-B clock
-          editor on the Miner page. When saved for the first time, it verifies
-          the bridge-chip firmware and flashes V1 only if the chip is still
-          stock. Disabling returns the requested clock to 400 MHz; it does not
-          flash stock firmware.<br>
-          <strong>Auto Fan</strong> uses the hottest BK-B board temperature and
-          changes fan speed live (no sgminer restart). Configure the curve on the
-          Miner page; the temp watchdog still handles hard over-temp cutoff.
-        </p>
-      </div>
-    </div>
-    <div class="form-group">
-      <label class="control-label col-sm-3 col-md-2">Dev Tools</label>
-      <div class="col-sm-9 col-md-10">
-        <div class="bs-devtools-box">
-          <span class="bs-charts-toggle">
-            <input type="checkbox" id="userDev"
+        <div class="bs-feature-flip" ng-class="{'is-flipped': bsFeatureConfirm.autoFanOpen}">
+          <div class="bs-feature-flip-inner">
+            <div class="bs-feature-tile bs-feature-flip-face bs-feature-flip-front" aria-hidden="{{bsFeatureConfirm.autoFanOpen}}">
+              <div class="bs-feature-tile-head">
+                <label for="userAutoFan" class="bs-feature-label">
+                  <strong class="bs-feature-title">Auto Fan</strong>
+                  <span class="bs-charts-toggle-label bs-feature-sub">Enable Auto Fan Control</span>
+                </label>
+                <input type="checkbox" id="userAutoFan" class="bs-toggle-switch"
+                       aria-label="Enable Auto Fan Control"
+                       ng-model="settingsFeatures.userAutoFan"
+                       ng-disabled="settingsFirmwareBusy() || bsFeatureConfirm.autoFanOpen"
+                       ng-attr-tabindex="{{bsFeatureConfirm.autoFanOpen ? -1 : 0}}"
+                       ng-change="autoFanToggleChanged()">
+              </div>
+              <p class="bs-devtools-note">Uses the hottest BK-B board temperature to ramp fan speed live without restarting sgminer.</p>
+            </div>
+            <div class="bs-feature-tile bs-feature-flip-face bs-feature-flip-back" aria-hidden="{{!bsFeatureConfirm.autoFanOpen}}">
+              <div class="bs-feature-confirm-head">
+                <strong class="bs-feature-confirm-title">
+                  <i class="fa fa-exclamation-triangle" aria-hidden="true"></i>
+                  Auto Fan Control Warning
+                </strong>
+                <label class="bs-feature-confirm-toggle" for="confirmAutoFan">
+                  <span>Confirm</span>
+                  <input type="checkbox" id="confirmAutoFan" class="bs-toggle-switch bs-toggle-switch-sm"
+                         aria-label="Confirm Enable Auto Fan Control"
+                         ng-model="bsFeatureConfirm.autoFanAck"
+                         ng-disabled="!bsFeatureConfirm.autoFanOpen"
+                         ng-attr-tabindex="{{bsFeatureConfirm.autoFanOpen ? 0 : -1}}"
+                         ng-change="confirmAutoFanToggle()">
+                </label>
+              </div>
+              <div class="bs-feature-confirm-body">
+                <p class="bs-feature-confirm-text">Adjusts the BK-B fan from live board temps. Min 20% (default 40%). Verify the fan keeps turning at your selected minimum.</p>
+                <button type="button" class="btn btn-default btn-xs bs-feature-confirm-cancel"
+                        ng-click="cancelAutoFanToggle()"
+                        ng-attr-tabindex="{{bsFeatureConfirm.autoFanOpen ? 0 : -1}}">Cancel</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bs-devtools-box bs-feature-tile bs-feature-tile-wide">
+          <div class="bs-feature-tile-head">
+            <label for="userDev" class="bs-feature-label">
+              <strong class="bs-feature-title">Dev Tools</strong>
+              <span class="bs-charts-toggle-label bs-feature-sub">Enable Dev Tools</span>
+            </label>
+            <input type="checkbox" id="userDev" class="bs-toggle-switch"
+                   aria-label="Enable Dev Tools"
                    ng-model="settingsFeatures.userDev"
                    ng-disabled="settingsFirmwareBusy()">
-            <span class="bs-charts-toggle-label">Enable Dev Tools</span>
-          </span>
+          </div>
           <p class="bs-devtools-note">Adds a <strong>Dev Tools</strong> tab with RAM/SD storage controls, a log viewer, the sgminer API console, recorder status, diagnostics export, and guarded firmware tools. It is off by default and safe to leave enabled.</p>
         </div>
       </div>
-    </div>
-  </fieldset>
-  <p class="clearfix text-right">
-    <button type="button" class="btn btn-success bs-needs-save"
+
+      <p class="help-block" ng-show="settings.userHelp">
+        <strong>Adjustable Clocks</strong> shows the BK-B clock editor on the
+        Miner page. When saved for the first time, it verifies the bridge-chip
+        firmware and flashes your selected custom firmware (V2 with per-board
+        multi-algo support, or V1) only if the chip is still stock. Switch
+        between V1, V2, and Stock anytime in Dev Tools &rarr; Firmware.
+        Turning off Adjustable Clocks with custom firmware installed prompts
+        you to restore stock firmware on Save Settings. Mining pauses during
+        the flash and the requested clock returns to 400 MHz.<br>
+        <strong>Auto Fan</strong> uses the hottest BK-B board temperature and
+        changes fan speed live (no sgminer restart). Configure the curve on the
+        Miner page; the temp watchdog still handles hard over-temp cutoff.
+      </p>
+    </fieldset>
+  </div>
+  <div class="bs-settings-card-footer" ng-show="bsUserSettingsDirty()">
+    <span class="bs-settings-dirty-hint">{{bsFeatureConfirmPending() ? 'Confirm feature warning to enable Save Settings' : 'Unsaved Display or Feature changes'}}</span>
+    <button type="button" class="btn btn-default bs-btn-accent"
+            ng-class="{'bs-needs-save': !bsFeatureConfirmPending()}"
             ng-click="saveUserSettings()"
-            ng-disabled="settingsFirmwareBusy()"
-            ng-show="bsUserSettingsDirty()">
-      {{settingsFirmwareBusy() ? 'Working...' : 'Save Settings'}}
+            ng-disabled="settingsFirmwareBusy() || bsFeatureConfirmPending()">
+      {{settingsFirmwareBusy() ? 'Working...' : (settings.userAdjustableClocks &amp;&amp; !settingsFeatures.userAdjustableClocks &amp;&amp; bsFeatureConfirm.clocksAck ? 'Save and Restore Stock' : 'Save Settings')}}
     </button>
-    <button type="button" class="btn {{userPassword!=userPassword2?'btn-danger':'btn-success'}}" ng-click="sync('pass',userPassword,1);formPass.$setPristine()" ng-show="formPass.$dirty" ng-disabled="userPassword!=userPassword2">Save password</button>
-  </p>
+  </div>
 </form>
 
-
-</section>
-<section id="settings-mining" role="tabpanel" aria-labelledby="settings-mining-tab" ng-show="bsSettingsTab === 'mining'">
-<form name="formMining" class="form-horizontal clearfix">
-  <fieldset>
-    <div class="form-group">
-      <label class="control-label col-sm-3 col-md-2">Services</label>
-      <div class="col-sm-9 col-md-10">
-        <!-- <label class="checkbox-inline"> -->
-        <!--  <input type="checkbox" id="remoteEnable" ng-model="settings.remoteEnable"> Enable Remote control -->
-        <!-- </label> -->
-        <span class="checkbox-inline">
-          <input type="checkbox" id="recoverEnable" ng-model="settings.recoverEnable"> Automatic recovery
-        </span>
-        <span class="checkbox-inline">
-          <input type="checkbox" id="alertEnable" ng-model="settings.alertEnable"> E-mail alerts
-        </span>
-		
-        <!-- <label class="checkbox-inline">
-			<input type="checkbox" id="donateEnable" ng-model="settings.donateEnable"> Enable Donation 
-        </label> -->
-		
-        <p class="help-block" ng-show="settings.userHelp">
-          <b>Remote control</b> shares stats with a remote server. Scripta will accept commands from the server.<br />
-          <b>Automatic recovery</b> responds to alert events by restarting the miner. First gently, then rough.<br />
-          <b>E-mail alerts</b> send an e-mail when alerts events are fired.<br />
-          <b>Donation</b> donates a couple of mining minutes to the Scripta project.
-        </p>
-      </div>
-    </div> 
-    <div class="form-group" ng-show="settings.recoverEnable">
-      <label for="miningExpHash" class="control-label col-sm-3 col-md-2">Lower limit (hashrate)</label>
-      <div class="col-sm-3 col-md-4">
-        <div class="input-group">
-          <input type="number" id="miningExpHash" ng-model="settings.miningExpHash" class="form-control" required>
-          <span class="input-group-addon">MH/s</span>
+<form name="formPass" class="bs-ui-card bs-settings-card">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Web Password</span>
+    <span class="bs-ui-card-meta">Interface login credential</span>
+  </div>
+  <div class="bs-ui-card-body">
+    <fieldset>
+      <div class="bs-settings-grid-2">
+        <div class="form-group">
+          <label for="userPassword" class="bs-field-label">Web password</label>
+          <input type="password" placeholder="Web password" id="userPassword" name="userPassword" ng-model="userPassword" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="userPassword2" class="bs-field-label">Repeat</label>
+          <input type="password" placeholder="Repeat password" id="userPassword2" name="userPassword2" ng-model="userPassword2" class="form-control">
         </div>
       </div>
-      <label for="miningExpDev" class="control-label col-sm-3 col-md-2">Expected device count</label>
-      <div class="col-sm-3 col-md-4">
-        <input type="number" id="miningExpDev" ng-model="settings.miningExpDev" class="form-control" required>
+      <p class="help-block" ng-show="settings.userHelp">
+        <b>Web password</b> is needed to access this interface. Default password is <code>p</code>. It cannot be empty. Changing it will log you out.
+      </p>
+    </fieldset>
+  </div>
+  <div class="bs-settings-card-footer" ng-show="formPass.$dirty">
+    <span class="bs-settings-dirty-hint" ng-show="userPassword!=userPassword2">Passwords do not match</span>
+    <span class="bs-settings-dirty-hint" ng-show="userPassword==userPassword2">Changing password will log you out</span>
+    <button type="button" class="btn btn-default"
+            ng-class="{'bs-btn-accent': userPassword==userPassword2}"
+            ng-click="sync('pass',userPassword,1);formPass.$setPristine()"
+            ng-disabled="userPassword!=userPassword2">Save password</button>
+  </div>
+</form>
+</section>
+
+<section id="settings-mining" role="tabpanel" aria-labelledby="settings-mining-tab" ng-show="bsSettingsTab === 'mining'">
+<form name="formMining" class="bs-ui-card bs-settings-card">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Monitoring &amp; Recovery</span>
+    <span class="bs-ui-card-meta">Automated restart checks &amp; alert triggers</span>
+  </div>
+  <div class="bs-ui-card-body">
+    <fieldset>
+      <div class="bs-feature-grid">
+        <div class="bs-feature-tile">
+          <div class="bs-feature-tile-head">
+            <label for="recoverEnable" class="bs-feature-label">
+              <strong class="bs-feature-title">Automatic recovery</strong>
+              <span class="bs-feature-sub">Restart miner automatically on alert events</span>
+            </label>
+            <span class="checkbox-inline bs-settings-toggle-inline">
+              <input type="checkbox" id="recoverEnable" class="bs-toggle-switch" aria-label="Automatic recovery" ng-model="settings.recoverEnable">
+            </span>
+          </div>
+        </div>
+        <div class="bs-feature-tile">
+          <div class="bs-feature-tile-head">
+            <label for="alertEnable" class="bs-feature-label">
+              <strong class="bs-feature-title">E-mail alerts</strong>
+              <span class="bs-feature-sub">Send SMTP notifications when alerts fire</span>
+            </label>
+            <span class="checkbox-inline bs-settings-toggle-inline">
+              <input type="checkbox" id="alertEnable" class="bs-toggle-switch" aria-label="E-mail alerts" ng-model="settings.alertEnable">
+            </span>
+          </div>
+        </div>
       </div>
-      <div class="col-sm-9 col-md-10 col-sm-offset-3 col-md-offset-2">
-        <p class="help-block" ng-show="settings.userHelp">
-          When <b>Expected hashrate</b> is higher than the hashrate reported by cgminer an alert event will be fired.<br/>
-          When <b>Expected devices</b> is higher than the device count reported by cgminer an alert event will be fired.
-        </p>
+
+      <p class="help-block" ng-show="settings.userHelp">
+        <b>Remote control</b> shares stats with a remote server. Scripta will accept commands from the server.<br />
+        <b>Automatic recovery</b> responds to alert events by restarting the miner. First gently, then rough.<br />
+        <b>E-mail alerts</b> send an e-mail when alerts events are fired.<br />
+        <b>Donation</b> donates a couple of mining minutes to the Scripta project.
+      </p>
+
+      <div class="bs-settings-grid-2 bs-settings-subfields" ng-show="settings.recoverEnable">
+        <div class="form-group">
+          <label for="miningExpHash" class="bs-field-label">Lower limit (hashrate)</label>
+          <div class="input-group">
+            <input type="number" id="miningExpHash" ng-model="settings.miningExpHash" class="form-control" required>
+            <span class="input-group-addon">MH/s</span>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="miningExpDev" class="bs-field-label">Expected device count</label>
+          <input type="number" id="miningExpDev" ng-model="settings.miningExpDev" class="form-control" required>
+        </div>
       </div>
-    </div>
-  </fieldset>
-  <p class="clearfix text-right">
-    <button type="button" class="btn btn-success bs-needs-save" ng-click="sync('settings',settings,1);formMining.$setPristine()" ng-show="formMining.$dirty">Save Settings</button>
-  </p>
+      <p class="help-block" ng-show="settings.recoverEnable &amp;&amp; settings.userHelp">
+        When <b>Expected hashrate</b> is higher than the hashrate reported by cgminer an alert event will be fired.<br/>
+        When <b>Expected devices</b> is higher than the device count reported by cgminer an alert event will be fired.
+      </p>
+    </fieldset>
+  </div>
+  <div class="bs-settings-card-footer" ng-show="formMining.$dirty">
+    <span class="bs-settings-dirty-hint">Unsaved mining monitoring changes</span>
+    <button type="button" class="btn btn-default bs-btn-accent bs-needs-save" ng-click="sync('settings',settings,1);formMining.$setPristine()">Save Settings</button>
+  </div>
 </form>
 
-
-<form name="formMods" class="form-horizontal clearfix">
-  <fieldset ng-show="settings.remoteEnable">
-    <h3>Remote control</h3>
-    <div class="form-group" ng-show="settings.remoteEnable">
-      <label for="remotePriv" class="control-label col-sm-3 col-md-2">Private key</label>
-      <div class="col-sm-9 col-md-10">
+<form name="formMods" class="bs-ui-card bs-settings-card" ng-show="settings.remoteEnable || settings.alertEnable || formMods.$dirty">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Module Configuration</span>
+    <span class="bs-ui-card-meta">SMTP alerts &amp; remote authentication</span>
+  </div>
+  <div class="bs-ui-card-body">
+    <fieldset ng-show="settings.remoteEnable" class="bs-settings-mod-group">
+      <h4 class="bs-settings-subheading">Remote control</h4>
+      <div class="form-group" ng-show="settings.remoteEnable">
+        <label for="remotePriv" class="bs-field-label">Private key</label>
         <input type="text" id="remotePriv" ng-model="settings.remotePriv" class="form-control">
         <p class="help-block" ng-show="settings.userHelp">
           Use this key to let a Remote Control server authenticate to your Scripta.
         </p>
       </div>
-    </div>
-  </fieldset>
-<!--  
-    <h3>Donate</h3> 
-    <fieldset>
-		<div class="form-group">
-			<label for="remoteEnable" class="control-label col-sm-3 col-md-2">Enable</label>
-			<div class="col-sm-9 col-md-10">
-				<label class="checkbox-inline">
-					<input type="checkbox" id="donateEnable" ng-model="settings.donateEnable"> 
-				</label>
-			</div>
-		</div>
-	</fieldset>
-	<fieldset ng-show="settings.donateEnable"> 
-		<div class="form-group" ng-show="settings.donateEnable"> 
-		  <label for="donateAmount" class="control-label col-sm-3 col-md-2">Donation minutes</label> 
-		  <div class="col-sm-9 col-md-10"> 
-			<input type="number" id="donateAmount" ng-model="settings.donateAmount" class="form-control"> 
-			<p class="help-block" ng-show="settings.userHelp"> 
-			  Please donate! 
-			</p> 
-		  </div> 
-		</div> 
-	</fieldset> 
-  -->
-  <fieldset ng-show="settings.alertEnable">
-    <h3>E-mail alerts</h3>
-    <div class="form-group">
-      <label for="alertDevice" class="control-label col-sm-3 col-md-2">Device Name</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="text" id="alertDevice" ng-model="settings.alertDevice" ng-required="settings.alertEnable" class="form-control">
-      </div>
-    </div> 
-    <div class="form-group">
-      <label for="alertEmail" class="control-label col-sm-3 col-md-2">E-mail</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="email" id="alertEmail" ng-model="settings.alertEmail" ng-required="settings.alertEnable" class="form-control">
-      </div>
-    </div>
-    <div class="form-group">
-      <label for="alertSmtp" class="control-label col-sm-3 col-md-2">SMTP Server address</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="text" id="alertSmtp" ng-model="settings.alertSmtp" ng-required="settings.alertEnable" class="form-control">
-        <p class="help-block" ng-show="settings.userHelp">Please choose your own SMTP server ip address.</p>
-      </div> 
-    </div>
-	<div class="form-group">
-      <label for="alertSmtp" class="control-label col-sm-3 col-md-2">SMTP Server port</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="text" id="alertSmtpPort" ng-model="settings.alertSmtpPort" ng-required="settings.alertEnable" class="form-control" placeholder="25" value="25">
-        <p class="help-block" ng-show="settings.userHelp">Please choose your own SMTP server port.</p>
-      </div> 
-    </div>
+    </fieldset>
 
-	 <div class="form-group">
-      <label for="alertSmtp" class="control-label col-sm-3 col-md-2">SMTP User</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="text" id="alertSmtpUser" ng-model="settings.alertSmtpUser" ng-required="settings.alertEnable" class="form-control">
-        <p class="help-block" ng-show="settings.userHelp">Please choose your own user name for SMTP server.</p>
+    <fieldset ng-show="settings.alertEnable" class="bs-settings-mod-group">
+      <h4 class="bs-settings-subheading">E-mail alerts</h4>
+      <div class="bs-settings-grid-2">
+        <div class="form-group">
+          <label for="alertDevice" class="bs-field-label">Device Name</label>
+          <input type="text" id="alertDevice" ng-model="settings.alertDevice" ng-required="settings.alertEnable" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="alertEmail" class="bs-field-label">E-mail</label>
+          <input type="email" id="alertEmail" ng-model="settings.alertEmail" ng-required="settings.alertEnable" class="form-control">
+        </div>
+        <div class="form-group">
+          <label for="alertSmtp" class="bs-field-label">SMTP Server address</label>
+          <input type="text" id="alertSmtp" ng-model="settings.alertSmtp" ng-required="settings.alertEnable" class="form-control">
+          <p class="help-block" ng-show="settings.userHelp">Please choose your own SMTP server ip address.</p>
+        </div>
+        <div class="form-group">
+          <label for="alertSmtpPort" class="bs-field-label">SMTP Server port</label>
+          <input type="text" id="alertSmtpPort" ng-model="settings.alertSmtpPort" ng-required="settings.alertEnable" class="form-control" placeholder="25" value="25">
+          <p class="help-block" ng-show="settings.userHelp">Please choose your own SMTP server port.</p>
+        </div>
+        <div class="form-group">
+          <label for="alertSmtpUser" class="bs-field-label">SMTP User</label>
+          <input type="text" id="alertSmtpUser" ng-model="settings.alertSmtpUser" ng-required="settings.alertEnable" class="form-control">
+          <p class="help-block" ng-show="settings.userHelp">Please choose your own user name for SMTP server.</p>
+        </div>
+        <div class="form-group">
+          <label for="alertSmtpPwd" class="bs-field-label">SMTP Password</label>
+          <input type="password" id="alertSmtpPwd" ng-model="settings.alertSmtpPwd" ng-required="settings.alertEnable" class="form-control">
+          <p class="help-block" ng-show="settings.userHelp">Please choose your own password for SMTP server.</p>
+        </div>
       </div>
-    </div>
-	 <div class="form-group">
-      <label for="alertSmtp" class="control-label col-sm-3 col-md-2">SMTP Password</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="password" id="alertSmtpPwd" ng-model="settings.alertSmtpPwd" ng-required="settings.alertEnable" class="form-control">
-        <p class="help-block" ng-show="settings.userHelp">Please choose your own password for SMTP server.</p>
-      </div>
-    </div>
-  </fieldset>
-   
-  <p class="clearfix text-right">
-    <button type="button" class="btn btn-success bs-needs-save" ng-click="sync('settings',settings,1);formMods.$setPristine()" ng-show="formMods.$dirty">Save Settings</button>
-  </p>
+    </fieldset>
+  </div>
+  <div class="bs-settings-card-footer" ng-show="formMods.$dirty">
+    <span class="bs-settings-dirty-hint">Unsaved module configuration</span>
+    <button type="button" class="btn btn-default bs-btn-accent bs-needs-save" ng-click="sync('settings',settings,1);formMods.$setPristine()">Save Settings</button>
+  </div>
 </form>
 </section>
+
 <section id="settings-network" role="tabpanel" aria-labelledby="settings-network-tab" ng-show="bsSettingsTab === 'network'" ng-controller="CtrlNetworkSettings">
-      <div ng-include="'partials/network-settings.html?v=20260930-ui-backup'"></div>
+      <div ng-include="'partials/network-settings.html?v=v24-multi-algo-10'"></div>
 </section>
 <section id="settings-wifi" role="tabpanel" aria-labelledby="settings-wifi-tab" ng-show="bsSettingsTab === 'wifi'" ng-controller="CtrlWifiSettings">
-      <div ng-include="'partials/wifi-settings.html?v=wifi-connect-1'"></div>
+      <div ng-include="'partials/wifi-settings.html?v=v24-multi-algo-81'"></div>
 </section>
+</div>

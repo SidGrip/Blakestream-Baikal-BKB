@@ -1,15 +1,19 @@
-# Blakestream-GaintB v2.3
+# Blakestream-GaintB v2.4
 
 Custom Orange Pi controller software for the **Baikal BK-B Multi (Giant B)**,
-with per-board pool routing, same-algorithm failover, adjustable Index controls,
-accepted-work monitoring, and a light/dark Scripta dashboard.
+with per-board pool routing, per-board multi-algorithm mining (with Custom V2
+bridge firmware), same-algorithm failover, adjustable Index controls, clock
+profiles and rules, accepted-work monitoring, and an updated light/dark
+dashboard.
 
 Website: [Blakestream](https://blakestream.io/)
 
-**[Download Blakestream-GaintB-v2.3.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.3/Blakestream-GaintB-v2.3.img.xz)**
+**[Download Blakestream-GaintB-v2.4.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.4/Blakestream-GaintB-v2.4.img.xz)**
 
-This tree builds controller **V2.3**. The optional STM32 bridge firmware is
-**V1**. Writing the SD image does not flash the bridge.
+This tree builds controller **V2.4**. Optional STM32 bridge firmware includes
+**Custom V1** (adjustable clocks) and **Custom V2** (adjustable clocks plus
+per-board multi-algorithm mining). Writing the SD image does not flash the
+bridge.
 The image starts without configured pools; add your own pool and worker.
 
 - [Installation](#install)
@@ -40,18 +44,37 @@ including its warranty disclaimer and limitations of liability.
 
 ## Features
 
-- **Per-board pools and failover:** assign each board a primary and optional
-  same-algorithm backup pool; idle boards without silently refilling their work.
-- **Adjustable Clocks & Fan:** Global or Individual Index selection, compact Default buttons,
-  read-only estimated GH/s and MHz, shared temperature limits, and fan controls.
+- **Per-board pools, multi-algorithm & failover:** assign each board a primary
+  and optional same-algorithm backup pool; run different algorithms per board
+  simultaneously on Custom V2 bridge firmware, or idle boards without silently
+  refilling their work.
+- **Adjustable Clocks, Profiles & Rules:** Global or Individual Index selection,
+  V2 multi-algo clock profiles with a Status quick switcher, per-pool/category
+  Clock Rules with preserved base indices, RAM/SD-persisted clock estimates,
+  shared temperature limits, Auto Fan curve, and a 5 C manual-fan thermal
+  safety ramp.
+- **Updated UI/UX:** frosted dark and light theme across all pages (including
+  Login and Terminal), pinned header/footer and static submenus,
+  contrast-adjusted category color picker, inline flip confirmations across
+  Settings, Pools, SGMINER options, Clock Profiles/Rules, Backup, History, and
+  Dev Tools, smooth loading spinners, custom unclipped tooltips, structured
+  Wi-Fi error tiles, and Applying/Restarting indicators.
+- **Auto Fan & thermal protection:** automatic fan curve with live Status badge
+  (`Auto Fan Idle` when all boards are intentionally idled; `Fan Error` preserved
+  for real miner-down faults), shared Recover/Cutoff limits, and a 5 C manual-fan
+  thermal safety ramp.
 - **Measured work:** separate modeled Estimate from Accepted 15m/1h rates,
   with per-board graphs and share/error counters. Index tests keep graphs visible.
-- **Network settings:** Dynamic (DHCP) or Static IPv4 with timed confirmation
-  and automatic rollback of unconfirmed changes.
+- **Network & Wi-Fi:** Dynamic (DHCP) or Static IPv4 with timed confirmation
+  and automatic rollback, plus onboard Wi-Fi with Ethernet/Wi-Fi failover and
+  failback (power-save disabled).
 - **Application backups:** settings, pools, clock profiles, baselines, personal
   measurements, and chart/event history, with import/export and guarded restore.
-- **Diagnostics:** board health, logs, measured rates, pool network probes,
-  recorder controls, and guarded firmware tools under Dev Tools.
+- **Diagnostics & Bridge Firmware:** board health, logs, measured rates, pool
+  network probes, recorder controls, unified Stock / Custom V1 / Custom V2
+  bridge switching (with the currently installed firmware marked and disabled
+  during normal operation), automatic mixed-algo downgrade cleanup, and live
+  first-boot / SD-swap bridge verification before sign-in.
 - **Patched sgminer:** fixes for upstream debug-buffer leaks, board routing,
   clock coordination, and diagnostics. These fixes do not guarantee freedom
   from other memory-pressure or runtime faults.
@@ -71,13 +94,13 @@ must not be reused as measured results for other algorithms.
 
 ### 1. Download
 
-Direct download: **[Blakestream-GaintB-v2.3.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.3/Blakestream-GaintB-v2.3.img.xz)**.
+Direct download: **[Blakestream-GaintB-v2.4.img.xz](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.4/Blakestream-GaintB-v2.4.img.xz)**.
 
 Before flashing, compare the file's SHA-256 with the
-[checksum supplied with the v2.3 release](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.3/Blakestream-GaintB-v2.3.img.xz.sha256):
+[checksum supplied with the v2.4 release](https://github.com/SidGrip/Blakestream-Baikal-BKB/releases/download/v2.4/Blakestream-GaintB-v2.4.img.xz.sha256):
 
 ```bash
-sha256sum Blakestream-GaintB-v2.3.img.xz
+sha256sum Blakestream-GaintB-v2.4.img.xz
 ```
 
 Computing a hash alone does not verify the file; compare it with the expected
@@ -90,7 +113,7 @@ You need an SD card of **at least 8 GB** and a card reader.
 **Option A — [BalenaEtcher](https://etcher.balena.io/) / [Raspberry Pi Imager](https://www.raspberrypi.com/software/) (graphical)**
 
 - In Etcher, choose **Flash from file**, select
-  `Blakestream-GaintB-v2.3.img.xz`, select the SD card, then **Flash**.
+  `Blakestream-GaintB-v2.4.img.xz`, select the SD card, then **Flash**.
 - In Raspberry Pi Imager, choose **Use Custom**, select the downloaded image,
   select the SD card, and write it. Skip Raspberry Pi OS customization; configure
   the BK-B through its own dashboard after boot.
@@ -104,8 +127,8 @@ Identify the SD card with `lsblk` and unmount its mounted partitions first.
 not a partition path, before running it.**
 
 ```bash
-xz -dk Blakestream-GaintB-v2.3.img.xz
-sudo dd if=Blakestream-GaintB-v2.3.img of=/dev/sdX bs=4M status=progress conv=fsync
+xz -dk Blakestream-GaintB-v2.4.img.xz
+sudo dd if=Blakestream-GaintB-v2.4.img of=/dev/sdX bs=4M status=progress conv=fsync
 sync
 ```
 
@@ -143,8 +166,9 @@ for initial setup; a fresh image starts with Wi-Fi off.
    listens only on localhost; port 4200 is not exposed to the LAN.
 5. Under **Settings > Scripta**, choose the display timezone and **Save Settings**.
    The controller's system clock, logs, and scheduled jobs remain in UTC.
-6. Under **Miner > Pools**, add the pool URL (`stratum+tcp://<host>:<port>`), worker,
-   password, and algorithm (`blake256r8` for Blakecoin), then **Save Pool**.
+6. Under **Miner > Pools**, create or pick a category (with its algorithm and
+   color), add the pool URL (`stratum+tcp://<host>:<port>`), worker, and
+   password, then **Save Pool**.
 7. On **Status**, assign each board (0/1/2) its primary pool and click
    **Apply & restart**. All boards can share a pool or use different configured
    pools.
@@ -167,9 +191,11 @@ secure every OS account. Do not leave factory credentials in use.
 
 ### 5. (Optional) Failover — give each board a backup pool
 
-All assigned boards must mine the same algorithm. Each board can use a different
-pool or worker, and unassigned boards can stay idle. If you switch algorithms,
-change the assignments together on **Status**, then select **Apply & restart**.
+On **Stock** and **Custom V1** bridge firmware, all assigned boards must mine
+the same algorithm; switching algorithms requires updating assigned boards
+together on **Status** and selecting **Apply & restart**. On **Custom V2**
+bridge firmware, each board can mine a different algorithm independently. Each
+board can use a different pool or worker, and unassigned boards can stay idle.
 
 Failover is per-board: each board has one primary and an optional same-algorithm
 backup pool. It switches to the backup when the primary is unavailable and
@@ -210,7 +236,10 @@ Explicitly reloading settings or leaving the page can discard unsaved edits.
 mining counters. Click **Clock / Index** to change that column's display. Estimate
 is distinct from measured Accepted 15m/1h. A partial-window tooltip reports how
 much observed time contributed to the rate. Rejected and HW Errors show counts,
-with percentages on hover or keyboard focus. The theme toggle is in the header.
+with percentages on hover or keyboard focus. When Auto Fan is enabled, the
+Devices header shows the live fan state (showing **Auto Fan · Idle** when all
+boards are intentionally idled, while preserving **Fan Error** if the miner stops
+unexpectedly while boards are assigned). The theme toggle is in the header.
 Dark mode is the first-visit default; a saved light-mode choice is retained.
 The icon beside Logout identifies the miner's default-route connection as
 Ethernet or Wi-Fi; it is not an Internet or pool-health test.
@@ -283,7 +312,7 @@ bridge path, then open **Miner > Clocks & Fan**. Only **Index** is editable.
 - **Individual:** a separate Index input and estimated GH/s/MHz for each board.
 - **Default:** stages **Index 30 / nominal 400 MHz** for that scope. It does not
   apply until **Save Clock Settings** is confirmed.
-- **Supported input range:** Index **8..32** on verified V1 firmware.
+- **Supported input range:** Index **8..32** on verified Custom V1 or Custom V2 firmware.
 
 Non-default selections use the raw-index path. Non-default Global sends the
 same setting through individual board commands; it does not use the separate
@@ -315,29 +344,44 @@ The SD image and STM32 firmware are separate:
 | Orange Pi controller | Write the SD image | Rewrite a known-good SD image |
 | STM32F407 USB bridge | Explicit, confirmed DFU flash | Guarded stock revert or manual ROM DFU recovery |
 
-**On the first boot of a freshly written SD image, a read-only, double-read
-check identifies the installed bridge before the web UI and miner watchdog
-start.** Verified current Custom V1 enables Adjustable Clocks at the normal
-400 MHz / Index 30 default. Stock leaves Adjustable Clocks disabled. Auto Fan
-and Dev Tools retain their factory defaults. This check never flashes firmware.
-Completed checks do not repeat on later boots, so saved settings are preserved.
-Unknown firmware or an ordinary failed check leaves clocks disabled; the result
-is retained in `/var/lib/blakestream-firstboot/result.json` and the read log in
+**On the first boot of a freshly written SD image — or if an already-configured
+SD card is moved into a different miner (`sunxi_chipid` change) — a read-only,
+double-read check identifies the installed bridge before the miner watchdog
+starts.** While the ~20-second check is running, the web login page displays a
+live **Verifying Bridge Firmware** status screen and holds the sign-in form
+until verification completes. Verified current Custom V1 or Custom V2 enables
+Adjustable Clocks at the normal 400 MHz / Index 30 default (and Custom V2 also
+unlocks per-board multi-algorithm mode). Stock leaves Adjustable Clocks disabled
+and clears any conflicting mixed-algorithm board assignments on hardware swap,
+while keeping saved pools, Auto Fan, Dev Tools, and other settings intact. This
+check never flashes firmware.
+Completed checks do not repeat on subsequent reboots of the same miner, so
+normal reboots add zero delay and preserve saved settings. Unknown firmware or
+an ordinary failed check leaves clocks disabled; the result is retained in
+`/var/lib/blakestream-firstboot/result.json` and the read log in
 `/var/log/blakestream-firstboot/firmware-firstboot.log`. Failed first-boot
 GPIO/application cleanup retains its pending and boot-local recovery state.
 A separate persistent firmware-write recovery marker prevents mining and
 requires a successful DFU hold before cron starts.
 
-First-time custom bridge installation requires a confirmed flash. Subsequent
-Adjustable Clocks enable/disable changes are software-only; **Revert to Stock**
-is a separate flash operation. Guards take a pre-flash backup, verify readback,
-and attempt rollback on mismatch. They cannot guarantee recovery from a power
+First-time custom bridge installation or switching between **Stock**,
+**Custom V1**, and **Custom V2** requires a confirmed flash under **Dev Tools >
+Firmware** (or enabling/disabling Adjustable Clocks in **Settings > Scripta**).
+During normal operation, the Dev Tools target dropdown marks the currently
+installed firmware as `(installed)` and disables it from selection; if a bridge
+recovery or verification hold is active, all staged images remain selectable for
+recovery. When flashing from Custom V2 back to Stock or Custom V1 while mixed
+board algorithms are assigned, the flash workflow automatically clears mixed
+board pools to Idle first so sgminer restarts safely. Subsequent Adjustable
+Clocks enable/disable changes are software-only; **Revert to Stock** is a
+separate flash operation. Guards take a pre-flash backup, verify readback, and
+attempt rollback on mismatch. They cannot guarantee recovery from a power
 failure or hardware fault.
 
 Allow about **170 seconds** for a flash, including safety backups, writing,
 readback verification, and restarting mining. Dev Tools shows elapsed and
 estimated total time, starting with a **164-second lab baseline** and learning
-separate estimates from successful stock and V1 flashes on your miner.
+separate estimates from successful Stock, V1, and V2 flashes on your miner.
 The estimate is not a timeout; **do not power off** while
 the operation is running.
 
@@ -368,7 +412,7 @@ The [scripts index](scripts/README.md) lists the available tools. The
 The host miner is based on
 [cod3gen/sgminer-baikal](https://github.com/cod3gen/sgminer-baikal), pinned to
 `3cde8deca53f83ac65bc685b988166bd17930753` in
-[UPSTREAM-PIN](sgminer-build/UPSTREAM-PIN), with 36 applied patches. The complete
+[UPSTREAM-PIN](sgminer-build/UPSTREAM-PIN), with 39 applied patches. The complete
 upstream source is included as a verified [Git bundle](sgminer-build/vendor/README.md)
 for offline source preparation. Build tools, packages, and the factory SD image
 are separate prerequisites.

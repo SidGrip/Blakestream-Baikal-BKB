@@ -321,6 +321,50 @@ requests[requests.length - 1].resolve(status({radio:radioOn, pending:{state:'app
 events.bsWifiReload();
 requests[requests.length - 1].resolve(status({radio:radioOn, connection:{ssid:'OtherNet', security:'open'}}));
 assert(scope.wifiConnected, 'pending work restored from status can complete successfully');
+events.bsWifiReload();
+requests[requests.length - 1].resolve(status({
+  radio: radioOn,
+  last_result: {action: 'activate', ok: false, error: 'Wi-Fi connection failed: timed out waiting for Wi-Fi'}
+}));
+assert.equal(scope.wifiError, 'Wi-Fi connection failed: timed out waiting for Wi-Fi', 'past activation timeout shows real connection failure instead of service-busy retry');
+assert.equal(scope.wifiReady, true);
+events.bsWifiReload();
+requests[requests.length - 1].resolve(status({
+  radio: {enabled: false, hardware: true, blocked: false, persisted: true, source: 'user'},
+  last_result: {action: 'activate', ok: false, error: 'Wi-Fi connection failed: timed out waiting for Wi-Fi'}
+}));
+assert.equal(scope.wifiError, '', 'turning radio off clears stale connection failure text');
+events.bsWifiReload();
+requests[requests.length - 1].resolve({ok: false, error: 'D-Bus call timed out'});
+assert.equal(scope.wifiError, 'Wi-Fi service is busy. Retrying status...', 'actual service timeout still reports Wi-Fi service busy');
+events.bsWifiReload();
+requests[requests.length - 1].resolve(status({
+  radio: radioOn,
+  last_result: {action: 'activate', ok: false, at: 500, error: 'Wi-Fi connection failed: network not reachable or signal too weak to authenticate'}
+}));
+assert.match(scope.wifiError, /signal too weak/i);
+scope.wifiClearConnectFeedback();
+assert.equal(scope.wifiError, '', 'editing SSID dismisses stale failed attempt error');
+events.bsWifiReload();
+requests[requests.length - 1].resolve(status({
+  radio: radioOn,
+  last_result: {action: 'activate', ok: false, at: 500, error: 'Wi-Fi connection failed: network not reachable or signal too weak to authenticate'}
+}));
+assert.equal(scope.wifiError, '', 'same dismissed failure does not reappear on ordinary polling');
+events.bsWifiReload();
+requests[requests.length - 1].resolve(status({
+  radio: radioOn,
+  last_result: {action: 'activate', ok: false, at: 501, error: 'Wi-Fi connection failed: authentication failed'}
+}));
+assert.match(scope.wifiError, /authentication failed/i, 'a newer failure always displays');
+assert.equal(scope.wifiErrorTitle(), 'Connection failed');
+assert.equal(scope.wifiErrorDetail(), 'Authentication failed');
+scope.wifiDismissError();
+assert.equal(scope.wifiError, '', 'Dismiss button clears displayed Wi-Fi error');
+assert.equal(
+  scope.wifiSignalTitle({strength: 15, channel: 6, frequency: 2437, bssid: 'D0:21:F9:F1:89:24', ap_count: 2}),
+  'Signal quality 15% \u00b7 Ch 6 (2437 MHz) \u00b7 D0:21:F9:F1:89:24 \u00b7 2 APs'
+);
 events.$destroy();
 assert.equal(timers.length, 0, 'timers cleaned up on destroy');
 const template = fs.readFileSync(path.join(__dirname, '../overlay/var/www/partials/wifi-settings.html'), 'utf8');
@@ -332,12 +376,12 @@ assert(template.includes('aria-busy="{{wifiConnecting()}}"') && template.include
 assert(template.includes('ng-disabled="!wifiValid() || wifiConnected"'), 'pending and confirmation states prevent duplicate clicks');
 assert(template.indexOf('option value="wpa3"') < 0 && template.indexOf('option value="wep"') < 0, 'no WPA3/WEP options');
 assert(template.indexOf('option value="open"') >= 0 && template.indexOf('wpa-psk') >= 0);
-assert(template.indexOf('Ethernet connected') >= 0, 'Ethernet connected notice');
+assert(template.indexOf('Ethernet connected') < 0, 'Ethernet connected line removed from Wi-Fi Radio tile');
 assert(template.indexOf('ng-trim="false"') >= 0, 'Angular preserves SSID whitespace');
 assert(template.indexOf('No Wi-Fi adapter') >= 0);
 assert(/<p class="text-danger" role="status" ng-show="wifiAbsent\(\)">No Wi-Fi adapter<\/p>/.test(template), 'missing adapter uses a compact red status line');
 assert(!/class="alert\b/.test(template), 'Wi-Fi status messages never use full-width banners');
-assert(template.includes('<p class="text-danger" role="alert" ng-show="wifiError">'), 'service errors remain accessible compact text');
+assert(template.includes('class="bs-wifi-left-col"') && template.includes('bs-wifi-error-card bs-wifi-error-box') && template.includes('wifiErrorTitle()') && template.includes('wifiErrorDetail()') && template.includes('wifiDismissError()'), 'Wi-Fi errors render in a dedicated high-contrast tile under Wi-Fi Radio');
 assert(template.indexOf('Radio off') < 0, 'Off selection replaces the redundant radio-off banner');
 assert(/<form\b[^>]*name="wifiForm"[^>]*ng-show="wifi\.adapter\.present && wifi\.radio\.enabled && !wifiAdapterStarting\(\) && !wifiAdapterUnavailable\(\)"/.test(template), 'network options wait for radio and adapter readiness');
 assert(template.includes('Adapter starting...') && template.includes('Adapter unavailable'), 'compact startup and failure statuses');
@@ -353,6 +397,7 @@ assert(template.indexOf('Hidden network') >= 0);
 assert(template.indexOf('ng-disabled="!wifiCanScan()"') >= 0, 'Scan observes the cooldown');
 assert(template.indexOf('Retry in {{wifiScanWait}}s') >= 0, 'compact scan countdown');
 assert(template.indexOf('btn-group bs-setting-choices') >= 0, 'radio buttons use shared choice styling');
+assert(template.includes('class="bs-wifi-layout"') && template.includes('bs-wifi-radio-card') && template.includes('bs-wifi-details-card'), 'Wi-Fi radio stays compact on left with details opening to the right');
 const settingsTemplate = fs.readFileSync(path.join(__dirname, '../overlay/var/www/partials/settings.html'), 'utf8');
 assert(settingsTemplate.indexOf('bs-interval-buttons bs-setting-choices') >= 0, 'Graph interval uses the same choice styling');
 console.log('PASS Wi-Fi polling, off visibility, scan cooldown, CSRF, SSID bytes, confirmation and cleanup');

@@ -1,68 +1,99 @@
-<div class="bs-wide-page bs-clock-history-page">
-<div class="bs-history-heading">
-  <h3>
-    Clock History
-    <small>
-      <a href ng-click="bsLoadClockHistory(1)"
-         ng-class="{'bs-history-window-current': bsClockWindow === 1}"
-         ng-attr-aria-current="{{bsClockWindow === 1}}">1h</a> -
-      <a href ng-click="bsLoadClockHistory(24)"
-         ng-class="{'bs-history-window-current': bsClockWindow === 24}"
-         ng-attr-aria-current="{{bsClockWindow === 24}}">24h</a> -
-      <a href ng-click="bsLoadClockHistory(168)"
-         ng-class="{'bs-history-window-current': bsClockWindow === 168}"
-         ng-attr-aria-current="{{bsClockWindow === 168}}">7d</a> -
-      <a href ng-click="bsLoadClockHistory()">refresh</a>
-      <span ng-show="bsClockWindow"> &mdash; window: {{bsClockWindow === 168 ? '7d' : bsClockWindow + 'h'}}</span>
-      <span ng-show="bsClockUpdated"> &mdash; updated {{1000*bsClockUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
-    </small>
-  </h3>
-  <div class="bs-history-controls">
-    <label class="bs-utc-toggle bs-tip" data-tip="Display times in UTC (matches system logs)">
-      <input type="checkbox"
-             ng-model="settings.userShowSystemTime"
-             ng-change="sync('settings', settings, 1)"> show UTC
-    </label>
-    <button type="button" class="btn btn-default btn-sm"
-            ng-click="bsClearClockHistory()"
-            ng-disabled="!bsClockRuns.length">
-      Clear All History
-    </button>
-    <button type="button" class="btn btn-default btn-sm bs-tip"
-            ng-click="bsExportClockHistory()"
-            ng-disabled="!bsClockRuns.length"
-            data-tip="Download the latest saved telemetry for each visible clock run as CSV">
-      Export CSV
-    </button>
+<div class="bs-glass-page bs-history-page bs-wide-page bs-clock-history-page">
+<h3 class="sr-only">Clock History</h3>
+
+<div class="bs-ui-card bs-history-toolbar-card">
+  <div class="bs-ui-card-head bs-history-heading">
+    <div class="bs-history-head-left">
+      <div class="bs-history-window-group" role="group" aria-label="Clock history time window">
+        <a href class="bs-history-win-btn" ng-click="bsLoadClockHistory(1)"
+           ng-class="{'bs-history-window-current': bsClockWindow === 1}"
+           ng-attr-aria-current="{{bsClockWindow === 1}}">1h</a>
+        <a href class="bs-history-win-btn" ng-click="bsLoadClockHistory(24)"
+           ng-class="{'bs-history-window-current': bsClockWindow === 24}"
+           ng-attr-aria-current="{{bsClockWindow === 24}}">24h</a>
+        <a href class="bs-history-win-btn" ng-click="bsLoadClockHistory(168)"
+           ng-class="{'bs-history-window-current': bsClockWindow === 168}"
+           ng-attr-aria-current="{{bsClockWindow === 168}}">7d</a>
+      </div>
+      <button type="button" class="btn btn-default btn-xs" ng-click="bsLoadClockHistory()">
+        <i class="fa fa-refresh" aria-hidden="true"></i> Refresh
+      </button>
+      <span class="bs-history-meta" ng-show="bsClockUpdated">
+        Updated {{1000*bsClockUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+      </span>
+      <span class="bs-ui-card-meta" ng-show="bsClockRuns && bsClockRuns.length > 0">
+        {{bsClockRuns.length}} {{bsClockRuns.length === 1 ? 'run' : 'runs'}}
+      </span>
+    </div>
+    <div class="bs-history-flip" ng-class="{'is-flipped': bsClockClearConfirm}">
+      <div class="bs-history-flip-inner">
+        <div class="bs-history-flip-face bs-history-flip-front bs-history-controls" aria-hidden="{{bsClockClearConfirm}}">
+          <label class="bs-utc-toggle bs-tip bs-tip-down bs-tip-right" data-tip="Display times in UTC (matches system logs)">
+            <input type="checkbox" class="bs-toggle-switch bs-toggle-switch-sm"
+                   ng-model="settings.userShowSystemTime"
+                   ng-change="sync('settings', settings, 1)"
+                   ng-attr-tabindex="{{bsClockClearConfirm ? -1 : 0}}">
+            <span>UTC</span>
+          </label>
+          <button type="button" class="btn btn-default btn-xs bs-tip bs-tip-down bs-tip-right"
+                  ng-click="bsExportClockHistory()"
+                  ng-disabled="!bsClockRuns.length"
+                  ng-attr-tabindex="{{bsClockClearConfirm ? -1 : 0}}"
+                  data-tip="Download the latest saved telemetry for each visible clock run as CSV">
+            <i class="fa fa-download" aria-hidden="true"></i> Export CSV
+          </button>
+          <button type="button" class="btn btn-default btn-xs bs-delete-pool-btn"
+                  ng-click="bsClearClockHistory()"
+                  ng-disabled="!bsClockRuns.length || bsClockClearing"
+                  ng-attr-tabindex="{{bsClockClearConfirm ? -1 : 0}}">
+            Clear All History
+          </button>
+        </div>
+        <div class="bs-history-flip-face bs-history-flip-back bs-history-confirm-bar" aria-hidden="{{!bsClockClearConfirm}}">
+          <span class="bs-history-confirm-prompt">Clear all clock history?</span>
+          <button type="button" class="btn btn-default btn-xs"
+                  ng-click="bsCancelClearClockHistory()"
+                  ng-disabled="bsClockClearing"
+                  ng-attr-tabindex="{{bsClockClearConfirm ? 0 : -1}}">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass"
+                  ng-click="bsConfirmClearClockHistory()"
+                  ng-disabled="bsClockClearing"
+                  ng-attr-tabindex="{{bsClockClearConfirm ? 0 : -1}}">
+            {{bsClockClearing ? 'Clearing...' : 'Confirm Clear'}}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
-<p class="help-block" ng-show="settings.userHelp">
+<div class="bs-clock-history-data">
+<p class="help-block bs-history-help bs-clock-history-help-inline" ng-show="settings.userHelp">
   A confirmed clock change starts a new run while Adjustable Clocks is enabled.
   The current run refreshes telemetry every 10 minutes. Earlier runs keep their
   last saved values. The MHz shown beside custom indices are Blakecoin lab estimates.
   Requested is the configured sgminer clock used for hashrate
-	  scaling. Estimate is calculated from the requested clock. Accepted 15m and
-	  Accepted 1h are measured from difficulty accepted over valid time windows.
+  scaling. Estimate is calculated from the requested clock. Accepted 15m and
+  Accepted 1h are measured from difficulty accepted over valid time windows.
   <span ng-if="settings.userDev">Bridge Status Echo is a bridge-side diagnostic,
   not proof of ASIC PLL lock or physical MHz. Sent Clock Index is the compact set-option code sgminer
   attempted to send.</span> Fan is the live commanded fan percent when
   available. Up to 256 runs are kept for 7 days using the selected RAM or SD
   storage. Older history from before the upgrade is downloadable in Dev Tools.
 </p>
-
-<div class="bs-clock-history-data">
 <div ng-show="!bsClockRuns.length" class="alert alert-info bs-history-empty">
   No clock history yet. Enable Adjustable Clocks and wait for the next recorder
   tick, or use Dev Tools &gt; Recorders to run Clock History now.
 </div>
 
-<div ng-repeat="run in bsClockRuns" class="bs-clock-run" ng-class="{'bs-clock-run-active': run.active}">
-  <h4 class="bs-clock-run-title">
-    <span class="bs-clock-run-summary">
+<section ng-repeat="run in bsClockRuns" class="bs-ui-card bs-history-table-card bs-clock-run" ng-class="{'bs-clock-run-active': run.active}">
+  <div class="bs-ui-card-head bs-clock-run-title">
+    <div class="bs-clock-run-summary">
       <span class="bs-clock-run-state">{{run.active ? 'Current Run' : 'Previous Run'}}</span>
-      <span ng-bind="bsClockRunLabel(run)"></span>
-      <small>
+      <strong class="bs-clock-run-label" ng-bind="bsClockRunLabel(run)"></strong>
+      <small class="bs-clock-run-meta">
         recover {{run.recover}}&deg;C &middot;
         cutoff {{run.cutoff}}&deg;C &middot;
         fan {{run.fan || 0}}% {{run.fan_mode || 'manual'}} &middot;
@@ -72,14 +103,37 @@
         &middot; {{run.duration_seconds|duration}} &middot;
         {{run.sample_count}} board readings
       </small>
-    </span>
-    <button type="button"
-            class="btn btn-default btn-xs bs-clear-clock-run-btn"
-            ng-show="!run.active"
-            ng-click="bsClearClockRun(run)">
-      Clear
-    </button>
-  </h4>
+    </div>
+    <div class="bs-history-flip bs-clock-run-flip" ng-show="!run.active"
+         ng-class="{'is-flipped': bsClockRunClearKey === bsClockRunId(run)}">
+      <div class="bs-history-flip-inner">
+        <div class="bs-history-flip-face bs-history-flip-front" aria-hidden="{{bsClockRunClearKey === bsClockRunId(run)}}">
+          <button type="button"
+                  class="btn btn-default btn-xs bs-clear-clock-run-btn bs-delete-pool-btn"
+                  ng-click="bsClearClockRun(run)"
+                  ng-disabled="bsClockRunClearing"
+                  ng-attr-tabindex="{{bsClockRunClearKey === bsClockRunId(run) ? -1 : 0}}">
+            Clear
+          </button>
+        </div>
+        <div class="bs-history-flip-face bs-history-flip-back bs-history-confirm-bar" aria-hidden="{{bsClockRunClearKey !== bsClockRunId(run)}}">
+          <span class="bs-history-confirm-prompt">Clear this run?</span>
+          <button type="button" class="btn btn-default btn-xs"
+                  ng-click="bsCancelClearClockRun()"
+                  ng-disabled="bsClockRunClearing"
+                  ng-attr-tabindex="{{bsClockRunClearKey === bsClockRunId(run) ? 0 : -1}}">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass"
+                  ng-click="bsConfirmClearClockRun(run)"
+                  ng-disabled="bsClockRunClearing"
+                  ng-attr-tabindex="{{bsClockRunClearKey === bsClockRunId(run) ? 0 : -1}}">
+            {{bsClockRunClearing ? 'Clearing...' : 'Confirm'}}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <div class="bs-history-scroll" tabindex="0" role="region" aria-label="{{run.active ? 'Current' : 'Previous'}} clock run readings">
     <table class="table table-bordered table-right table-hover bs-history-table">
@@ -87,17 +141,17 @@
         <tr>
           <th class="text-center">Board</th>
           <th class="text-left">Latest</th>
-          <th class="bs-tip" data-tip="The global clock requested in the normal miner controls.">Global Request</th>
-          <th class="bs-tip" data-tip="The clock actually sent to this board. Advanced calibration may differ by board.">Applied</th>
-          <th class="bs-tip"
+          <th class="bs-tip bs-tip-down" data-tip="The global clock requested in the normal miner controls.">Global Request</th>
+          <th class="bs-tip bs-tip-down" data-tip="The clock actually sent to this board. Advanced calibration may differ by board.">Applied</th>
+          <th class="bs-tip bs-tip-down"
               data-tip="Yes only after SET_OPTION is acknowledged, GET_INFO succeeds, and the bridge status echo matches the quantized request.">Command Verified</th>
-          <th ng-if="settings.userDev" class="bs-tip"
+          <th ng-if="settings.userDev" class="bs-tip bs-tip-down"
               data-tip="Bridge-side status returned after SET_OPTION. A match confirms command/status consistency, not ASIC PLL lock or physical clock speed.">Bridge Status Echo</th>
-          <th ng-if="settings.userDev" class="bs-tip"
+          <th ng-if="settings.userDev" class="bs-tip bs-tip-down"
               data-tip="Clock-table index sent by sgminer, not a physical MHz measurement.">Sent Index</th>
           <th>Fan</th>
           <th>Temp</th>
-          <th class="bs-tip" data-tip="Immediate configured-clock model; not measured work.">Estimate</th>
+          <th class="bs-tip bs-tip-down" data-tip="Immediate configured-clock model; not measured work.">Estimate</th>
           <th>Accepted 15m</th>
           <th>Accepted 1h</th>
           <th>Accepted</th>
@@ -158,6 +212,6 @@
       </tbody>
     </table>
   </div>
-</div>
+</section>
 </div>
 </div>

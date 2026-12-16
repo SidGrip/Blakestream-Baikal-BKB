@@ -60,6 +60,8 @@ function bs_backup_message($code) {
         'symlink' => 'Backup refused a symbolic link', 'network' => 'Cannot read current network settings; no backup was saved',
         'measured' => 'Measured history could not be safely read; no backup was saved',
         'busy' => 'Backup or measured history is busy; retry shortly',
+        'pool-busy' => 'Pool settings are busy; retry shortly',
+        'firmware-busy' => 'A firmware operation is in progress; wait for it to finish before restoring a backup',
         'rollback' => 'Restore failed; previous files were restored',
         'rollback-failed' => 'Restore recovery is incomplete; do not restart the miner',
         'invalid-name' => 'Invalid backup name', 'invalid-request' => 'Invalid backup request',

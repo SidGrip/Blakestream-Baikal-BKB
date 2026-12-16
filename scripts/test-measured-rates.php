@@ -6,6 +6,8 @@ function expect($ok, $message) { if (!$ok) { fwrite(STDERR, "FAIL $message\n"); 
 $devSource = file_get_contents(__DIR__ . '/../overlay/var/www/f_dev.php');
 expect(strpos($devSource, "\$target = isset(\$measured['target']) ? \$measured['target'] : 'RAM';") !== false,
     'storage row defaults to RAM while preserving a reported target');
+expect(strpos($devSource, "bs_measured_command('clear-side', \$side . ':' . \$expected_target)") !== false,
+    'storage_clear_all requires an authoritative expected_measured_target');
 $token = str_repeat('a', 64);
 expect(bs_measured_authorized('POST', array('csrf' => $token), $token), 'valid mutation token');
 foreach (array(null, array(), array('csrf' => 'bad'), array('csrf' => array())) as $body) {

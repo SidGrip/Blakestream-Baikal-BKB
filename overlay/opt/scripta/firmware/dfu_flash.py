@@ -49,9 +49,39 @@ def cfg_output():
 def cfg_restore():
     w('PA18', 'cfg', 0); w('PA10', 'cfg', 0)
 
+def _run_lsusb(timeout_sec=5.0):
+    tmp = tempfile.TemporaryFile()
+    devnull = open(os.devnull, 'wb')
+    try:
+        try:
+            proc = Popen(['lsusb'], stdout=tmp, stderr=devnull)
+        except OSError:
+            return ''
+        steps = max(1, int(timeout_sec / 0.05))
+        for _ in range(steps):
+            if proc.poll() is not None:
+                break
+            time.sleep(0.05)
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.wait()
+            except OSError:
+                pass
+            print "WARN lsusb timed out after %.1fs" % timeout_sec
+            return ''
+        tmp.seek(0)
+        return tmp.read()
+    finally:
+        devnull.close()
+        tmp.close()
+
 def reset_usb(match):
     try:
-        rows = Popen(['lsusb'], stdout=PIPE, stderr=PIPE).communicate()[0].splitlines()
+        rows = _run_lsusb().splitlines()
         found = [row.split() for row in rows if match.lower() in row.lower()]
         if not found or len(found[0]) < 4:
             return False
@@ -63,8 +93,8 @@ def reset_usb(match):
         print "reset_usb(%s) err: %s" % (match, e); return False
 
 def lsusb_has(pid):
-    output = Popen(['lsusb'], stdout=PIPE, stderr=PIPE).communicate()[0]
-    return pid.lower() in output.lower() and '0483' in output.lower()
+    output = _run_lsusb()
+    return ('0483:' + pid.lower()) in output.lower()
 
 def quiet_call(argv, env=None):
     try:
@@ -99,7 +129,7 @@ def exit_dfu():
     print "  Normal mode:", ok
     return ok
 
-def hold_dfu():
+def hold_dfu(quiet=False):
     """Keep the ROM bootloader selected without issuing another reset.
 
     Once a target write has started, returning to application boot is safe only
@@ -107,7 +137,10 @@ def hold_dfu():
     not briefly deassert BOOT0 here: a reset or power glitch must continue to
     select the immutable system-memory bootloader.
     """
-    print "SAFETY HOLD: no verified application image; keeping the bridge in DFU."
+    if quiet:
+        print "Host reconciliation pending; keeping bridge held in DFU."
+    else:
+        print "SAFETY HOLD: no verified application image; keeping the bridge in DFU."
     w('PA18', 'cfg', 1); w('PA10', 'cfg', 1)
     w('PA18', 'data', 0); w('PA10', 'data', 1)
     time.sleep(0.3)
@@ -115,12 +148,27 @@ def hold_dfu():
     print "  DFU recovery mode:", ok
     return ok
 
+def sgminer_absent():
+    # pgrep exits 1 ONLY when no matching process exists; 0 means running, and
+    # any other status (e.g. 2 or 127 when pgrep is missing) is unconfirmed.
+    return quiet_call(['pgrep', '-f', '/opt/scripta/bin/sgminer']) == 1
+
 def stop_miner():
     print "Pausing the miner..."
     quiet_call(['/opt/scripta/startup/miner-stop.sh'])
     quiet_call(['screen', '-S', 'sgminer', '-X', 'quit'])
-    quiet_call(['pkill', '-f', '/opt/scripta/bin/sgminer'])
-    time.sleep(3)
+    quiet_call(['pkill', '-TERM', '-f', '/opt/scripta/bin/sgminer'])
+    for _ in range(15):
+        if sgminer_absent():
+            time.sleep(0.5)
+            return True
+        time.sleep(0.2)
+    quiet_call(['pkill', '-9', '-f', '/opt/scripta/bin/sgminer'])
+    time.sleep(0.5)
+    stopped = sgminer_absent()
+    if not stopped:
+        print "ERROR: sgminer process could not be confirmed stopped."
+    return stopped
 
 def start_miner():
     if os.environ.get('BKB_DEFER_MINER_RESTART') == '1':
@@ -476,15 +524,18 @@ def do_backup(out):
     try:
         check_read_abort(abort_path)
         paused = True
-        stop_miner()
-        check_read_abort(abort_path)
-        entering_dfu = True
-        if not enter_dfu(abort_path):
+        if not stop_miner():
+            print "ABORT: could not confirm miner stopped before entering DFU."
             rc = 2
         else:
-            ok, why = dfu_upload_verified(out, abort_path)
-            print "Chip read %s (%s)." % ("complete" if ok else "FAILED", why)
-            rc = 0 if ok else 3
+            check_read_abort(abort_path)
+            entering_dfu = True
+            if not enter_dfu(abort_path):
+                rc = 2
+            else:
+                ok, why = dfu_upload_verified(out, abort_path)
+                print "Chip read %s (%s)." % ("complete" if ok else "FAILED", why)
+                rc = 0 if ok else 3
     except ReadAborted:
         print "Bridge read canceled. No firmware was written."
     finally:
@@ -493,7 +544,7 @@ def do_backup(out):
                 fd = os.open(completing, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
                 os.close(fd)
                 os.chmod(completing, 0o644)
-            except IOError:
+            except (OSError, IOError):
                 print "WARN: could not record read cleanup state."
         normal = exit_dfu() if entering_dfu else True
         running = start_miner() if paused else True
@@ -506,9 +557,14 @@ def do_verify(img, expect_md5=None):
     if not ok:
         print "ABORT: %s" % why
         return 8
-    rb = scratch_path('verify-readback')
-    stop_miner()
+    if not stop_miner():
+        print "ABORT: could not confirm miner stopped before entering DFU."
+        return 2
+    rb = None
+    entered_dfu = False
     try:
+        rb = scratch_path('verify-readback')
+        entered_dfu = True
         if not enter_dfu():
             return 2
         got = readback_md5(rb, tries=3)
@@ -516,10 +572,16 @@ def do_verify(img, expect_md5=None):
         print "VERIFY current-vs-%s : %s (current=%s want=%s)" % (
             img, "MATCH" if match else "DIFFER", got if got else "?", md5(img))
         return 0 if match else 4
+    except Exception as exc:
+        print "ABORT: verify setup failed (%s)." % exc
+        return 2
     finally:
-        try: os.remove(rb)
-        except OSError: pass
-        exit_dfu(); start_miner()
+        if rb is not None:
+            try: os.remove(rb)
+            except OSError: pass
+        if entered_dfu:
+            exit_dfu()
+        start_miner()
 
 def do_flash(img, confirm, expect_md5=None):
     # validate the image we intend to write BEFORE touching the chip
@@ -528,7 +590,6 @@ def do_flash(img, confirm, expect_md5=None):
         print "ABORT: %s (not entering DFU)" % why
         return 8
     want = md5(img)
-    rb = scratch_path('flash-readback')
     recovery_env = os.environ.get(RECOVERY_REQUIRED_ENV)
     if recovery_env in ('0', '1'):
         # The guarded wrapper publishes the crash marker before exec, so its
@@ -541,10 +602,18 @@ def do_flash(img, confirm, expect_md5=None):
     # operation did not establish that invariant, so only a newly verified
     # target or rollback may make it safe again.
     safe_to_boot = not recovery_mode
+    hold_for_reconcile = False
+    defer_recovery_clear = (os.environ.get('BKB_DEFER_RECOVERY_CLEAR') == '1')
     rollback_available = False
     write_started = False
-    stop_miner()
+    if not stop_miner():
+        print "ABORT: could not confirm miner stopped (not entering DFU)."
+        return 2
+    rb = None
+    entered_dfu = False
     try:
+        rb = scratch_path('flash-readback')
+        entered_dfu = True
         if not enter_dfu():
             return 2
         if recovery_mode:
@@ -612,7 +681,16 @@ def do_flash(img, confirm, expect_md5=None):
                 verified_md5 = got
                 rc = 0
         if write_started and verified_safe:
-            if clear_recovery_required():
+            if defer_recovery_clear:
+                # Single owner: keep RECOVERY_REQUIRED on disk and the bridge
+                # held in DFU until the guarded wrapper clears stale clocks,
+                # clears mixed assignments, publishes swap hold, and clears
+                # RECOVERY_REQUIRED durably itself.
+                safe_to_boot = False
+                hold_for_reconcile = True
+                if verified_md5 is not None:
+                    print "FLASH VERIFIED (awaiting host reconciliation): md5 %s." % verified_md5
+            elif clear_recovery_required():
                 safe_to_boot = True
                 if verified_md5 is not None:
                     print "FLASH OK + VERIFIED: flash contents match the target (md5 %s)." % verified_md5
@@ -621,16 +699,27 @@ def do_flash(img, confirm, expect_md5=None):
                 safe_to_boot = False
                 rc = 9
         return rc
+    except Exception as exc:
+        print "ABORT: flash setup failed (%s)." % exc
+        return 9 if (write_started or (not safe_to_boot and entered_dfu)) else 2
     finally:
-        try: os.remove(rb)
-        except OSError: pass
+        if rb is not None:
+            try: os.remove(rb)
+            except OSError: pass
         if safe_to_boot:
-            exit_dfu(); start_miner()
+            if entered_dfu:
+                exit_dfu()
+            start_miner()
+        elif hold_for_reconcile:
+            hold_dfu(quiet=True)
         else:
-            hold_dfu()
+            if entered_dfu or recovery_mode:
+                hold_dfu()
+            else:
+                start_miner()
 
 USAGE = ("usage: backup <out.bin> | flash <img.bin> [--md5 HEX] --confirm | "
-         "verify <img.bin> [--md5 HEX] | forcedfu | restore-gpio")
+         "verify <img.bin> [--md5 HEX] | forcedfu | exit-dfu | restore-gpio")
 
 def main():
     a = sys.argv[1:]
@@ -651,10 +740,15 @@ def main():
     if mode == 'flash' and len(a) >= 2:
         return do_flash(a[1], confirm, expect_md5)
     if mode == 'forcedfu':
-        stop_miner()
+        if not stop_miner():
+            print "ABORT: could not confirm miner stopped (not entering DFU)."
+            return 2
         ok = enter_dfu()
         print "FORCE DFU: %s (chip left in DFU; run 'restore-gpio' or 'flash ... --confirm' next)" % ok
         return 0 if ok else 2
+    if mode == 'exit-dfu':
+        cfg_output()
+        return 0 if exit_dfu() else 1
     if mode == 'restore-gpio':
         restore_gpio()
         start_miner()

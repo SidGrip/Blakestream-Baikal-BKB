@@ -96,7 +96,7 @@ foreach (array('', '3', '-1', '00', '0.0', 'ALL', array('0'), false, 0) as $inva
 }
 expect(serialize($fixture) === $before, 'filtering never alters source history');
 $template = file_get_contents(__DIR__ . '/../overlay/var/www/partials/dev-tools.html');
-expect(preg_match('/<span title="Save buffered measurements to the selected RAM or SD storage now\.">\s*(<button[^>]+>.*?Write buffer<\/button>)\s*<\/span>/s', $template, $writeBuffer) === 1,
+expect(preg_match('/<span class="bs-tip" data-tip="Save buffered measurements to the selected RAM or SD storage now\.">\s*(<button[^>]+>.*?Write buffer<\/button>)\s*<\/span>/s', $template, $writeBuffer) === 1,
     'write-buffer explanation wraps the button so it is available while disabled');
 expect(strpos($writeBuffer[1], 'aria-label="Write buffer: save buffered measurements') !== false,
     'write-buffer explanation is available to assistive technology');

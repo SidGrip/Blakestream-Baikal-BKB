@@ -131,22 +131,24 @@ scope.$watch('live', function (newlist) {
     if (dark) {
       return {
         line:        '#4fc3f7',
-        fillOpacity: 0.18,
-        axisLine:    '#3a3f47',
-        gridLine:    '#2a2d33',
-        labelColor:  '#9ba1ab',
-        tooltipBg:   '#1a1d21',
-        tooltipText: '#e6f3ff'
+        fillTop:     'rgba(79, 195, 247, 0.28)',
+        fillBottom:  'rgba(79, 195, 247, 0.01)',
+        axisLine:    'rgba(130, 175, 224, 0.24)',
+        gridLine:    'rgba(130, 175, 224, 0.12)',
+        labelColor:  '#98adc4',
+        tooltipBg:   'rgba(16, 26, 40, 0.94)',
+        tooltipText: '#eaf2fb'
       };
     }
     return {
       line:        '#4fc3f7',
-      fillOpacity: 0.20,
-      axisLine:    '#c9d1da',
-      gridLine:    '#eef2f7',
-      labelColor:  '#5a6470',
-      tooltipBg:   '#ffffff',
-      tooltipText: '#1a1d21'
+      fillTop:     'rgba(2, 132, 199, 0.22)',
+      fillBottom:  'rgba(2, 132, 199, 0.01)',
+      axisLine:    'rgba(15, 35, 68, 0.16)',
+      gridLine:    'rgba(15, 35, 68, 0.08)',
+      labelColor:  '#54667b',
+      tooltipBg:   'rgba(255, 255, 255, 0.95)',
+      tooltipText: '#132032'
     };
   }
   return {
@@ -196,8 +198,8 @@ scope.$watch('live', function (newlist) {
             spacingLeft: 0,
             spacingRight: 0,
             spacingTop: 4,
-            spacingBottom: 4,
-            height: 180
+            spacingBottom: 2,
+            height: 150
           },
           colors: [t.line],
           credits: {enabled: false},
@@ -240,8 +242,9 @@ scope.$watch('live', function (newlist) {
           tooltip: {
             backgroundColor: t.tooltipBg,
             borderColor: t.line,
-            borderRadius: 4,
+            borderRadius: 7,
             borderWidth: 1,
+            shadow: false,
             padding: 10,
             style: {color: t.tooltipText},
             formatter: function () {
@@ -255,8 +258,14 @@ scope.$watch('live', function (newlist) {
           },
           plotOptions: {
             areaspline: {
-              fillOpacity: t.fillOpacity,
-              lineWidth: 1.5,
+              fillColor: {
+                linearGradient: {x1: 0, y1: 0, x2: 0, y2: 1},
+                stops: [
+                  [0, t.fillTop],
+                  [1, t.fillBottom]
+                ]
+              },
+              lineWidth: 2,
               marker: {enabled: false, states: {hover: {enabled: true, radius: 3}}}
             }
           },
@@ -316,14 +325,24 @@ angular.module('Scripta.directives').directive('bsPoolCategoriesFit', ['$window'
     var frame = null;
     var observer;
     var mutObserver;
-    var footerSpace = 64;
     var minimumHeight = 160;
+    var gapAboveFooter = 14;
 
     function fit() {
       frame = null;
       if (!list.getClientRects().length) return;
+      var doc = $window.document;
+      var footer = doc && doc.querySelector ? doc.querySelector('footer') : null;
+      var footerHeight = footer ? Math.ceil(footer.getBoundingClientRect().height) : 38;
+      var bottomChrome = 0;
+      if ($window.getComputedStyle && list.parentNode) {
+        var parentStyle = $window.getComputedStyle(list.parentNode);
+        bottomChrome += (parseFloat(parentStyle.paddingBottom) || 0) + (parseFloat(parentStyle.borderBottomWidth) || 0);
+      }
+      var card = list.closest ? list.closest('.bs-ui-card') : null;
+      if (card) bottomChrome += 2;
       var pageTop = list.getBoundingClientRect().top + $window.pageYOffset;
-      var availableHeight = Math.floor($window.innerHeight - pageTop - footerSpace);
+      var availableHeight = Math.floor($window.innerHeight - pageTop - footerHeight - bottomChrome - gapAboveFooter);
       var maxPx = Math.max(minimumHeight, availableHeight);
       var height = maxPx + 'px';
       if (list.style.getPropertyValue('--bs-pool-categories-height') !== height) {
@@ -349,6 +368,11 @@ angular.module('Scripta.directives').directive('bsPoolCategoriesFit', ['$window'
     if ($window.ResizeObserver) {
       observer = new $window.ResizeObserver(scheduleFit);
       observer.observe(list.parentNode);
+      var docEl = $window.document;
+      var headerEl = docEl && docEl.querySelector ? docEl.querySelector('header.main-header') : null;
+      var footerEl = docEl && docEl.querySelector ? docEl.querySelector('footer') : null;
+      if (headerEl) observer.observe(headerEl);
+      if (footerEl) observer.observe(footerEl);
     }
     if ($window.MutationObserver) {
       mutObserver = new $window.MutationObserver(scheduleFit);
@@ -416,5 +440,347 @@ angular.module('Scripta.directives').directive('bsRange', function() {
         element.off('change', handler);
       });
     }
+  };
+});
+
+// Inline confirmation flip focus manager: focuses Cancel when an inline flip
+// opens, and returns focus to the triggering control when it closes (or on Escape).
+function bsAttachFlipFocus($timeout, scope, element) {
+  var el = element && element[0];
+  if (!el || typeof document === 'undefined') return;
+  var prevTrigger = null;
+  var wasFlipped = !!(el.classList && el.classList.contains('is-flipped'));
+  var focusTimer = null;
+
+  var flipFocusDelay = function() {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return 0;
+      } catch (e) {}
+    }
+    if (el.classList) {
+      if (el.classList.contains('bs-clock-flip-panel')) return 430;
+      if (el.classList.contains('bs-card-flip')) return 430;
+      if (el.classList.contains('bs-history-flip')) return 350;
+      if (el.classList.contains('bs-inline-row-flip')) return 350;
+    }
+    return 310;
+  };
+
+  var userMovedFocusAway = function(origin) {
+    var active = document.activeElement;
+    if (!active || active === document.body || active === document.documentElement) return false;
+    if (active === origin) return false;
+    return true;
+  };
+
+  var BACK_FACE_SELECTOR = '.bs-history-flip-back, .bs-inline-row-flip-back, .bs-card-flip-back, .bs-clock-flip-back, .bs-pool-category-flip-back, .bs-pool-category-face-back, .bs-feature-flip-back';
+  var FRONT_FACE_SELECTOR = '.bs-history-flip-front, .bs-inline-row-flip-front, .bs-card-flip-front, .bs-clock-flip-front, .bs-pool-category-flip-front, .bs-pool-category-face-front, .bs-feature-flip-front';
+  function matchEl(node, selector) {
+    if (!node || node.nodeType !== 1) return false;
+    var fn = node.matches || node.msMatchesSelector || node.webkitMatchesSelector;
+    return typeof fn === 'function' ? fn.call(node, selector) : false;
+  }
+  function findOwnFlipFace(root, selector) {
+    if (!root) return null;
+    var inner = null;
+    if (root.children) {
+      for (var i = 0; i < root.children.length; i++) {
+        var child = root.children[i];
+        if (child && child.className && /flip-inner/.test(String(child.className))) {
+          inner = child;
+          break;
+        }
+      }
+    }
+    var container = inner || root;
+    if (container && container.children) {
+      for (var j = 0; j < container.children.length; j++) {
+        if (matchEl(container.children[j], selector)) return container.children[j];
+      }
+    }
+    return root.querySelector ? root.querySelector(selector) : null;
+  }
+
+  var handleFlipState = function(isFlipped) {
+    if (isFlipped === wasFlipped) return;
+    wasFlipped = isFlipped;
+    if (focusTimer) {
+      $timeout.cancel(focusTimer);
+      focusTimer = null;
+    }
+    var delay = flipFocusDelay();
+    if (isFlipped) {
+      prevTrigger = (document.activeElement && document.activeElement !== document.body)
+        ? document.activeElement : null;
+      var openOrigin = prevTrigger;
+      focusTimer = $timeout(function() {
+        focusTimer = null;
+        if (!el.classList || !el.classList.contains('is-flipped')) return;
+        if (userMovedFocusAway(openOrigin)) return;
+        var back = findOwnFlipFace(el, BACK_FACE_SELECTOR);
+        if (!back) return;
+        var buttons = back.querySelectorAll('button:not([disabled])');
+        var cancelBtn = null;
+        for (var i = 0; i < buttons.length; i++) {
+          if (/^\s*cancel\s*$/i.test(buttons[i].textContent || '')) {
+            cancelBtn = buttons[i];
+            break;
+          }
+        }
+        if (!cancelBtn && buttons.length) cancelBtn = buttons[0];
+        if (!cancelBtn) cancelBtn = back.querySelector('input:not([disabled]):not([type="hidden"])');
+        if (cancelBtn && typeof cancelBtn.focus === 'function') {
+          cancelBtn.focus();
+        }
+      }, delay, false);
+    } else {
+      var target = prevTrigger;
+      var closeOrigin = document.activeElement;
+      prevTrigger = null;
+      focusTimer = $timeout(function() {
+        focusTimer = null;
+        if (el.classList && el.classList.contains('is-flipped')) return;
+        if (userMovedFocusAway(closeOrigin)) return;
+        if (target && document.body && document.body.contains(target) &&
+            !target.disabled && typeof target.focus === 'function') {
+          target.focus();
+          return;
+        }
+        var front = findOwnFlipFace(el, FRONT_FACE_SELECTOR);
+        var fallback = front && front.querySelector('button:not([disabled]), input:not([disabled]):not([type="hidden"]), a[href]');
+        if (fallback && typeof fallback.focus === 'function') {
+          fallback.focus();
+        }
+      }, delay, false);
+    }
+  };
+
+  scope.$watch(function() {
+    return !!(el.classList && el.classList.contains('is-flipped'));
+  }, handleFlipState);
+
+  scope.$on('$destroy', function() {
+    if (focusTimer) {
+      $timeout.cancel(focusTimer);
+      focusTimer = null;
+    }
+    prevTrigger = null;
+  });
+}
+
+angular.module('Scripta.directives')
+.directive('bsHistoryFlip', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsInlineRowFlip', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsCardFlip', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsClockFlip', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsClockFlipPanel', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsPoolCategoryFlip', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsFeatureFlip', function($timeout) {
+  return {
+    restrict: 'C',
+    link: function(scope, element) { bsAttachFlipFocus($timeout, scope, element); }
+  };
+})
+.directive('bsColorInput', function() {
+  return {
+    restrict: 'A',
+    require: 'ngModel',
+    link: function(scope, element, attrs, ngModel) {
+      var normalizeHex = function(raw) {
+        var val = String(raw || '').trim().toLowerCase();
+        return /^#[0-9a-f]{6}$/.test(val) ? val : undefined;
+      };
+      ngModel.$parsers.push(function(val) {
+        return normalizeHex(val);
+      });
+      var syncFromDom = function() {
+        var val = normalizeHex(element.val());
+        if (!val || val === ngModel.$viewValue) return;
+        var phase = scope.$root && scope.$root.$$phase;
+        if (scope.$$phase || phase) ngModel.$setViewValue(val);
+        else scope.$apply(function() { ngModel.$setViewValue(val); });
+      };
+      ngModel.$render = function() {
+        var v = normalizeHex(ngModel.$viewValue);
+        if (v && element.val() !== v) {
+          element.val(v);
+        }
+      };
+      scope.$evalAsync(function() { ngModel.$render(); });
+      element.on('change', syncFromDom);
+      scope.$on('$destroy', function() {
+        element.off('change', syncFromDom);
+      });
+    }
+  };
+})
+.directive('bsCategorySelectColors', function() {
+  return function(scope, element, attrs) {
+    var select = element[0];
+    if (!select) return;
+    var colorSelf = attrs.bsSelectColorSelf === 'true';
+
+    var currentDark = function() {
+      if (typeof window !== 'undefined' && typeof window.bsIsDarkTheme === 'function') {
+        return window.bsIsDarkTheme();
+      }
+      return !!(typeof document !== 'undefined' && document.body && document.body.classList &&
+                document.body.classList.contains('bs-dark'));
+    };
+
+    var toDisplayColor = function(rawHex, isDark) {
+      if (!rawHex) return '';
+      if (typeof window !== 'undefined' && typeof window.bsAccessibleCategoryColor === 'function') {
+        return window.bsAccessibleCategoryColor(rawHex, isDark);
+      }
+      return rawHex;
+    };
+
+    var resolveRawColor = function(item, idx) {
+      if (!item) return '';
+      if (typeof item.color === 'string' && /^#[0-9a-f]{6}$/i.test(item.color.trim())) {
+        return item.color.trim().toLowerCase();
+      }
+      if (typeof scope.bsCategoryColor === 'function') {
+        return item.id ? scope.bsCategoryColor(item) : scope.bsCategoryColor(item, idx);
+      }
+      return '';
+    };
+
+    var applyColors = function() {
+      var list = scope.$eval(attrs.bsCategorySelectColors);
+      if (!angular.isArray(list)) list = [];
+      var isDark = currentDark();
+      var groupColors = Object.create(null);
+      for (var i = 0; i < list.length; i++) {
+        var item = list[i];
+        if (item && item.group && item.groupColor && !groupColors[item.group]) {
+          groupColors[item.group] = toDisplayColor(item.groupColor, isDark);
+        }
+      }
+      var selectedColor = '';
+      var opts = select.options || [];
+      for (var j = 0; j < opts.length; j++) {
+        var opt = opts[j];
+        var col = '';
+        if (/^\d+$/.test(opt.value)) {
+          var idx = parseInt(opt.value, 10);
+          col = toDisplayColor(resolveRawColor(list[idx], idx), isDark);
+        }
+        opt.style.color = col;
+        if (opt.selected) selectedColor = col;
+      }
+      var groups = select.querySelectorAll('optgroup');
+      for (var g = 0; g < groups.length; g++) {
+        var lbl = groups[g].getAttribute('label') || '';
+        groups[g].style.color = groupColors[lbl] || '';
+      }
+      if (colorSelf) {
+        select.style.color = selectedColor;
+      }
+    };
+
+    var schedule = function() {
+      scope.$evalAsync(applyColors);
+    };
+
+    var onThemeChanged = function() {
+      applyColors();
+    };
+
+    scope.$watch(function() {
+      var list = scope.$eval(attrs.bsCategorySelectColors);
+      var sel = attrs.ngModel ? scope.$eval(attrs.ngModel) : '';
+      var themeKey = currentDark() ? 'D' : 'L';
+      if (!angular.isArray(list)) return themeKey + ':0:' + sel;
+      var parts = [themeKey, list.length, sel == null ? '' : String(sel)];
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        var key = it ? ((it.id || it.value || '') + ':' + (it.group || '')) : '';
+        parts.push(key + ':' + resolveRawColor(it, i));
+      }
+      return parts.join('|');
+    }, schedule);
+
+    element.on('change', schedule);
+    if (typeof window !== 'undefined' && window.addEventListener) {
+      window.addEventListener('bsThemeChanged', onThemeChanged);
+    }
+    scope.$on('$destroy', function() {
+      element.off('change', schedule);
+      if (typeof window !== 'undefined' && window.removeEventListener) {
+        window.removeEventListener('bsThemeChanged', onThemeChanged);
+      }
+    });
+  };
+})
+.directive('bsDisableOptions', function() {
+  return function(scope, element, attrs) {
+    var select = element[0];
+    if (!select) return;
+    var applyDisabled = function() {
+      var list = scope.$eval(attrs.bsDisableOptions);
+      if (!angular.isArray(list)) list = [];
+      var opts = select.options || [];
+      for (var j = 0; j < opts.length; j++) {
+        var opt = opts[j];
+        if (/^\d+$/.test(opt.value)) {
+          var idx = parseInt(opt.value, 10);
+          opt.disabled = !!(list[idx] && list[idx].disabled);
+        } else {
+          opt.disabled = false;
+        }
+      }
+    };
+    var schedule = function() {
+      scope.$evalAsync(applyDisabled);
+    };
+    scope.$watch(function() {
+      var list = scope.$eval(attrs.bsDisableOptions);
+      var sel = attrs.ngModel ? scope.$eval(attrs.ngModel) : '';
+      var optLen = select.options ? select.options.length : 0;
+      if (!angular.isArray(list)) return '0:' + optLen + ':' + sel;
+      var parts = [list.length, optLen, sel == null ? '' : String(sel)];
+      for (var i = 0; i < list.length; i++) {
+        var it = list[i];
+        parts.push(it ? ((it.id || '') + ':' + (it.disabled ? '1' : '0') + ':' + (it.active ? '1' : '0')) : '');
+      }
+      return parts.join('|');
+    }, schedule);
+    element.on('change', schedule);
+    scope.$on('$destroy', function() {
+      element.off('change', schedule);
+    });
   };
 });

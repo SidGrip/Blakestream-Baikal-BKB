@@ -44,6 +44,8 @@ function bs_status_estimate_fields($stat, $dev, $baseline, $personal) {
     'EstimatedHashrate' => $custom ? null : (isset($dev['MHS5s']) ? (float)$dev['MHS5s'] : 0),
     'EstimateSource' => $custom ? 'Unavailable' : 'Model',
     'EstimateSeconds' => $personal === null ? 0 : $personal['seconds'],
+    'EstimateStage' => ($personal !== null && isset($personal['stage'])) ? $personal['stage'] : null,
+    'EstimateSibling' => ($personal !== null && !empty($personal['sibling'])),
   );
   if ($custom && $baseline !== null) {
     $fields['EstimatedHashrate'] = $baseline['ghs'] * 1000.0;
@@ -51,10 +53,16 @@ function bs_status_estimate_fields($stat, $dev, $baseline, $personal) {
   }
   if ($personal !== null) {
     $fields['EstimatedHashrate'] = $personal['ghs'] * 1000.0;
-    $fields['EstimateSource'] = 'Your history';
+    $fields['EstimateSource'] = !empty($personal['sibling'])
+        ? 'Sibling history'
+        : (isset($personal['source']) && is_string($personal['source']) && $personal['source'] !== ''
+            ? $personal['source'] : 'Your history');
   }
   if (bs_status_device_idle($dev)) {
-    $fields['EstimatedHashrate'] = 0;
+    $fields['EstimatedHashrate'] = null;
+    $fields['EstimateSource'] = 'Idle';
+    $fields['EstimateStage'] = null;
+    $fields['EstimateSibling'] = false;
   }
   return $fields;
 }
@@ -66,6 +74,9 @@ if (defined('BS_STATUS_LIB_ONLY')) {
 bs_secure_session_start();
 
 if ( !isset($_SESSION['_logged_']) || $_SESSION['_logged_'] !== true ) {
+    header('Content-type: application/json');
+    http_response_code(401);
+    echo json_encode(array('error' => 'not logged in'));
     die();
 }
 session_write_close();
@@ -85,16 +96,23 @@ include('inc/cgminer.inc.php');
 include_once('inc/accepted-work.php');
 include_once('inc/measured-rates.php');
 include_once('inc/clock-baseline.php');
+include_once('inc/clock-estimates.php');
+require_once __DIR__ . '/inc/firmware-identity.php';
 require_once __DIR__ . '/inc/board-health.php';
 
 function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-control/fan-control-state.json',
-    $settings_path = '/opt/scripta/etc/scripta.conf', $now = null) {
+    $settings_path = '/opt/scripta/etc/scripta.conf', $now = null, $assignments_path = null) {
   if ($now === null) $now = time();
+  if ($assignments_path === null) {
+    $assignments_path = dirname($settings_path) . '/board-assignments.json';
+  }
   $state = array(
     'enabled' => false,
     'mode' => 'manual',
     'status' => '',
+    'safety_override' => false,
     'fan' => 0,
+    'manual_fan' => 0,
     'min_fan' => 0,
     'target_temp' => 0,
     'mid_temp' => 0,
@@ -102,6 +120,7 @@ function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-cont
     'full_temp' => 0,
     'emergency_temp' => 0,
     'cutoff_temp' => 0,
+    'safety_start_temp' => 0,
     'updated' => 0,
     'max_temp' => 0,
     'reason' => '',
@@ -122,7 +141,9 @@ function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-cont
   $state['enabled'] = !empty($json['enabled']);
   $state['mode'] = isset($json['mode']) ? (string)$json['mode'] : $state['mode'];
   $state['status'] = isset($json['status']) ? (string)$json['status'] : '';
+  $state['safety_override'] = !empty($json['safety_override']) || (!$state['enabled'] && ($state['status'] === 'safety' || $state['status'] === 'emergency'));
   $state['fan'] = isset($json['fan']) ? (int)$json['fan'] : 0;
+  $state['manual_fan'] = isset($config['manual_fan']) ? (int)$config['manual_fan'] : 0;
   $state['min_fan'] = isset($config['min_fan']) ? (int)$config['min_fan'] : 0;
   $state['target_temp'] = isset($config['target_temp']) ? (float)$config['target_temp'] : 0;
   $state['mid_temp'] = isset($config['mid_temp']) ? (float)$config['mid_temp'] : 0;
@@ -130,6 +151,7 @@ function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-cont
   $state['full_temp'] = isset($config['full_temp']) ? (float)$config['full_temp'] : 0;
   $state['emergency_temp'] = isset($config['emergency_temp']) ? (float)$config['emergency_temp'] : 0;
   $state['cutoff_temp'] = isset($config['cutoff_temp']) ? (float)$config['cutoff_temp'] : 0;
+  $state['safety_start_temp'] = isset($config['safety_start_temp']) ? (float)$config['safety_start_temp'] : 0;
   $state['updated'] = isset($json['updated']) ? (int)$json['updated'] : 0;
   $state['max_temp'] = isset($json['max_temp']) ? (float)$json['max_temp'] : 0;
   $state['reason'] = isset($json['reason']) ? (string)$json['reason'] : '';
@@ -147,8 +169,8 @@ function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-cont
   $since = $waiting_tick ? (isset($settings['userAutoFanRequestedAt']) ? (int)$settings['userAutoFanRequestedAt'] : 0)
     : (isset($json['pending_since']) ? (int)$json['pending_since'] : $state['updated']);
 
+  $saw_baikal = false;
   if (is_array($stats) && !empty($stats['data']['STATS'])) {
-    $saw_baikal = false;
     $confirmed = true;
     $actual_fan = null;
     $startup_grace = 120; // Startup plus one 60-second controller interval.
@@ -191,6 +213,42 @@ function bs_read_fan_control_state($stats = null, $path = '/run/blakestream-cont
       $state['status'] = 'starting';
       $state['reason'] = 'Waiting for auto fan control after miner restart; ' . $state['reason'];
     }
+  }
+  $all_idle = false;
+  $assign_raw = @file_get_contents($assignments_path);
+  if (is_string($assign_raw) && $assign_raw !== '') {
+    $assign_json = json_decode($assign_raw, true);
+    if (is_array($assign_json) && !empty($assign_json)) {
+      $all_idle = true;
+      foreach (array('0', '1', '2') as $bid) {
+        if (!array_key_exists($bid, $assign_json)) {
+          $all_idle = false;
+          break;
+        }
+        $slot = $assign_json[$bid];
+        if ($slot === null) continue;
+        if (is_array($slot)) {
+          $pri = isset($slot['primary']) ? $slot['primary'] : null;
+          if ($pri === null || (is_string($pri) && trim($pri) === '')) continue;
+        }
+        $all_idle = false;
+        break;
+      }
+    }
+  }
+  if (!$saw_baikal && $all_idle && ($state['enabled'] || !empty($settings['userAutoFan'])) &&
+      $state['status'] !== 'emergency') {
+    $state['enabled'] = true;
+    $state['mode'] = 'auto';
+    $state['status'] = 'idle';
+    $state['pending'] = false;
+    $state['wait_seconds'] = 0;
+    $state['fan'] = 0;
+    $state['max_temp'] = 0;
+    if ($state['min_fan'] <= 0) {
+      $state['min_fan'] = isset($settings['userAutoFanMin']) ? (int)$settings['userAutoFanMin'] : 40;
+    }
+    $state['reason'] = 'All boards idle (miner stopped)';
   }
   if ($state['pending']) $state['wait_seconds'] = max(0, min(60, 60 - ($now - $since)));
   return $state;
@@ -243,7 +301,9 @@ $accepted_rates = bs_accepted_rates_by_board();
 $measured_rates = bs_measured_read();
 $clock_baseline = bs_clock_baseline_read();
 $clock_baseline_identity = bs_clock_baseline_identity();
+$clock_estimates = bs_clock_estimates_read();
 $r['status']['clockBaseline'] = $clock_baseline;
+$r['status']['clockEstimates'] = $clock_estimates;
 $r['status']['measuredRates'] = array_intersect_key($measured_rates,
     array_flip(array('ok', 'target', 'last_saved', 'unsaved', 'pending_intervals', 'error', 'updated')));
 if(!empty($pools['data']['POOLS'])){
@@ -291,9 +351,21 @@ if($miner_api_ok){
       $r['status']['devs'][$id]['RequestedClockIndex']=isset($stat['RequestedClockIndex']) ? (int)$stat['RequestedClockIndex'] : 0;
       $r['status']['devs'][$id]['CommandVerified']=!empty($stat["CommandVerified"]);
       $r['status']['devs'][$id]['BridgeStatusEcho']=isset($stat["BridgeStatusEcho"]) ? (int)$stat["BridgeStatusEcho"] : 0;
+      if (isset($stat['FWV'])) $r['status']['devs'][$id]['FWV'] = (int)$stat['FWV'];
+      if (isset($stat['BridgeMultiAlgo'])) $r['status']['devs'][$id]['BridgeMultiAlgo'] = !empty($stat['BridgeMultiAlgo']);
+      if (isset($stat['BridgeDevMode'])) $r['status']['devs'][$id]['BridgeDevMode'] = !empty($stat['BridgeDevMode']);
+      if (isset($stat['AlgoSwitches'])) $r['status']['devs'][$id]['AlgoSwitches'] = (int)$stat['AlgoSwitches'];
+      if (isset($stat['MixedAlgoBlocked'])) $r['status']['devs'][$id]['MixedAlgoBlocked'] = (int)$stat['MixedAlgoBlocked'];
+      if (isset($stat['BridgeSetOptionDiagCode'])) $r['status']['devs'][$id]['BridgeSetOptionDiagCode'] = (int)$stat['BridgeSetOptionDiagCode'];
       $board_id = isset($dev['ASC']) ? (int)$dev['ASC'] : (isset($dev['ID']) ? (int)$dev['ID'] : (int)$id);
       $all_stats = isset($stats['data']['STATS']) ? $stats['data']['STATS'] : array();
-      $personal = bs_measured_personal($measured_rates, $board_id, $stat, $dev, $all_stats);
+      // Prefer staged/4w clock estimates (exact board, then qualified sibling) so Status
+      // and Miner -> Clocks & Fan always agree on the same fallback precedence; fall back
+      // to legacy fixed-diff-32 measured history only when no staged estimate exists, then lab baseline.
+      $staged_personal = bs_clock_estimates_personal($clock_estimates, $board_id, $algo, $stat);
+      $personal = ($staged_personal !== null)
+          ? $staged_personal
+          : bs_measured_personal($measured_rates, $board_id, $stat, $dev, $all_stats);
       $baseline = bs_clock_baseline_estimate($clock_baseline, $stat, $clock_baseline_identity);
       foreach (bs_status_estimate_fields($stat, $dev, $baseline, $personal) as $key => $value) {
           $r['status']['devs'][$id][$key] = $value;
@@ -378,8 +450,10 @@ $accepted_rate_totals = array('Accepted15m' => 0.0, 'Accepted1h' => 0.0);
 $accepted_rate_measuring = array('Accepted15m' => false, 'Accepted1h' => false);
 $accepted_rate_seconds = array('Accepted15m' => 900, 'Accepted1h' => 3600);
 $estimate_sources = array();
+$estimate_stages = array();
 $estimate_total = 0;
 $estimate_missing = false;
+$active_algos = array();
 
 if(!empty($r['status']['devs'])){
   foreach ($r['status']['devs'] as $id => $dev) {
@@ -408,9 +482,15 @@ if(!empty($r['status']['devs'])){
     if(($dev['Enabled'] == 'Y')) {
         if (!empty($dev['ExperimentalClock'])) $experimental_clock = true;
         if (!$route_idle) {
+            $dev_algo = isset($dev['Algo']) && is_string($dev['Algo']) ? trim($dev['Algo']) : '';
+            if ($dev_algo !== '' && $dev_algo !== '-' && strtolower($dev_algo) !== 'none') {
+                $active_algos[strtolower($dev_algo)] = $dev_algo;
+            }
             $accepted_rate_boards++;
             $accepted_hour_full = $accepted_hour_full && !empty($dev['Accepted1hFullWindow']);
             $estimate_sources[isset($dev['EstimateSource']) ? $dev['EstimateSource'] : 'No history'] = true;
+            $dev_stage = (isset($dev['EstimateStage']) && is_string($dev['EstimateStage'])) ? $dev['EstimateStage'] : '';
+            $estimate_stages[$dev_stage] = true;
             if (!isset($dev['EstimatedHashrate'])) $estimate_missing = true;
             else $estimate_total += $dev['EstimatedHashrate'];
             foreach ($accepted_rate_totals as $field => $total) {
@@ -440,11 +520,15 @@ $ret = explode(' ',$MHS5s);
 $KHS5s = ($ret[0]/1024). " Kh/s";
 $ret = explode(' ',$MHSav);
 $KHSav = ($ret[0]/1024). " Kh/s";
+$mixed_algorithms = count($active_algos) > 1;
 
 $r['status']['dtot']=array(
   'ExperimentalClock'=>$experimental_clock,
-  'EstimatedHashrate'=>(!$estimate_missing && count($estimate_sources) === 1) ? $estimate_total : null,
-  'EstimateSource'=>count($estimate_sources) === 1 ? key($estimate_sources) : 'Mixed sources',
+  'MixedAlgorithms'=>$mixed_algorithms,
+  'ActiveAlgorithms'=>array_values($active_algos),
+  'EstimatedHashrate'=>(!$mixed_algorithms && !$estimate_missing && count($estimate_sources) === 1) ? $estimate_total : null,
+  'EstimateSource'=>$mixed_algorithms ? 'Mixed algorithms' : (count($estimate_sources) === 1 ? key($estimate_sources) : 'Mixed sources'),
+  'EstimateStage'=>(!$mixed_algorithms && !$estimate_missing && count($estimate_sources) === 1 && count($estimate_stages) === 1 && key($estimate_stages) !== '') ? key($estimate_stages) : null,
   'devices'=>$devices,
   'MHS5s'=>$MHS5s,
   'MHSav'=>$MHSav,
@@ -457,15 +541,27 @@ $r['status']['dtot']=array(
   'TotalShares'=>$Accepted+$Rejected+$HardwareErrors);
 
 foreach ($accepted_rate_totals as $field => $total) {
-    $measuring = !$accepted_rate_boards || $accepted_rate_measuring[$field];
+    $measuring = $mixed_algorithms || !$accepted_rate_boards || $accepted_rate_measuring[$field];
     $r['status']['dtot'][$field] = $measuring ? null : $total;
-    $r['status']['dtot'][$field . 'Measuring'] = $measuring;
+    $r['status']['dtot'][$field . 'Measuring'] = !$mixed_algorithms && $measuring;
     $r['status']['dtot'][$field . 'Seconds'] = $accepted_rate_boards ? $accepted_rate_seconds[$field] : 0;
 }
-$r['status']['dtot']['Accepted1hFullWindow'] = $accepted_rate_boards > 0 &&
+$r['status']['dtot']['Accepted1hFullWindow'] = !$mixed_algorithms && $accepted_rate_boards > 0 &&
     !$accepted_rate_measuring['Accepted1h'] && $accepted_hour_full;
 
 $r['status']['fanControl'] = bs_read_fan_control_state($stats);
+$fw_raw = is_array($clock_baseline_identity) ? $clock_baseline_identity : null;
+$fw_display = $fw_raw ? bkb_firmware_display_record($fw_raw) : null;
+$r['status']['mixedAlgorithmsAllowed'] = bkb_firmware_supports_mixed_algo($fw_raw);
+$r['status']['clocksSupported'] = bkb_firmware_supports_clocks($fw_raw);
+$r['status']['firmware'] = array(
+  'identity' => $fw_display && isset($fw_display['identity']) ? $fw_display['identity'] : null,
+  'variant' => bkb_firmware_variant_id($fw_raw),
+  'is_dev' => bkb_firmware_is_dev($fw_raw),
+  'clocks_supported' => bkb_firmware_supports_clocks($fw_raw),
+  'mixed_algorithms_supported' => bkb_firmware_supports_mixed_algo($fw_raw),
+  'mixed_assignments_active' => bkb_mixed_algorithm_assignments_active('/opt/scripta/etc'),
+);
 
 // CPU intensive stuff
 if(!empty($_REQUEST['all'])){

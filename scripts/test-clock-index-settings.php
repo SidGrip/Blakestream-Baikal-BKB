@@ -343,9 +343,17 @@ expect_clock_index(baikalStripExperimentalOptions($staleScope) === array(
 ), 'strip removes a stale scope without rewriting other values');
 unlink($optionsPath);
 expect_clock_index(!bkb_clear_experimental_options($optionsPath), 'missing options fail closed');
+if (function_exists('posix_mkfifo')) {
+    $fifoOpts = $root . '/fifo-options.json';
+    posix_mkfifo($fifoOpts, 0600);
+    expect_clock_index(!bkb_clear_experimental_options($fifoOpts), 'FIFO miner.options.json fails closed without blocking');
+    chmod($fifoOpts, 0400);
+    expect_clock_index(bs_read_regular_file_bounded($fifoOpts) === false, 'read-only FIFO fails closed without blocking');
+    unlink($fifoOpts);
+}
 $devSource = file_get_contents(dirname(__DIR__) . '/overlay/var/www/f_dev.php');
-expect_clock_index(substr_count($devSource, "bkb_clear_experimental_options('/opt/scripta/etc/miner.options.json')") === 4,
-    'verify, successful flashes and failed flash jobs clear saved experimental options');
+expect_clock_index(substr_count($devSource, "bkb_clear_experimental_options('/opt/scripta/etc/miner.options.json')") === 6,
+    'verify failures, verify success, successful flashes and failed flash jobs clear saved experimental options');
 expect_clock_index(baikalExperimentalPolicyError(experimental_options(false, null, 'global')) === null,
     'explicit off is not an enable attempt');
 

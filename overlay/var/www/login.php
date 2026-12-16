@@ -1,25 +1,32 @@
 <?php
 // Blakestream-GaintB login page (rebranded from factory Baikal Scripta).
-// The factory version tried to fetch a fresh banner image from
-// http://image.baikalminer.com/loginbanner.jpg on every request — that domain
-// is dead, the fetch failed, and the failures showed as PHP warnings on the
-// page. We use a static local banner instead.
+// The factory version fetched a remote banner image from the now-dead vendor
+// host on every request, producing PHP warnings. We render a local
+// frosted-glass banner and lockscreen instead.
 
 require_once __DIR__ . '/inc/web-security.php';
+require_once __DIR__ . '/inc/boot-status.php';
 bs_secure_session_start();
 $loginTarget = isset($_GET['network']) && $_GET['network'] === '1' ? 'index.php#/settings?section=network' : 'index.php';
-if ( isset($_SESSION['_logged_']) and ($_SESSION['_logged_'] === true) )  {
+$alreadyLogged = isset($_SESSION['_logged_']) && ($_SESSION['_logged_'] === true);
+$bootCheck = bs_boot_check_state();
+$bootChecking = !empty($bootCheck['checking']);
+if ($alreadyLogged && !$bootChecking) {
         header('location: ' . $loginTarget);
         exit();
 }
+$bootSubLine1 = (isset($bootCheck['reason']) && $bootCheck['reason'] === 'hardware_swap')
+        ? 'New miner hardware detected'
+        : 'First-boot check';
+$bootSubLine2 = 'Verifying Bridge Chip - Before Sign-In';
+$bootStage = !empty($bootCheck['stage']) ? $bootCheck['stage'] : 'Checking bridge chip firmware...';
+$bootElapsed = (isset($bootCheck['elapsed']) && is_numeric($bootCheck['elapsed'])) ? max(0, (int)$bootCheck['elapsed']) : null;
 ?>
-
-
 <!DOCTYPE html>
-<html lang="en" ng-app="Scripta">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Blakestream-GaintB v2.3 &mdash; Sign In</title>
+  <title>Blakestream-GaintB v2.4 &mdash; Sign In</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="Blakestream miner controller">
   <meta name="author" content="Blakestream">
@@ -29,144 +36,68 @@ if ( isset($_SESSION['_logged_']) and ($_SESSION['_logged_'] === true) )  {
   <link rel="stylesheet" href="css/ionicons.min.css">
   <link rel="stylesheet" href="css/AdminLTE.min.css">
   <link href="css/alertify.css" rel="stylesheet">
-    <link href="css/blakestream-dark.css?v=network-indicator-1" rel="stylesheet">
+  <link href="css/blakestream-dark.css?v=v24-multi-algo-97" rel="stylesheet">
   <script src="js/blakestream-theme.js?v=wifi-ui-1"></script>
-  <style>
-    /* Tight banner */
-    .blakestream-banner {
-      width: 100%;
-      background: linear-gradient(135deg, #0f1316 0%, #1a4661 50%, #4fc3f7 100%);
-      color: #fff;
-      text-align: center;
-      padding: 18px 20px 14px;
-      margin-bottom: 0;
-    }
-    .blakestream-banner h1 {
-      font-size: 36px;
-      margin: 0 0 4px 0;
-      font-weight: 300;
-      letter-spacing: 1px;
-      line-height: 1.1;
-    }
-    .blakestream-banner h1 b { font-weight: 700; }
-    .blakestream-banner p {
-      font-size: 13px;
-      opacity: 0.85;
-      margin: 0;
-    }
-    body.bs-dark .blakestream-banner {
-      background: linear-gradient(135deg, #0f1316 0%, #15334a 50%, #29b6f6 100%);
-    }
-
-    /* Login layout and controls. */
-    .lockscreen-wrapper {
-      margin-top: 50px;
-    }
-    .lockscreen-item {
-      background: #f4f4f4;
-      width: 320px;
-      padding: 0;
-      box-shadow: 0 2px 8px rgba(0,0,0,0.15);
-    }
-    .lockscreen-credentials {
-      margin-left: 0;
-    }
-    .lockscreen-credentials .input-group {
-      border-collapse: separate;
-      border-spacing: 6px 0;
-    }
-    .lockscreen-credentials .form-control {
-      border: 0;
-      border-radius: 4px;
-      height: 42px;
-      font-size: 15px;
-      padding: 8px 12px;
-    }
-    .lockscreen-credentials .btn {
-      background-color: #f4f4f4;
-      border: 0;
-      border-radius: 4px;
-      padding: 0 14px;
-      height: 42px;
-    }
-    .lockscreen-credentials .btn:hover {
-      background-color: #e8e8e8;
-    }
-    .lockscreen-logo {
-      margin-top: 30px;
-      margin-bottom: 18px;
-    }
-
-    /* Dark mode overrides for lockscreen */
-    body.bs-dark.lockscreen,
-    body.bs-dark .lockscreen-wrapper {
-      background-color: #1a1d21 !important;
-    }
-    body.bs-dark .lockscreen-item {
-      background: #232830;
-      box-shadow: 0 2px 12px rgba(0,0,0,0.6);
-    }
-    body.bs-dark .lockscreen-credentials .form-control {
-      background-color: #232830;
-      color: #e6f3ff;
-    }
-    body.bs-dark .lockscreen-credentials .form-control::placeholder {
-      color: #5f6f80;
-    }
-    body.bs-dark .lockscreen-credentials .btn {
-      background-color: #232830;
-      color: #4fc3f7;
-    }
-    body.bs-dark .lockscreen-credentials .btn:hover {
-      background-color: #2d3540;
-    }
-    body.bs-dark .lockscreen-credentials .btn .text-muted {
-      color: #4fc3f7 !important;
-    }
-    body.bs-dark .lockscreen-logo a {
-      color: #4fc3f7 !important;
-    }
-  </style>
 </head>
-
-
-<div class="blakestream-banner">
-  <h1><b>Blake</b>stream<span style="opacity:0.7">-GaintB</span></h1>
-  <p>Custom firmware for Baikal BK-B &mdash; mining Blakecoin (BLAKE-256 R8)</p>
-</div>
-
-<body class="hold-transition lockscreen bs-dark">
+<body class="hold-transition lockscreen bs-login-page bs-dark">
 <script>window.BlakestreamTheme.init();</script>
+  <header class="blakestream-banner">
+    <h1><b>Blake</b>stream<span class="bs-banner-sub">-GaintB</span></h1>
+    <p>Custom firmware for Baikal BK-B &mdash; v2.4</p>
+    <button class="bs-theme-toggle bs-login-theme-btn" type="button"
+      aria-label="Toggle dark / light mode" data-tip="Toggle dark / light mode"
+      onclick="if(window.BlakestreamTheme){window.BlakestreamTheme.toggle();}else{document.body.classList.toggle('bs-dark');try{localStorage.setItem('bsTheme',document.body.classList.contains('bs-dark')?'dark':'light');}catch(e){}}">☾</button>
+  </header>
+
+  <main class="bs-login-main">
     <div class="lockscreen-wrapper">
       <div class="lockscreen-logo">
-        <span><b>Baikal</b>Miner</span>
+        <span><b>Baikal</b> BK-B Controller</span>
       </div>
 
-      <div class="lockscreen-item">
+      <div id="bsBootVerifyPanel" class="bs-login-boot-verify"<?php echo $bootChecking ? '' : ' style="display:none;"'; ?>>
+        <div class="bs-login-boot-head">
+          <span class="bs-spinner" aria-hidden="true"></span>
+          <span class="bs-login-boot-title">Verifying Bridge Firmware</span>
+          <span id="bsBootVerifyElapsed" class="bs-login-boot-elapsed"><?php echo ($bootElapsed !== null && $bootElapsed > 0) ? ($bootElapsed . 's') : ''; ?></span>
+        </div>
+        <p id="bsBootVerifySub" class="bs-login-boot-sub">
+          <span id="bsBootVerifySubLine1" class="bs-login-boot-sub-line"><?php echo htmlspecialchars($bootSubLine1, ENT_QUOTES, 'UTF-8'); ?></span>
+          <span id="bsBootVerifySubLine2" class="bs-login-boot-sub-line"><?php echo htmlspecialchars($bootSubLine2, ENT_QUOTES, 'UTF-8'); ?></span>
+        </p>
+        <p id="bsBootVerifyStage" class="bs-login-boot-stage" role="status" aria-live="polite" aria-atomic="true"><?php echo htmlspecialchars($bootStage, ENT_QUOTES, 'UTF-8'); ?></p>
+        <p class="bs-login-boot-note">This read-only check takes about 20 seconds.</p>
+        <p class="bs-login-boot-warning">Do not power off</p>
+      </div>
 
-        <form class="lockscreen-credentials" name="formLogin" id="formLogin" method="post">
-
-
-          <div class="input-group">
-             <input type="password" placeholder="Password" id="userPassword" name="userPassword"  class="form-control">
-            <div class="input-group-btn">
-              <button class="btn" id=loginbutton type="button" ><i class="fa fa-arrow-right text-muted"></i></button>
+      <div id="bsLoginFormWrap"<?php echo $bootChecking ? ' style="display:none;"' : ''; ?>>
+        <div class="lockscreen-item">
+          <form class="lockscreen-credentials" name="formLogin" id="formLogin" method="post" autocomplete="off">
+            <label class="sr-only" for="userPassword">Password</label>
+            <div class="input-group">
+              <input type="password" placeholder="Password" id="userPassword" name="userPassword"
+                     class="form-control" autocomplete="current-password" autofocus>
+              <div class="input-group-btn">
+                <button class="btn" id="loginbutton" type="button" aria-label="Sign in">
+                  <svg class="bs-login-arrow" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <line x1="3" y1="8" x2="13" y2="8"></line>
+                    <polyline points="8.5 3.5 13 8 8.5 12.5"></polyline>
+                  </svg>
+                </button>
+              </div>
             </div>
-          </div>
+          </form>
+        </div>
 
-
-        </form><!-- /.lockscreen credentials -->
-
-      </div><!-- /.lockscreen-item -->
-
+        <div id="bsLoginError" class="bs-login-error" role="alert" aria-live="assertive" style="display:none;"></div>
+      </div>
     </div>
+  </main>
 
-
-  <footer>
+  <footer class="bs-login-footer">
     <div class="container text-center">
-      <hr />
       <p>
-        <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.3</a>
+        <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.4</a>
         &middot; Based on Baikal&rsquo;s fork of <a href='http://www.lateralfactory.com/' target='_blank' rel='noopener noreferrer'>Lateral Factory</a>&rsquo;s <a href='http://www.lateralfactory.com/scripta/' target='_blank' rel='noopener noreferrer'>Scripta</a>
         &middot; GPLv3
       </p>
@@ -176,16 +107,186 @@ if ( isset($_SESSION['_logged_']) and ($_SESSION['_logged_'] === true) )  {
   <script src="js/blakestream-alertify-safe.js?v=20261024-text-only"></script>
   <script src="js/jquery.min.js"></script>
   <script src="js/network-login.js?v=20260929-network-compact"></script>
-  <script src="js/highcharts.js"></script>
   <script src="js/bootstrap.min.js"></script>
   <script>
       $(document).ready(function() {
-		$('#formLogin').on('submit', function(e) {
+		var $form = $('#formLogin');
+		var $pass = $('#userPassword');
+		var $btn = $('#loginbutton');
+		var $err = $('#bsLoginError');
+		var $bootPanel = $('#bsBootVerifyPanel');
+		var $bootSubLine1 = $('#bsBootVerifySubLine1');
+		var $bootSubLine2 = $('#bsBootVerifySubLine2');
+		var $bootStage = $('#bsBootVerifyStage');
+		var $bootElapsed = $('#bsBootVerifyElapsed');
+		var $loginWrap = $('#bsLoginFormWrap');
+		var loginTarget = <?php echo json_encode($loginTarget); ?>;
+		var alreadyLogged = <?php echo $alreadyLogged ? 'true' : 'false'; ?>;
+		var bootChecking = <?php echo $bootChecking ? 'true' : 'false'; ?>;
+		function monotonicNowMs() {
+			if (window.performance && typeof window.performance.now === 'function') {
+				return window.performance.now();
+			}
+			return Date.now ? Date.now() : (new Date().getTime());
+		}
+
+		var bootPollTimer = null;
+		var bootFailCount = 0;
+		var bootWatchStart = monotonicNowMs();
+		var lastBootSub1 = $bootSubLine1.text();
+		var lastBootStage = $bootStage.text();
+		var busy = false;
+
+		function showError(msg) {
+			$err.text(msg).show();
+		}
+
+		function clearError() {
+			$err.hide().text('');
+		}
+
+		function bootSubLine1ForReason(reason) {
+			return (reason === 'hardware_swap')
+				? 'New miner hardware detected'
+				: 'First-boot check';
+		}
+
+		function finishBootCheck(timedOut) {
+			if (bootPollTimer) {
+				clearTimeout(bootPollTimer);
+				bootPollTimer = null;
+			}
+			bootChecking = false;
+			if (alreadyLogged) {
+				bsNetworkLoginRedirect(loginTarget);
+				return;
+			}
+			$bootPanel.hide();
+			$loginWrap.show();
+			if (timedOut) {
+				showError("Bridge check status could not be confirmed. You may try signing in; sign-in will stay paused if the check is still active.");
+			} else {
+				clearError();
+			}
+			$pass.focus();
+		}
+
+		function pollBootStatus() {
+			if (!bootChecking) return;
+			if ((monotonicNowMs() - bootWatchStart) > 185000) {
+				finishBootCheck(true);
+				return;
+			}
+			$.ajax({
+				type: "GET",
+				url: "f_boot_status.php",
+				dataType: "json",
+				cache: false,
+				timeout: 5000,
+				success: function(data) {
+					bootFailCount = 0;
+					if (!data || !data.checking) {
+						finishBootCheck(false);
+						return;
+					}
+					var nextSub1 = bootSubLine1ForReason(data.reason);
+					if (nextSub1 !== lastBootSub1) {
+						lastBootSub1 = nextSub1;
+						$bootSubLine1.text(nextSub1);
+					}
+					var nextStage = data.stage || 'Checking bridge chip firmware...';
+					if (nextStage !== lastBootStage) {
+						lastBootStage = nextStage;
+						$bootStage.text(nextStage);
+					}
+					if (data.elapsed === null || data.elapsed === undefined || data.elapsed === '') {
+						$bootElapsed.text('');
+					} else {
+						var sec = parseInt(data.elapsed, 10);
+						$bootElapsed.text((sec >= 0 && !isNaN(sec)) ? (sec + 's') : '');
+					}
+					bootPollTimer = setTimeout(pollBootStatus, 1000);
+				},
+				error: function() {
+					bootFailCount += 1;
+					if (bootFailCount >= 6) {
+						finishBootCheck(true);
+						return;
+					}
+					bootPollTimer = setTimeout(pollBootStatus, 1500);
+				}
+			});
+		}
+
+		function startBootCheckWatch(immediate) {
+			bootChecking = true;
+			bootFailCount = 0;
+			bootWatchStart = monotonicNowMs();
+			clearError();
+			$loginWrap.hide();
+			$bootPanel.show();
+			if (bootPollTimer) {
+				clearTimeout(bootPollTimer);
+				bootPollTimer = null;
+			}
+			if (immediate) {
+				pollBootStatus();
+			} else {
+				bootPollTimer = setTimeout(pollBootStatus, 1000);
+			}
+		}
+
+		function submitLogin() {
+			if (busy || bootChecking) return;
+			busy = true;
+			clearError();
+			$btn.prop('disabled', true);
+			var sData = $form.serialize();
+			$.ajax({
+				type: "POST",
+				url: "f_login.php",
+				data: sData,
+				timeout: 15000,
+				success: function(returnMessage) {
+					if (returnMessage == 1) {
+						bsNetworkLoginRedirect(loginTarget);
+					} else {
+						busy = false;
+						$btn.prop('disabled', false);
+						showError("Incorrect password");
+						$pass.focus().select();
+					}
+				},
+				error: function(xhr, status) {
+					busy = false;
+					$btn.prop('disabled', false);
+					if (xhr && xhr.status === 503 && xhr.getResponseHeader && xhr.getResponseHeader('X-BKB-Boot-Check') === '1') {
+						startBootCheckWatch(true);
+						return;
+					}
+					if (xhr && xhr.status === 429) {
+						var retry = parseInt(xhr.getResponseHeader && xhr.getResponseHeader('Retry-After'), 10);
+						showError((retry > 0)
+							? ("Too many failed attempts. Try again in " + retry + "s.")
+							: "Too many failed attempts. Please wait and try again.");
+					} else if (status === 'timeout') {
+						showError("Login request timed out. Please try again.");
+					} else {
+						showError("Unable to reach controller. Please try again.");
+					}
+					$pass.focus();
+				}
+			});
+		}
+
+		$form.on('submit', function(e) {
 			e.preventDefault();
 			return false;
 		});
 
-		$('#userPassword').on('keydown', function(e) {
+		$pass.on('input', clearError);
+
+		$pass.on('keydown', function(e) {
 			if (e.which == 13) {
 				e.preventDefault();
 				e.stopPropagation();
@@ -193,27 +294,14 @@ if ( isset($_SESSION['_logged_']) and ($_SESSION['_logged_'] === true) )  {
 			}
 		});
 
-		$('#loginbutton').click(function(e){
+		$btn.on('click', function(e) {
 			e.preventDefault();
-
-			var sData = $("#formLogin").serialize();
-			$.ajax({
-				type: "POST",
-				url: "f_login.php",
-				data: sData,
-				success: function(returnMessage) {
-					if (returnMessage == 1)
-						bsNetworkLoginRedirect(<?php echo json_encode($loginTarget); ?>);
-					else
-						alert("Incorrect password");
-
-				},
-				error: function(returnMessage) {
-					alert("Error");
-					window.location = "login.php";
-				}
-			});
+			submitLogin();
 		});
+
+		if (bootChecking) {
+			startBootCheckWatch(false);
+		}
 	});
   </script>
 </body>

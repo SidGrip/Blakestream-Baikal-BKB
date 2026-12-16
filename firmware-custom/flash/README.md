@@ -1,6 +1,6 @@
 # BK-B STM32 Bridge Flash And Rollback
 
-These are hardware-operation tools, not QA tests. Use a matching V1 host
+These are hardware-operation tools, not QA tests. Use a matching V1/V2 host
 deployment and stable power. **Backup, verify, and CLI dry-run operations
 also pause mining and reset the bridge into ROM DFU**, even when they do not
 write application flash. Do not run them during a measurement window.
@@ -47,7 +47,10 @@ files are private operational data, not release files.
 | Image | Repository-relative path | MD5 |
 | --- | --- | --- |
 | V1 | `firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin` | `18babe0c4c67d9146e230f9dc423f2f2` |
+| V2 | `firmware-custom/build/bkb-stm32f407-flash-clockmod-v2.bin` | `f3970aba479665c8677b75135eb2698b` |
 | Stock | `overlay/opt/scripta/firmware/stock.bin` | `d5f844be2952fd713717a71a67e2be61` |
+
+*(Local `v2-dev` builds via `firmware-custom/build.sh v2-dev` are gitignored and not included in the shipped SD image.)*
 
 The V1 release name does not change the image bytes. Verify the local hash
 before transfer and the chip readback after a real write. An image hash or

@@ -131,10 +131,26 @@ temp_dir = tempfile.TemporaryDirectory(prefix="bkb-exp-clock-index-")
 temp = temp_dir.name
 identity_path = temp + "/identity.json"
 clocks_path = temp + "/scripta.conf"
+v1_marker = temp + "/BRIDGE_GLOBAL_V1_READY"
+v2_marker = temp + "/BRIDGE_MULTI_ALGO_V2_READY"
+RUNTIME.BRIDGE_GLOBAL_V1_READY = v1_marker
+RUNTIME.BRIDGE_MULTI_ALGO_V2_READY = v2_marker
 with open(identity_path, "w") as handle:
     handle.write('{"identity":"CUSTOM V1","chip_md5":"0E8467EDDABF589AD94549A8D572C759"}')
 with open(clocks_path, "w") as handle:
     handle.write('{"userAdjustableClocks": true}')
+# Forged web-writable identity WITHOUT root-owned capability marker must fail closed.
+forged = option_dict(**{
+    "baikal-experimental-clock-index": "true",
+    "baikal-board-clock-index": "8:30:32",
+})
+check(RUNTIME.firmware_supports_clock_index((identity_path,)), False,
+      "forged identity without root marker rejected for clocks")
+check(RUNTIME.apply_experimental_clock_index(
+    forged, "individual", identity_paths=(identity_path,), scripta_conf=clocks_path),
+    "omitted", "forged identity without root marker omits experimental clocks")
+with open(v1_marker, "w") as handle:
+    handle.write("bridge_firmware=CUSTOM V1\nchip_md5=0e8467eddabf589ad94549a8d572c759\n")
 enabled = option_dict(**{
     "baikal-experimental-clock-index": "true",
     "baikal-board-clock-index": "8:30:32",
@@ -151,16 +167,77 @@ check(RUNTIME.firmware_supports_clock_index((newer_identity, identity_path)), Fa
       "current stock record overrides stale custom fallback")
 check(RUNTIME.firmware_supports_clock_index((temp + "/missing", identity_path)), True,
       "missing current record permits SD fallback")
+# Symlinked web-writable identity or scripta.conf must fail closed.
+symlink_identity = temp + "/symlink-identity.json"
+os.symlink(identity_path, symlink_identity)
+check(RUNTIME.firmware_supports_clock_index((symlink_identity,)), False,
+      "symlinked identity fails closed")
+symlink_conf = temp + "/symlink-scripta.conf"
+os.symlink(clocks_path, symlink_conf)
+check(RUNTIME.adjustable_clocks_enabled(symlink_conf), False,
+      "symlinked scripta.conf fails closed")
+# FIFO at web-writable identity or scripta.conf must fail closed immediately without blocking.
+fifo_identity = temp + "/fifo-identity.json"
+os.mkfifo(fifo_identity)
+check(RUNTIME.firmware_supports_clock_index((fifo_identity,)), False,
+      "FIFO identity fails closed without blocking")
+fifo_conf = temp + "/fifo-scripta.conf"
+os.mkfifo(fifo_conf)
+check(RUNTIME.adjustable_clocks_enabled(fifo_conf), False,
+      "FIFO scripta.conf fails closed without blocking")
+# General load_json() in build-miner-runtime.py and loaders in apply-board-assignments.py
+# must also reject FIFOs immediately without blocking.
+fifo_pools = temp + "/fifo-pools.json"
+os.mkfifo(fifo_pools)
+try:
+    RUNTIME.load_json(fifo_pools, default={})
+except (IOError, OSError):
+    pass
+else:
+    raise AssertionError("load_json accepted a FIFO instead of failing closed")
+
+APPLIER_PATH = os.path.join(ROOT, 'overlay/opt/scripta/bin/apply-board-assignments.py')
+try:
+    ASPEC = importlib.util.spec_from_file_location('apply_board_assignments', APPLIER_PATH)
+    APPLIER = importlib.util.module_from_spec(ASPEC)
+    ASPEC.loader.exec_module(APPLIER)
+except Exception:
+    import imp
+    APPLIER = imp.load_source('apply_board_assignments', APPLIER_PATH)
+check(APPLIER.load_assignments(fifo_pools), APPLIER.DEFAULT_ASSIGNMENTS,
+      "apply-board-assignments load_assignments rejects FIFO without blocking")
+check(APPLIER.load_temp_state(fifo_pools), None,
+      "apply-board-assignments load_temp_state rejects FIFO without blocking")
+check(APPLIER.load_poolmap(fifo_pools), None,
+      "apply-board-assignments load_poolmap rejects FIFO without blocking")
 
 for label, digest, expected in (
         ('CUSTOM V1', RUNTIME.BKB_V1_CHIP_MD5, True),
         ('CUSTOM V1', RUNTIME.BKB_DEV_CHIP_MD5, True),
+        ('CUSTOM V2', RUNTIME.BKB_V2_CHIP_MD5, True),
+        ('CUSTOM V2', RUNTIME.BKB_V2_DEV_CHIP_MD5, True),
         ('CUSTOM V2', RUNTIME.BKB_V1_CHIP_MD5, False),
+        ('CUSTOM V1', RUNTIME.BKB_V2_CHIP_MD5, False),
         ('CUSTOM V1', 'f' * 32, False)):
+    with open(v1_marker, 'w') as handle:
+        handle.write('bridge_firmware=%s\nchip_md5=%s\n' % (label, digest))
+    if label == 'CUSTOM V2':
+        with open(v2_marker, 'w') as handle:
+            handle.write('bridge_firmware=%s\nchip_md5=%s\n' % (label, digest))
+    elif os.path.exists(v2_marker):
+        os.unlink(v2_marker)
     with open(newer_identity, 'w') as handle:
         json.dump({'identity': label, 'chip_md5': digest}, handle)
     check(RUNTIME.firmware_supports_clock_index((newer_identity, identity_path)), expected,
-          'strict identity and authoritative current record')
+          'strict identity and authoritative root marker')
+    expected_mixed = (label == 'CUSTOM V2' and digest in (RUNTIME.BKB_V2_CHIP_MD5, RUNTIME.BKB_V2_DEV_CHIP_MD5))
+    check(RUNTIME.firmware_supports_mixed_algorithms((newer_identity, identity_path)), expected_mixed,
+          'mixed algo strictly gated to paired V2 / V2-dev root marker')
+# Restore V1 marker matching identity_path for subsequent clock-scope checks.
+with open(v1_marker, "w") as handle:
+    handle.write("bridge_firmware=CUSTOM V1\nchip_md5=0e8467eddabf589ad94549a8d572c759\n")
+if os.path.exists(v2_marker):
+    os.unlink(v2_marker)
 
 with open(clocks_path, "w") as handle:
     handle.write('{"userAdjustableClocks": "true"}')

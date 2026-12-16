@@ -3,6 +3,9 @@ define('BKB_MINER_OPTION_POLICY', __DIR__ . '/../overlay/opt/scripta/policy/mine
 define('BKB_SETTINGS_LIB_ONLY', true);
 require __DIR__ . '/../overlay/var/www/f_settings.php';
 $source = file_get_contents(__DIR__ . '/../overlay/var/www/f_blakestream.php');
+$wstart = strpos($source, 'function bk_write_bytes_atomic(');
+$wend = strpos($source, 'function write_json_files(', $wstart);
+eval(substr($source, $wstart, $wend - $wstart));
 $start = strpos($source, 'function bk_persist_manual_fan(');
 $end = strpos($source, 'function clock_sample_profile(', $start);
 eval(substr($source, $start, $end - $start));

@@ -10,7 +10,7 @@ function bs_miner_option_policy_path() {
 }
 
 function bs_miner_option_policy() {
-  $raw = @file_get_contents(bs_miner_option_policy_path());
+  $raw = bs_read_regular_file_bounded(bs_miner_option_policy_path());
   $policy = is_string($raw) ? json_decode($raw, true) : null;
   if (!is_array($policy) || !isset($policy['version']) || $policy['version'] !== 1 ||
       !isset($policy['allowed_keys']) || !is_array($policy['allowed_keys']) ||
@@ -119,7 +119,9 @@ if (!defined('BKB_SETTINGS_LIB_ONLY')) {
 bs_secure_session_start();
 
 if ( !isset($_SESSION['_logged_']) || $_SESSION['_logged_'] !== true ) {
-	echo json_encode(false);
+	header('Content-type: application/json');
+	http_response_code(401);
+	echo json_encode(array('ok' => false, 'error' => 'not logged in'));
 	die();
 }
 
@@ -167,14 +169,100 @@ if ($settingsMode === 'read' && json_decode($settingsPayload, true) !== 'load') 
   exit;
 }
 
-function write_config_file($path, $contents, $mode = 0664) {
+$settingsLock = null;
+$runtimeLockDir = '/run/blakestream';
+if ($settingsMode === 'mutation' && in_array($settingsAction, array('settings', 'pools', 'options', 'timezone'), true)) {
+  if (!is_dir($runtimeLockDir)) @mkdir($runtimeLockDir, 0775, true);
+  $settingsLockPath = $runtimeLockDir . '/pool-settings.lock';
+  $settingsLock = false;
+  $slSt = @lstat($settingsLockPath);
+  $slSafe = is_array($slSt)
+    ? (($slSt['mode'] & 0170000) === 0100000 && $slSt['nlink'] === 1)
+    : (!is_link($settingsLockPath) && !file_exists($settingsLockPath));
+  if ($slSafe) {
+    $oldUmask = umask(0117);
+    $settingsLock = @fopen($settingsLockPath, 'c+b');
+    umask($oldUmask);
+    if ($settingsLock !== false) {
+      $slFst = @fstat($settingsLock);
+      $slSt2 = @lstat($settingsLockPath);
+      if (!is_array($slFst) || ($slFst['mode'] & 0170000) !== 0100000 || $slFst['nlink'] !== 1 ||
+          !is_array($slSt2) || ($slSt2['mode'] & 0170000) !== 0100000 ||
+          $slSt2['dev'] !== $slFst['dev'] || $slSt2['ino'] !== $slFst['ino']) {
+        @fclose($settingsLock);
+        $settingsLock = false;
+      } elseif (($slFst['mode'] & 0777) !== 0660) {
+        @chmod($settingsLockPath, 0660);
+      }
+    }
+  }
+  if ($settingsLock === false || !flock($settingsLock, LOCK_EX | LOCK_NB)) {
+    if (is_resource($settingsLock)) @fclose($settingsLock);
+    http_response_code(503);
+    echo json_encode(array(
+      'ok' => false,
+      'error' => 'Settings are busy. Try again shortly.',
+      'info' => array(array('type' => 'error', 'text' => 'Settings are busy. Try again shortly.')),
+    ));
+    exit;
+  }
+  if (function_exists('bs_firmware_job_active') && bs_firmware_job_active()) {
+    flock($settingsLock, LOCK_UN);
+    fclose($settingsLock);
+    http_response_code(503);
+    echo json_encode(array(
+      'ok' => false,
+      'error' => 'A firmware operation is in progress. Wait for it to finish before changing settings.',
+      'info' => array(array('type' => 'error', 'text' => 'A firmware operation is in progress. Wait for it to finish before changing settings.')),
+    ));
+    exit;
+  }
+}
+
+function write_config_file($path, $contents, $mode = 0664, $require_dir_sync = true) {
+  $GLOBALS['bs_last_write_published'] = false;
+  if (!is_string($contents)) return false;
   $dir = dirname($path);
   if (!is_dir($dir) || !is_writable($dir)) return false;
-  $tmp = @tempnam($dir, basename($path) . '.tmp.');
-  if ($tmp === false) return false;
-  if (@file_put_contents($tmp, $contents) === false) {
+  $rand = function_exists('random_bytes')
+    ? bin2hex(random_bytes(8))
+    : bin2hex(openssl_random_pseudo_bytes(8));
+  $tmp = $dir . '/.' . basename($path) . '.tmp.' . getmypid() . '.' . $rand;
+  $fp = @fopen($tmp, 'xb');
+  if ($fp === false) return false;
+  $len = strlen($contents);
+  $written = 0;
+  while ($written < $len) {
+    $n = @fwrite($fp, substr($contents, $written));
+    if ($n === false || $n === 0) {
+      @fclose($fp);
+      @unlink($tmp);
+      return false;
+    }
+    $written += $n;
+  }
+  if (@fflush($fp) === false) {
+    @fclose($fp);
     @unlink($tmp);
     return false;
+  }
+  if (function_exists('fsync') && @fsync($fp) === false) {
+    @fclose($fp);
+    @unlink($tmp);
+    return false;
+  }
+  if (@fclose($fp) === false) {
+    @unlink($tmp);
+    return false;
+  }
+  if (!function_exists('fsync') && is_executable('/bin/sync')) {
+    $sync_out = array();
+    $sync_rc = 1;
+    @exec('/bin/sync ' . escapeshellarg($tmp) . ' 2>/dev/null', $sync_out, $sync_rc);
+    if ($sync_rc !== 0) {
+      @unlink($tmp);
+      return false;
+    }
   }
   @chmod($tmp, $mode);
   if (!@rename($tmp, $path)) {
@@ -182,6 +270,26 @@ function write_config_file($path, $contents, $mode = 0664) {
     return false;
   }
   @chmod($path, $mode);
+  $GLOBALS['bs_last_write_published'] = true;
+  $dir_synced = true;
+  if (function_exists('fsync')) {
+    $dfd = @fopen($dir, 'r');
+    if ($dfd === false) {
+      $dir_synced = false;
+    } else {
+      if (@fsync($dfd) === false) $dir_synced = false;
+      if (@fclose($dfd) === false) $dir_synced = false;
+    }
+  } elseif (is_executable('/bin/sync')) {
+    $dir_out = array();
+    $dir_rc = 1;
+    @exec('/bin/sync ' . escapeshellarg($dir) . ' 2>/dev/null', $dir_out, $dir_rc);
+    if ($dir_rc !== 0) $dir_synced = false;
+  }
+  if (!$dir_synced) {
+    error_log('blakestream: directory sync failed after rename for ' . $path);
+    if ($require_dir_sync) return false;
+  }
   return true;
 }
 
@@ -198,6 +306,7 @@ function trigger_miner_restart($launcher) {
 }
 
 function add_miner_restart_info(&$r, $started) {
+  $r['restarted'] = (bool)$started;
   if ($started) {
     $r['info'][]=array('type' => 'info', 'text' => 'Miner: restart triggered');
   } else {
@@ -221,11 +330,27 @@ if ($settingsAction === 'pass') {
 // Manage settings
 elseif ($settingsAction === 'settings') {
   $newdata   = json_decode($settingsPayload, true);
-  $r['data'] = json_decode(@file_get_contents($configScripta), true);
-  if (!is_array($r['data'])) $r['data'] = array();
+  $scriptaSt = @lstat($configScripta);
+  $scriptaRaw = is_array($scriptaSt) ? bs_read_regular_file_bounded($configScripta) : false;
+  $scriptaValidObj = (is_string($scriptaRaw) && is_object(@json_decode($scriptaRaw, false)));
+  $scriptaDecoded = $scriptaValidObj ? @json_decode($scriptaRaw, true) : null;
+  $scriptaAbsent = ($scriptaSt === false && bs_path_definitely_absent($configScripta));
+  $r['data'] = is_array($scriptaDecoded) ? $scriptaDecoded : array();
 
   // Sync current with new settings
   if(!empty($newdata)&&is_array($newdata)){
+    if (!isset($scriptaAbsent)) {
+      $scriptaSt = @lstat($configScripta);
+      $scriptaRaw = is_array($scriptaSt) ? bs_read_regular_file_bounded($configScripta) : false;
+      $scriptaValidObj = (is_string($scriptaRaw) && is_object(@json_decode($scriptaRaw, false)));
+      $scriptaDecoded = $scriptaValidObj ? @json_decode($scriptaRaw, true) : null;
+      $scriptaAbsent = ($scriptaSt === false && bs_path_definitely_absent($configScripta));
+    }
+    if (!$scriptaAbsent && !is_array($scriptaDecoded)) {
+      http_response_code(500);
+      $r['settingsSaved'] = false;
+      $r['info'][] = array('type' => 'error', 'text' => 'Existing settings file could not be safely read; refusing to overwrite');
+    } else {
     $oldSettings = $r['data'];
     foreach ($newdata as $key => $value) {
       $r['data'][$key]=$value;
@@ -236,21 +361,42 @@ elseif ($settingsAction === 'settings') {
       $r['data']['userTimezone'] = $savedTz;
     }
     $r['data'] = bs_fan_request_settings($oldSettings, bs_normalize_fan_settings($r['data']));
-    $savedLogTarget = isset($oldSettings['userDevLogTarget']) && is_string($oldSettings['userDevLogTarget'])
-      ? strtoupper($oldSettings['userDevLogTarget']) : '';
-    $logTarget = isset($r['data']['userDevLogTarget']) && is_string($r['data']['userDevLogTarget'])
-      ? strtoupper($r['data']['userDevLogTarget']) : 'RAM';
-    // Log destinations are changed through storage_set_target, not stale Settings drafts.
-    if (in_array($savedLogTarget, array('SD', 'RAM'), true)) $logTarget = $savedLogTarget;
-    $r['data']['userDevLogTarget'] = in_array($logTarget, array('SD', 'RAM'), true) ? $logTarget : 'RAM';
+    // Log and history destinations are owned by Dev Tools -> Storage (storage_set_target),
+    // not ordinary Settings saves. Preserve every valid persisted destination from $oldSettings
+    // and strictly clamp absent/invalid keys to RAM / false so malformed persisted values
+    // (such as "false", 2, or arrays) or client POSTs can never enable SD persistence.
+    foreach (array('userDevLogTarget', 'userNetworkLogTarget', 'userSystemLogTarget',
+                   'userCoolingLogTarget', 'userWebErrorLogTarget', 'userChartsSaveTo') as $storageEnumKey) {
+      $savedTarget = (isset($oldSettings[$storageEnumKey]) && is_string($oldSettings[$storageEnumKey]))
+        ? strtoupper($oldSettings[$storageEnumKey]) : '';
+      $r['data'][$storageEnumKey] = in_array($savedTarget, array('SD', 'RAM'), true) ? $savedTarget : 'RAM';
+    }
+    foreach (array('userPersistPoolHistory', 'userPersistFailoverHistory', 'userPersistClockHistory') as $storageBoolKey) {
+      $savedBool = (array_key_exists($storageBoolKey, $oldSettings) && is_bool($oldSettings[$storageBoolKey]))
+        ? $oldSettings[$storageBoolKey] : false;
+      $r['data'][$storageBoolKey] = $savedBool;
+    }
 	    if (!empty($r['data']['userAdjustableClocks']) && !firmware_custom_active()) {
 	      $r['data']['userAdjustableClocks'] = false;
 	      $r['info'][]=array('type' => 'warning', 'text' => 'Adjustable Clocks not enabled; bridge firmware is stock or unknown');
 	    }
+	    $scriptaExisted = !$scriptaAbsent;
+	    $scriptaSnap = $scriptaExisted ? $scriptaRaw : null;
+	    $GLOBALS['bs_last_write_published'] = false;
 	    if (!write_config_file($configScripta, json_encode($r['data'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
+	      $errText = 'Configuration save failed: ' . $configScripta;
+	      if (!empty($GLOBALS['bs_last_write_published'])) {
+	        $rbOk = ($scriptaExisted && is_string($scriptaSnap))
+	          ? write_config_file($configScripta, $scriptaSnap, 0664, false)
+	          : (!$scriptaExisted ? @unlink($configScripta) : false);
+	        if (!$rbOk) {
+	          $r['rollback_failed'] = true;
+	          $errText .= ' (rollback of ' . $configScripta . ' also failed)';
+	        }
+	      }
 	      $r['data'] = $oldSettings;
 	      $r['settingsSaved'] = false;
-	      $r['info'][]=array('type' => 'error', 'text' => 'Configuration save failed: ' . $configScripta);
+	      $r['info'][]=array('type' => 'error', 'text' => $errText);
 	    } else {
       $r['settingsSaved'] = true;
       $r['info'][]=array('type' => 'success', 'text' => 'Configuration saved');
@@ -259,16 +405,29 @@ elseif ($settingsAction === 'settings') {
         $r['fanRequest'] = $r['data']['userAutoFanRevision'];
       }
       if (empty($r['data']['userAdjustableClocks'])) {
+        $GLOBALS['bs_clamp_error'] = null;
+        $GLOBALS['bs_clamp_rollback_failed'] = false;
         $clockClamped = clampBaikalClockToStock();
-        if ($clockClamped) {
+        if (!empty($GLOBALS['bs_clamp_error'])) {
+          if (!empty($GLOBALS['bs_clamp_rollback_failed'])) {
+            $r['rollback_failed'] = true;
+          }
+          $r['info'][]=array('type' => 'error', 'text' => $GLOBALS['bs_clamp_error']);
+        } elseif ($clockClamped) {
           if (!minerConfigGenerate()) {
-            $r['info'][]=array('type' => 'error', 'text' => 'Miner configuration was not rewritten');
+            $errText = 'Miner configuration was not rewritten';
+            if (!empty($GLOBALS['bs_miner_conf_rollback_failed'])) {
+              $r['rollback_failed'] = true;
+              $errText .= ' (rollback of ' . $configMiner . ' also failed)';
+            }
+            $r['info'][]=array('type' => 'error', 'text' => $errText);
           } else {
             $r['info'][]=array('type' => 'info', 'text' => 'Adjustable Clocks disabled; requested clock set to 400 MHz');
             add_miner_restart_info($r, trigger_miner_restart($minerRestart));
           }
         }
       }
+    }
     }
   }
   // Load current settings
@@ -285,7 +444,11 @@ elseif ($settingsAction === 'settings') {
 elseif ($settingsAction === 'pools') {
   $newdata   = json_decode($settingsPayload, true);
 
-  $r['data'] = json_decode(@file_get_contents($configPools), true);
+  $poolsSt = @lstat($configPools);
+  $poolsRaw = is_array($poolsSt) ? bs_read_regular_file_bounded($configPools) : false;
+  $poolsAbsent = ($poolsSt === false && bs_path_definitely_absent($configPools));
+  $r['data'] = is_string($poolsRaw) ? @json_decode($poolsRaw, true) : null;
+  $poolsReadFailed = (!$poolsAbsent && !is_array($r['data']));
   if (is_array($r['data'])) {
     foreach ($r['data'] as $id => $p)
     {
@@ -301,6 +464,11 @@ elseif ($settingsAction === 'pools') {
     $r['data'] = array();
   }
   $m=0;
+  if (is_array($newdata) && $poolsReadFailed) {
+    http_response_code(500);
+    $r['info'][]=array('type' => 'error', 'text' => 'Existing pool configuration could not be safely read; refusing to overwrite');
+    $newdata = null;
+  }
   if (is_array($newdata)) {
     foreach ($newdata as $id => $p)
     {
@@ -330,14 +498,43 @@ elseif ($settingsAction === 'pools') {
       }
     }
 
+    $poolsExisted = !$poolsAbsent;
+    $poolsSnap = $poolsExisted ? $poolsRaw : null;
+    $GLOBALS['bs_last_write_published'] = false;
     if (!write_config_file($configPools, json_encode($savedata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
-      $r['info'][]=array('type' => 'error', 'text' => 'Pools config save failed: ' . $configPools);
+      $errText = 'Pools config save failed: ' . $configPools;
+      if (!empty($GLOBALS['bs_last_write_published'])) {
+        $rbOk = ($poolsExisted && is_string($poolsSnap))
+          ? write_config_file($configPools, $poolsSnap, 0664, false)
+          : (!$poolsExisted ? @unlink($configPools) : false);
+        if (!$rbOk) {
+          $r['rollback_failed'] = true;
+          $errText .= ' (rollback of ' . $configPools . ' also failed)';
+        }
+      }
+      $r['info'][]=array('type' => 'error', 'text' => $errText);
     } else {
-      minerConfigGenerate();
-      $r['data']=$newdata;
+      if (!minerConfigGenerate()) {
+        $failedRollbacks = array();
+        if (!empty($GLOBALS['bs_miner_conf_rollback_failed'])) {
+          $failedRollbacks[] = $configMiner;
+        }
+        $poolsRbOk = ($poolsExisted && is_string($poolsSnap))
+          ? write_config_file($configPools, $poolsSnap, 0664, false)
+          : (!$poolsExisted ? @unlink($configPools) : false);
+        if (!$poolsRbOk) $failedRollbacks[] = $configPools;
+        $errText = 'Miner configuration was not rewritten';
+        if (!empty($failedRollbacks)) {
+          $r['rollback_failed'] = true;
+          $errText .= ' (rollback of ' . implode(', ', $failedRollbacks) . ' also failed)';
+        }
+        $r['info'][]=array('type' => 'error', 'text' => $errText);
+      } else {
+        $r['data']=$newdata;
 
-      $r['info'][]=array('type' => 'success', 'text' => 'Pools config saved');
-      add_miner_restart_info($r, trigger_miner_restart($minerRestart));
+        $r['info'][]=array('type' => 'success', 'text' => 'Pools config saved');
+        add_miner_restart_info($r, trigger_miner_restart($minerRestart));
+      }
     }
   }
   // Load current settings
@@ -354,7 +551,18 @@ elseif ($settingsAction === 'pools') {
 // Manage miner.conf
 elseif ($settingsAction === 'options') {
   $newdata   = json_decode($settingsPayload, true);
-  $r['data'] = ensureBaikalOptions(json_decode(@file_get_contents($configOptns), true));
+  $optnsSt = @lstat($configOptns);
+  $optnsRaw = is_array($optnsSt) ? bs_read_regular_file_bounded($configOptns) : false;
+  $optnsAbsent = ($optnsSt === false && bs_path_definitely_absent($configOptns));
+  $optnsDecoded = is_string($optnsRaw) ? @json_decode($optnsRaw, true) : null;
+  $optnsReadFailed = (!$optnsAbsent && !is_string($optnsRaw));
+  $r['data'] = ensureBaikalOptions(is_array($optnsDecoded) ? $optnsDecoded : null);
+
+  if (is_array($newdata) && $optnsReadFailed) {
+    http_response_code(500);
+    $r['info'][]=array('type' => 'error', 'text' => 'Existing miner options could not be safely read; refusing to overwrite');
+    $newdata = null;
+  }
 
   // Overwrite current with new config
   if(!empty($newdata)&&is_array($newdata)){
@@ -363,6 +571,9 @@ elseif ($settingsAction === 'options') {
     $experimentalError = ($boardClockError === null) ? baikalExperimentalClockError($newdata) : null;
     $experimentalPolicyError = ($boardClockError === null && $experimentalError === null)
       ? baikalExperimentalPolicyError($newdata) : null;
+    $assignmentError = ($optionSecurityError === null && $boardClockError === null &&
+      $experimentalError === null && $experimentalPolicyError === null)
+      ? bs_settings_raw_assignment_error($configFolder) : null;
     if ($optionSecurityError !== null) {
       $r['info'][]=array('type' => 'error', 'text' => $optionSecurityError);
     } elseif ($boardClockError !== null) {
@@ -371,19 +582,128 @@ elseif ($settingsAction === 'options') {
       $r['info'][]=array('type' => 'error', 'text' => $experimentalError);
     } elseif ($experimentalPolicyError !== null) {
       $r['info'][]=array('type' => 'error', 'text' => $experimentalPolicyError);
+    } elseif ($assignmentError !== null) {
+      http_response_code(409);
+      $r['code'] = $assignmentError['code'];
+      $r['info'][]=array('type' => 'error', 'text' => $assignmentError['error']);
     } else {
       $newdata = baikalNormalizeExperimentalOptions(ensureBaikalOptions($newdata));
     }
-    if ($optionSecurityError === null && $boardClockError === null && $experimentalError === null && $experimentalPolicyError === null &&
-        !write_config_file($configOptns, json_encode($newdata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
-      $r['info'][]=array('type' => 'error', 'text' => 'Miner options save failed: ' . $configOptns);
-    } elseif ($optionSecurityError === null && $boardClockError === null && $experimentalError === null && $experimentalPolicyError === null) {
-      if (!minerConfigGenerate()) {
-        $r['info'][]=array('type' => 'error', 'text' => 'Miner configuration was not rewritten');
+    if ($optionSecurityError === null && $boardClockError === null && $experimentalError === null && $experimentalPolicyError === null && $assignmentError === null) {
+      $oldOptions = $r['data'];
+      $optnsExisted = !$optnsAbsent;
+      $optnsSnap = $optnsExisted ? $optnsRaw : null;
+      $clockRulesPath = $configFolder . 'clock-rules.json';
+      $rulesSt = @lstat($clockRulesPath);
+      $rulesAbsent = ($rulesSt === false && bs_path_definitely_absent($clockRulesPath));
+      $rulesExisted = !$rulesAbsent;
+      $rulesSnap = ($rulesExisted && is_array($rulesSt)) ? bs_read_regular_file_bounded($clockRulesPath) : null;
+      if (($optnsExisted && !is_string($optnsSnap)) || ($rulesExisted && !is_string($rulesSnap))) {
+        $r['info'][]=array('type' => 'error', 'text' => 'Miner options snapshot failed: ' . $configOptns);
       } else {
-        $r['data']=$newdata;
-        $r['info'][]=array('type' => 'success', 'text' => 'Miner options saved');
-        add_miner_restart_info($r, trigger_miner_restart($minerRestart));
+        $encodedOpts = json_encode($newdata, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+        $GLOBALS['bs_last_write_published'] = false;
+        if (!is_string($encodedOpts) || !write_config_file($configOptns, $encodedOpts)) {
+          $errText = 'Miner options save failed: ' . $configOptns;
+          if (!empty($GLOBALS['bs_last_write_published'])) {
+            $optRbOk = $optnsExisted ? write_config_file($configOptns, $optnsSnap, 0664, false) : @unlink($configOptns);
+            if (!$optRbOk) {
+              $r['rollback_failed'] = true;
+              $errText .= ' (rollback of ' . $configOptns . ' also failed)';
+            }
+          }
+          $r['info'][]=array('type' => 'error', 'text' => $errText);
+        } else {
+          $clockRulesOk = true;
+          $clockRulesWritten = false;
+          if ($rulesExisted) {
+            $rawRules = @json_decode($rulesSnap, true);
+            if (is_array($rawRules)) {
+              $clkState = bkb_extract_clock_state_from_options($newdata);
+              $curAssignmentsRaw = bs_read_regular_file_bounded($configFolder . 'board-assignments.json');
+              $curAssignments = is_string($curAssignmentsRaw) ? @json_decode($curAssignmentsRaw, true) : null;
+              $curCatalogRaw = bs_read_regular_file_bounded($configFolder . 'saved-pools.json');
+              $curCatalog = is_string($curCatalogRaw) ? @json_decode($curCatalogRaw, true) : null;
+              $mergedRules = bkb_merge_clock_rules_base(
+                $rawRules,
+                $oldOptions,
+                $clkState['indices'],
+                $clkState['experimental'],
+                is_array($curAssignments) ? $curAssignments : null,
+                is_array($curCatalog) ? $curCatalog : null
+              );
+              if (!empty($mergedRules['changed'])) {
+                $encodedRules = json_encode(bkb_clock_rules_for_json($mergedRules['rules']), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+                $GLOBALS['bs_last_write_published'] = false;
+                if (!is_string($encodedRules) || !write_config_file($clockRulesPath, $encodedRules)) {
+                  $rulesPublished = !empty($GLOBALS['bs_last_write_published']);
+                  $clockRulesOk = false;
+                  $failedRollbacks = array();
+                  $rollbackOk = $optnsExisted ? write_config_file($configOptns, $optnsSnap, 0664, false) : @unlink($configOptns);
+                  if (!$rollbackOk) $failedRollbacks[] = $configOptns;
+                  if ($rulesPublished) {
+                    $rulesRbOk = $rulesExisted ? write_config_file($clockRulesPath, $rulesSnap, 0664, false) : @unlink($clockRulesPath);
+                    if (!$rulesRbOk) $failedRollbacks[] = $clockRulesPath;
+                  }
+                  $errText = 'Clock rules base update failed: ' . $clockRulesPath;
+                  if (!empty($failedRollbacks)) {
+                    $r['rollback_failed'] = true;
+                    $errText .= ' (rollback of ' . implode(', ', $failedRollbacks) . ' also failed)';
+                  }
+                  $r['info'][]=array('type' => 'error', 'text' => $errText);
+                } else {
+                  $clockRulesWritten = true;
+                }
+              }
+            }
+          }
+          if ($clockRulesOk) {
+            if (!minerConfigGenerate()) {
+              $failedRollbacks = array();
+              if (!empty($GLOBALS['bs_miner_conf_rollback_failed'])) {
+                $failedRollbacks[] = $configMiner;
+              }
+              $optRbOk = $optnsExisted ? write_config_file($configOptns, $optnsSnap, 0664, false) : @unlink($configOptns);
+              if (!$optRbOk) $failedRollbacks[] = $configOptns;
+              if ($clockRulesWritten) {
+                $rulesRbOk = $rulesExisted ? write_config_file($clockRulesPath, $rulesSnap, 0664, false) : @unlink($clockRulesPath);
+                if (!$rulesRbOk) $failedRollbacks[] = $clockRulesPath;
+              }
+              $errText = 'Miner configuration was not rewritten';
+              if (!empty($failedRollbacks)) {
+                $r['rollback_failed'] = true;
+                $errText .= ' (rollback of ' . implode(', ', $failedRollbacks) . ' also failed)';
+              }
+              $r['info'][]=array('type' => 'error', 'text' => $errText);
+            } else {
+              $r['data']=$newdata;
+              $assignPathOpt = rtrim((string)$configFolder, '/') . '/board-assignments.json';
+              $optAllIdle = true;
+              if (is_file($assignPathOpt) && !is_link($assignPathOpt)) {
+                $rawAsgOpt = bs_read_regular_file_bounded($assignPathOpt);
+                $asgObjOpt = is_string($rawAsgOpt) ? @json_decode($rawAsgOpt, false) : null;
+                $curAsgOpt = is_object($asgObjOpt) ? @json_decode($rawAsgOpt, true) : null;
+                if (!is_array($curAsgOpt)) {
+                  $optAllIdle = false;
+                } else {
+                  foreach (array('0', '1', '2') as $optBid) {
+                    $optSlot = isset($curAsgOpt[$optBid]) ? $curAsgOpt[$optBid] : null;
+                    $optPri = (is_array($optSlot) && isset($optSlot['primary']) && is_string($optSlot['primary']) && $optSlot['primary'] !== '')
+                      ? $optSlot['primary']
+                      : ((is_string($optSlot) && $optSlot !== '') ? $optSlot : null);
+                    if ($optPri !== null) {
+                      $optAllIdle = false;
+                      break;
+                    }
+                  }
+                }
+              }
+              $r['all_boards_idle'] = $optAllIdle;
+              $r['info'][]=array('type' => 'success', 'text' => 'Miner options saved');
+              add_miner_restart_info($r, trigger_miner_restart($minerRestart));
+            }
+          }
+        }
       }
     }
   }
@@ -412,20 +732,46 @@ elseif ($settingsAction === 'timezone') {
     ini_set( 'date.timezone', $timezone );
     putenv('TZ=' . $timezone);
     date_default_timezone_set($timezone);
-    $settings = json_decode(@file_get_contents($configScripta), true);
-    if (!is_array($settings)) $settings = array();
-    $settings['userTimezone'] = $timezone;
-    if (!write_config_file($configScripta, json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
-      $r['info'][]=array('type' => 'error', 'text' => 'Timezone save failed: ' . $configScripta);
+    $tzSt = @lstat($configScripta);
+    $tzAbsent = ($tzSt === false && bs_path_definitely_absent($configScripta));
+    $tzExisted = !$tzAbsent;
+    $tzSnap = is_array($tzSt) ? bs_read_regular_file_bounded($configScripta) : false;
+    $tzValidObj = (is_string($tzSnap) && is_object(@json_decode($tzSnap, false)));
+    $settings = $tzValidObj ? @json_decode($tzSnap, true) : null;
+    if ($tzExisted && !is_array($settings)) {
+      http_response_code(500);
+      $r['info'][]=array('type' => 'error', 'text' => 'Existing settings file could not be safely read; refusing to overwrite');
     } else {
-      $r['data']['date'] = date('Y-m-d H:i:s');
-      $r['info'][]=array('type' => 'info', 'text' => 'Timezone is '.$timezone );
+      if (!is_array($settings)) $settings = array();
+      $settings['userTimezone'] = $timezone;
+      $GLOBALS['bs_last_write_published'] = false;
+      if (!write_config_file($configScripta, json_encode($settings, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
+        $errText = 'Timezone save failed: ' . $configScripta;
+        if (!empty($GLOBALS['bs_last_write_published'])) {
+          $rbOk = ($tzExisted && is_string($tzSnap))
+            ? write_config_file($configScripta, $tzSnap, 0664, false)
+            : (!$tzExisted ? @unlink($configScripta) : false);
+          if (!$rbOk) {
+            $r['rollback_failed'] = true;
+            $errText .= ' (rollback of ' . $configScripta . ' also failed)';
+          }
+        }
+        $r['info'][]=array('type' => 'error', 'text' => $errText);
+      } else {
+        $r['data']['date'] = date('Y-m-d H:i:s');
+        $r['info'][]=array('type' => 'info', 'text' => 'Timezone is '.$timezone );
+      }
     }
   }
 }
 
 if (isset($r['data']['userAdjustableClocks']) && !empty($r['data']['userAdjustableClocks']) && !firmware_custom_active()) {
   $r['data']['userAdjustableClocks'] = false;
+}
+
+if (is_resource($settingsLock)) {
+  @flock($settingsLock, LOCK_UN);
+  @fclose($settingsLock);
 }
 
 echo json_encode($r);
@@ -552,7 +898,8 @@ function user_adjustable_clocks_enabled() {
   global $configScripta;
   $path = isset($GLOBALS['BKB_SCRIPTA_CONF_PATH']) ? $GLOBALS['BKB_SCRIPTA_CONF_PATH'] : $configScripta;
   if (!$path) return false;
-  $settings = json_decode(@file_get_contents($path), true);
+  $raw = bs_read_regular_file_bounded($path);
+  $settings = is_string($raw) ? @json_decode($raw, true) : null;
   return is_array($settings) && isset($settings['userAdjustableClocks']) &&
     $settings['userAdjustableClocks'] === true;
 }
@@ -660,12 +1007,32 @@ function baikalBuildMinerConfig($rawOptions) {
 
 function minerConfigGenerate(){
   global $configOptns,$configPools,$configMiner;
-  $raw = json_decode(@file_get_contents($configOptns), true);
+  $GLOBALS['bs_miner_conf_rollback_failed'] = false;
+  $rawOpt = bs_read_regular_file_bounded($configOptns);
+  $raw = is_string($rawOpt) ? json_decode($rawOpt, true) : null;
   $miner = baikalBuildMinerConfig(is_array($raw) ? $raw : array());
   if ($miner === false) return false;
-  $miner['pools'] = json_decode(@file_get_contents($configPools), true);
+  $rawPools = bs_read_regular_file_bounded($configPools);
+  $miner['pools'] = is_string($rawPools) ? json_decode($rawPools, true) : null;
   if (!is_array($miner['pools'])) $miner['pools'] = array();
-  return write_config_file($configMiner, json_encode($miner, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+  $minerSt = @lstat($configMiner);
+  $minerAbsent = ($minerSt === false && bs_path_definitely_absent($configMiner));
+  $minerExisted = !$minerAbsent;
+  $minerSnap = ($minerExisted && is_array($minerSt)) ? bs_read_regular_file_bounded($configMiner) : null;
+  if ($minerExisted && !is_string($minerSnap)) return false;
+  $encoded = json_encode($miner, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+  if (!is_string($encoded)) return false;
+  $GLOBALS['bs_last_write_published'] = false;
+  if (!write_config_file($configMiner, $encoded)) {
+    if (!empty($GLOBALS['bs_last_write_published'])) {
+      $rbOk = $minerExisted
+        ? write_config_file($configMiner, $minerSnap, 0664, false)
+        : @unlink($configMiner);
+      if (!$rbOk) $GLOBALS['bs_miner_conf_rollback_failed'] = true;
+    }
+    return false;
+  }
+  return true;
 }
 
 function pool_priority($p) {
@@ -820,15 +1187,162 @@ function firmware_identity_paths() {
 
 function firmware_custom_active() {
     foreach (firmware_identity_paths() as $path) {
-        $d = @json_decode(@file_get_contents($path), true);
+        $raw = bs_read_regular_file_bounded($path);
+        $d = is_string($raw) ? @json_decode($raw, true) : null;
         if (is_array($d)) return bkb_firmware_supports_clocks($d);
     }
     return false;
 }
 
+function firmware_mixed_algo_active() {
+    foreach (firmware_identity_paths() as $path) {
+        $raw = bs_read_regular_file_bounded($path);
+        $d = is_string($raw) ? @json_decode($raw, true) : null;
+        if (is_array($d)) return bkb_firmware_supports_mixed_algo($d);
+    }
+    return false;
+}
+
+function bs_settings_raw_pool_algo($pool, $category = null) {
+    if (is_array($pool) && array_key_exists('algo', $pool) && $pool['algo'] !== null && !is_string($pool['algo'])) {
+        return null;
+    }
+    $poolRaw = (is_array($pool) && isset($pool['algo']) && is_string($pool['algo'])) ? trim($pool['algo']) : '';
+    if ($poolRaw !== '' && bkb_canonical_pool_algo($poolRaw) === null) {
+        return null;
+    }
+    if (is_array($category) && array_key_exists('algo', $category) && $category['algo'] !== null) {
+        if (!is_string($category['algo'])) return null;
+        if (trim($category['algo']) !== '') {
+            return bkb_canonical_pool_algo($category['algo']);
+        }
+    }
+    if ($poolRaw === '') return 'blake256r8';
+    return bkb_canonical_pool_algo($poolRaw);
+}
+
+// Validate persisted board assignments against raw saved-pools.json before
+// f_settings.php options save writes files or queues a miner restart.
+function bs_settings_raw_assignment_error($configFolder) {
+    $assignPath = rtrim((string)$configFolder, '/') . '/board-assignments.json';
+    $assignSt = @lstat($assignPath);
+    if ($assignSt === false && bs_path_definitely_absent($assignPath)) return null;
+    $rawAssign = is_array($assignSt) ? bs_read_regular_file_bounded($assignPath) : false;
+    if (!is_string($rawAssign)) {
+        return array('code' => 'invalid_assignments',
+            'error' => 'Board assignments file could not be read. Repair or reset board assignments first.');
+    }
+    $assignObj = @json_decode($rawAssign, false);
+    if (!is_object($assignObj)) {
+        return array('code' => 'invalid_assignments',
+            'error' => 'Board assignments file contains invalid JSON. Repair or reset board assignments first.');
+    }
+    $assignments = @json_decode($rawAssign, true);
+    if (!is_array($assignments)) {
+        return array('code' => 'invalid_assignments',
+            'error' => 'Board assignments file contains invalid JSON. Repair or reset board assignments first.');
+    }
+    $hasAny = false;
+    foreach (array('0', '1', '2') as $bid) {
+        $slot = isset($assignments[$bid]) ? $assignments[$bid] : null;
+        if (is_array($slot)) {
+            if ((isset($slot['primary']) && is_string($slot['primary']) && $slot['primary'] !== '') ||
+                (isset($slot['failover']) && is_string($slot['failover']) && $slot['failover'] !== '')) {
+                $hasAny = true;
+                break;
+            }
+        } elseif (is_string($slot) && $slot !== '') {
+            $hasAny = true;
+            break;
+        }
+    }
+    if (!$hasAny) return null;
+    $catalogPath = rtrim((string)$configFolder, '/') . '/saved-pools.json';
+    $catalogRaw = bs_read_regular_file_bounded($catalogPath);
+    $catalog = is_string($catalogRaw) ? @json_decode($catalogRaw, true) : array('categories' => array());
+    $pools = array();
+    if (is_array($catalog) && isset($catalog['categories']) && is_array($catalog['categories'])) {
+        foreach ($catalog['categories'] as $cat) {
+            if (!is_array($cat)) continue;
+            $plist = (isset($cat['pools']) && is_array($cat['pools'])) ? $cat['pools'] : array();
+            foreach ($plist as $p) {
+                if (!is_array($p) || !array_key_exists('id', $p) ||
+                    !(is_int($p['id']) || (is_string($p['id']) && trim($p['id']) !== ''))) continue;
+                $pools[(string)$p['id']] = bs_settings_raw_pool_algo($p, $cat);
+            }
+        }
+    }
+    $allowMixed = firmware_mixed_algo_active();
+    $primaries = array();
+    $unknown = array();
+    $unsupported = array();
+    $failovers = array();
+    foreach (array('0', '1', '2') as $bid) {
+        $slot = isset($assignments[$bid]) ? $assignments[$bid] : null;
+        $pri = null;
+        $fo = null;
+        if (is_array($slot)) {
+            $pri = (isset($slot['primary']) && is_string($slot['primary']) && $slot['primary'] !== '') ? $slot['primary'] : null;
+            $fo = (isset($slot['failover']) && is_string($slot['failover']) && $slot['failover'] !== '') ? $slot['failover'] : null;
+        } elseif (is_string($slot) && $slot !== '') {
+            $pri = $slot;
+        }
+        if ($pri !== null && !array_key_exists($pri, $pools)) {
+            $unknown[$bid] = $pri;
+            continue;
+        }
+        if ($pri === null) {
+            if ($fo !== null && !array_key_exists($fo, $pools)) $unknown[$bid] = $fo;
+            continue;
+        }
+        $algo = $pools[$pri];
+        if ($algo === null) {
+            $unsupported[$bid] = $pri;
+            continue;
+        }
+        $primaries[$bid] = $algo;
+        if ($fo !== null) {
+            if (!array_key_exists($fo, $pools)) {
+                $unknown[$bid] = $fo;
+            } elseif ($pools[$fo] === null) {
+                $unsupported[$bid] = $fo;
+            } elseif ($pools[$fo] !== $algo) {
+                $failovers[$bid] = $fo;
+            }
+        }
+    }
+    if (!empty($unknown)) {
+        return array('code' => 'unknown_pool',
+            'error' => 'An assigned pool does not exist in the saved pool catalog. Reassign or clear that board first.');
+    }
+    if (!empty($unsupported)) {
+        return array('code' => 'unsupported_algorithm',
+            'error' => 'An assigned pool uses an unsupported algorithm. Update its category algorithm to Blakecoin, Decred, Sia, LBRY, or Pascal.');
+    }
+    if (!$allowMixed && count(array_unique($primaries)) > 1) {
+        return array('code' => 'mixed_primary_algorithms',
+            'error' => 'All assigned boards must mine the same algorithm. Flash Custom V2 firmware to run mixed algorithms per board.');
+    }
+    if (!empty($failovers)) {
+        return array('code' => 'failover_algorithm_mismatch',
+            'error' => 'A failover pool must use the same algorithm as its main pool.');
+    }
+    return null;
+}
+
 function clampBaikalClockToStock() {
     global $configOptns;
-    $rawOptions = json_decode(@file_get_contents($configOptns), true);
+    $GLOBALS['bs_clamp_error'] = null;
+    $GLOBALS['bs_clamp_rollback_failed'] = false;
+    $optSt = @lstat($configOptns);
+    $optnsAbsent = ($optSt === false && bs_path_definitely_absent($configOptns));
+    $optnsExisted = !$optnsAbsent;
+    $optnsSnap = ($optnsExisted && is_array($optSt)) ? bs_read_regular_file_bounded($configOptns) : null;
+    if ($optnsExisted && !is_string($optnsSnap)) {
+        $GLOBALS['bs_clamp_error'] = 'Failed to snapshot miner options before clamping to stock 400 MHz';
+        return false;
+    }
+    $rawOptions = $optnsExisted ? json_decode($optnsSnap, true) : null;
     $options = ensureBaikalOptions($rawOptions);
     $changed = false;
     $optionsNormalized = (json_encode($options) !== json_encode(is_array($rawOptions) ? $rawOptions : array()));
@@ -864,7 +1378,20 @@ function clampBaikalClockToStock() {
     }
 
     if (!$changed && !$optionsNormalized) return false;
-    if (!write_config_file($configOptns, json_encode($options, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES))) {
+    $encoded = json_encode($options, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
+    $GLOBALS['bs_last_write_published'] = false;
+    if (!is_string($encoded) || !write_config_file($configOptns, $encoded)) {
+        $errText = 'Failed to clamp miner options to stock 400 MHz: ' . $configOptns;
+        if (!empty($GLOBALS['bs_last_write_published'])) {
+            $rbOk = $optnsExisted
+                ? write_config_file($configOptns, $optnsSnap, 0664, false)
+                : @unlink($configOptns);
+            if (!$rbOk) {
+                $GLOBALS['bs_clamp_rollback_failed'] = true;
+                $errText .= ' (rollback of ' . $configOptns . ' also failed)';
+            }
+        }
+        $GLOBALS['bs_clamp_error'] = $errText;
         return false;
     }
     return true;

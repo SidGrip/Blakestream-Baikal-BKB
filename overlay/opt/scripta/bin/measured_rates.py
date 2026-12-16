@@ -109,13 +109,27 @@ def samples_from_api(before, after, devs, pools, cfg, options, firmware,
             cooling['options'] = [o for o in options if o.get('key') in ('baikal-options', 'baikal-fan')]
             startup = number(b['StartupSuccessCount'], True, 1, 64)
             total = number(b['Chip Count'], True, startup, 64)
-            indices = [number(last[i]['SentClockIndex'], True, 0, 32) for i in range(3)]
-            if any(0 < index < 8 for index in indices):
-                raise ValueError('invalid-clock-index')
-            # Zero means no acknowledged clock command, not an observed index.
-            indices = [index if index else None for index in indices]
+            indices = []
+            for i in range(3):
+                if i in last:
+                    if i == board:
+                        idx_val = number(last[i]['SentClockIndex'], True, 0, 32)
+                        if 0 < idx_val < 8:
+                            raise ValueError('invalid-clock-index')
+                        indices.append(idx_val if idx_val else None)
+                    else:
+                        try:
+                            sib_val = number(last[i].get('SentClockIndex'), True, 0, 32)
+                            if 0 < sib_val < 8:
+                                sib_val = None
+                        except (KeyError, TypeError, ValueError, OverflowError):
+                            sib_val = None
+                        indices.append(sib_val if sib_val else None)
+                else:
+                    indices.append(None)
             clock_verified = flag(b['CommandVerified'])
             history_verified = bridge_verified and clock_verified and all(index is not None for index in indices)
+            estimate_verified = bridge_verified and clock_verified and (indices[board] is not None)
             context = {'board': board, 'installation': meta['board_ids'][str(board)],
                 'algorithm': str(b['Algo']), 'host': host,
                 'host_provenance': 'driver-running-binary-sha256',
@@ -128,6 +142,12 @@ def samples_from_api(before, after, devs, pools, cfg, options, firmware,
                 'startup': startup, 'total': total, 'cooling': cooling, 'route': route_revision}
             if context['mode'] not in ('global', 'individual') or not context['algorithm']:
                 raise ValueError('unknown-operating-profile')
+            estimate_context_id = digest({
+                'board': board, 'installation': context['installation'],
+                'algorithm': context['algorithm'], 'host': host,
+                'bridge': context['bridge'], 'index': indices[board],
+                'startup': startup, 'total': total,
+            })
             live_context = dict((short, b[long]) for short, long in (
                 ('pid', 'DiagPid'), ('start', 'DiagStartUnix'), ('hs', 'DiagHostSha256'),
                 ('ds', 'DiagStatEpoch'), ('cg', 'ClockGeneration'), ('re', 'DiagRouteEpoch'),
@@ -146,7 +166,9 @@ def samples_from_api(before, after, devs, pools, cfg, options, firmware,
                 ('board', 'installation', 'algorithm', 'host', 'mapping', 'startup', 'total', 'route'))
             live_profile['target_index'] = target_index
             sample = {'t': now, 'context': context, 'context_id': digest(context),
+                      'estimate_context_id': estimate_context_id,
                       'history_verified': history_verified,
+                      'estimate_verified': estimate_verified,
                       'boot_id': boot_id,
                       'live_context': live_context,
                       'live_profile': live_profile,
@@ -169,17 +191,22 @@ def samples_from_api(before, after, devs, pools, cfg, options, firmware,
     return result
 
 
-def interval(previous, current, live=False):
+def interval(previous, current, live=False, for_estimate=False):
     if previous.get('live_profile') and current.get('live_profile') and previous['live_profile'] != current['live_profile']:
         return None
     same_segment = previous['segment'] == current['segment']
-    if live and not same_segment and previous.get('boot_id') and previous.get('boot_id') == current.get('boot_id'):
+    if (live or for_estimate) and not same_segment and previous.get('boot_id') and previous.get('boot_id') == current.get('boot_id'):
         before = dict(previous['live_context'])
         after = dict(current['live_context'])
         old_route, new_route = before.pop('re'), after.pop('re')
         # A reconnect to the same pool does not reset cumulative accepted work.
         same_segment = before == after and new_route >= old_route
-    if not same_segment or previous['context_id'] != current['context_id']:
+    if for_estimate:
+        same_ctx = (previous.get('estimate_context_id') is not None and
+                    previous.get('estimate_context_id') == current.get('estimate_context_id'))
+    else:
+        same_ctx = previous['context_id'] == current['context_id']
+    if not same_segment or not same_ctx:
         return None
     seconds = current['de'] - previous['de']
     mono = current['mono'] - previous['mono']
@@ -246,7 +273,7 @@ def age_live_window(state, previous, now):
     state['window'] = window[-360:]
 
 
-def reduce_samples(meta, runtime, samples):
+def reduce_samples(meta, runtime, samples, estimate_records=None):
     boards = runtime.setdefault('boards', {})
     records = []
     for bid in ('0', '1', '2'):
@@ -256,7 +283,7 @@ def reduce_samples(meta, runtime, samples):
         if current.get('error'):
             if previous and 0 <= current.get('t', 0) - previous['t'] <= LIVE_RESTART_GAP:
                 state.update({'reason': current['error'], 'unavailable': True,
-                              'history_settling': 0})
+                              'history_settling': 0, 'estimate_settling': 0})
             else:
                 boards[bid] = {'reason': current['error'], 'window': []}
             continue
@@ -264,6 +291,10 @@ def reduce_samples(meta, runtime, samples):
         history_seconds = state.get('history_settling', state.get('settling', 0))
         history_settled = record is not None and history_seconds >= SETTLE_SECONDS
         history_seconds = history_seconds + record['seconds'] if record is not None else 0
+        est_record = interval(previous, current, for_estimate=True) if previous and not state.get('unavailable') else None
+        est_seconds = state.get('estimate_settling', state.get('history_settling', state.get('settling', 0)))
+        est_settled = est_record is not None and est_seconds >= SETTLE_SECONDS
+        est_seconds = est_seconds + est_record['seconds'] if est_record is not None else 0
         live_record = interval(previous, current, live=True) if previous else None
         age_live_window(state, previous, current['mono'])
         if live_record is None:
@@ -283,7 +314,12 @@ def reduce_samples(meta, runtime, samples):
         # Verified history still requires an uninterrupted, settled pool route.
         if history_settled and previous.get('history_verified') and current.get('history_verified'):
             records.append(record)
+        # Per-board estimate stream only requires THIS board's own verified clock and settled context.
+        if (estimate_records is not None and est_settled and
+                previous.get('estimate_verified') and current.get('estimate_verified')):
+            estimate_records.append(est_record)
         state['history_settling'] = history_seconds
+        state['estimate_settling'] = est_seconds
         state['unavailable'] = False
         state['anchor'] = current
     return records

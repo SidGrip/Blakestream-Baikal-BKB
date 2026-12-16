@@ -1,7 +1,8 @@
 # QA
 
-Default QA checks the tracked controller sources and the tracked v1 bridge
-image. From the root of your checkout, run:
+Default QA checks the tracked controller sources and the tracked v1 and v2
+bridge images (plus an optional local gitignored v2-dev build if present). From
+the root of your checkout, run:
 
 ```bash
 scripts/qa
@@ -34,6 +35,7 @@ an unrelated working directory.
 | `contract-python` | HTTPS certificate generation and rejection guards, clock configuration, bounded clock trials, firmware-job recovery guards, synchronized measured rates, persistence/service/image cleanup, recorders (including full-week peak memory and lossless writes), report, wire contract and portable entry points | `python3`, `php`, `node`, `openssl`, and `git` (entry-point checks also run Node fixtures and create a local Git fixture) |
 | `emulation-v1` | `firmware-custom/smoke_assert_v1.py` on the tracked v1 image | `python3` and the `unicorn` module (2.1.4 is the version this tree was exercised with) |
 | `emulation-active-slots` | inactive-slot selection, active failures and readiness gates on the same V1 image | `python3` and `unicorn` |
+| `emulation-v2` | `firmware-custom/smoke_assert_v2.py` plus v1/active-slot regressions on the tracked v2 multi-algo image (and local v2-dev if present) | `python3` and `unicorn` |
 
 Install unicorn yourself if the import fails. The runner will not pip-install it.
 For an isolated environment, run from the repository root (requires Python venv
@@ -48,13 +50,17 @@ BKB_PYTHON="$PWD/.venv/bin/python" scripts/qa
 The v1 image used by default is
 `firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin`
 (`sha256 d2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a`).
+`emulation-v2` checks
+`firmware-custom/build/bkb-stm32f407-flash-clockmod-v2.bin`
+(`sha256 3f3e4f292ac91045235212754b4248f1c86ba5c93b007145d57e82e643b5f969`), and
+also checks a local gitignored `bkb-stm32f407-flash-clockmod-v2-dev.bin`
+(`sha256 a909c020140856d042bd6b60045d3aeaf08ccdab50e5699ea2dede83321aa87a`) when present.
 Default `emulation-active-slots` also verifies inactive-slot skipping, strict
 active-chip failures, unchanged chip states, and readiness gating on this image.
-Override it with `BKB_V1_IMAGE` or by passing that path to
-`smoke_assert_v1.py`. A missing image or a missing unicorn module fails either
-requested emulation phase, including `emulation-active-slots`.
-Rebuilding that image needs the stock dump and is a different
-phase.
+Override with `BKB_V1_IMAGE`, `BKB_V2_IMAGE`, or `BKB_V2_DEV_IMAGE`, or by
+passing image paths to the smoke scripts. A missing image or a missing unicorn
+module fails any requested emulation phase.
+Rebuilding those images needs the stock dump and is a different phase.
 
 ## Optional phases
 
@@ -83,7 +89,7 @@ scripts/qa firmware-container
 | `native` | `gcc` is missing, or `BKB_SGMINER_SRC` / `sgminer-build/src` has no patched `baikal-diag` sources |
 | `native-tsan` | same source requirement; on x86_64, `setarch` is also required |
 | `driver` | same source requirement plus libcurl development headers; compiles `scripts/test-bkb-driver-io.c` |
-| `firmware-build` | stock dump missing or not the identity in `firmware-custom/STOCK-BRIDGE.txt`; ARM bare-metal gcc, `python3`, or binutils missing; rebuilt bytes differ from the tracked v1 image |
+| `firmware-build` | stock dump missing or not the identity in `firmware-custom/STOCK-BRIDGE.txt`; ARM bare-metal gcc, `python3`, or binutils missing; rebuilt bytes differ from the tracked v1, v2, or v2-dev images |
 | `arm-compat` | docker missing, image missing (unless you passed `--pull` to `build-arm.sh` yourself), or the patched tree is missing |
 | `firmware-container` | Docker or the prepared firmware-QA image is missing, or flash/recovery/user-permission checks fail; no real hardware is used |
 
@@ -124,6 +130,7 @@ image unless that script is given `--pull`.
 | `BKB_SGMINER_SRC` | Patched sgminer tree for native, driver, and ARM phases. |
 | `BKB_QA_OUT` | Where native test binaries are written. |
 | `BKB_V1_IMAGE` | Firmware image for both `emulation-v1` and `emulation-active-slots`. |
+| `BKB_V2_IMAGE`, `BKB_V2_DEV_IMAGE` | Multi-algo firmware images for `emulation-v2`. |
 | `BKB_STOCK_DUMP`, `BKB_FIRMWARE_OUT` | Stock dump and rebuild directory. |
 | `BKB_ARM_IMAGE`, `BKB_ARM_OUTPUT` | ARM compatibility container image and output directory. |
 | `BKB_FIRMWARE_QA_IMAGE` | Prepared firmware integration container image. |
@@ -433,11 +440,12 @@ discarded. Restoring over the running miner was not tested.
 
 | Test | Coverage |
 | --- | --- |
-| `test-firmware-firstboot.py` | First-install stock/Custom V1 settings reconciliation, unknown/read failures, busy-operation guards, bounded read-only verification and recovery, and preservation of later user choices. |
+| `test-firmware-firstboot.py` | First-install and SD-card hardware-swap (`sunxi_chipid`) stock/V1/V2 reconciliation, mixed-algo cleanup on downgrade, live boot-check status publishing, unknown/read failures, busy-operation guards, bounded read-only verification and recovery, and preservation of later user choices. |
+| `test-boot-status.php` | Unauthenticated boot-check status helper, NTP-safe monotonic elapsed timing, early-boot pre-start detection, symlink rejection, and login/index 503 guards. |
 | `test-firmware-identity.php` | Firmware identity and capability guards. |
 | `test-firmware-runtime.php` | Missing/corrupt history, first-run estimates, separate stock/V1 timing, legacy migration, and invalid samples. |
 | `test-firmware-failure.php` | Failed-flash clock cleanup, no timing learning from failures, idempotence, and retryable incomplete cleanup. |
-| `test-firmware-job.py` | Verified stock/V1 completion, delayed USB snapshot, restart failure, missing verification marker, flash failure, and capability activation failure. |
+| `test-firmware-job.py` | Verified stock/V1/V2 completion, manual Verify-chip capability marker sync and mixed-assignment cleanup, delayed USB snapshot, restart failure, missing verification marker, flash failure, and capability activation failure. |
 | `test-dfu-upload.py` | Legacy exclusive-create upload behavior, complete-read publication, private staging, failed/short transfers, and symlink/hardlink rejection. |
 | `test-firmware-progress-ui.js` | Progress, resumed jobs, elapsed-time handling, exceeded estimates, restart display, completion, and failures. |
 
@@ -516,7 +524,7 @@ flash/readback/recovery check and a separate SD-image boot check. See the
 
 ## Source, packaging, and entry points
 
-`test-sgminer-source.py` checks offline bundle restoration, the 36-patch series,
+`test-sgminer-source.py` checks offline bundle restoration, the 39-patch series,
 resulting hashes, repeat invocation, relocation, spaced paths, explicit source
 overrides, and rejection of unrelated checkouts or corrupt bundles. Network
 protocols are disabled during these tests.

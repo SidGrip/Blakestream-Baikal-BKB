@@ -58,7 +58,7 @@ www-data ALL=(root) NOPASSWD: /opt/scripta/startup/miner-start.sh ""
 www-data ALL=(root) NOPASSWD: /opt/scripta/startup/miner-restart.sh ""
 www-data ALL=(root) NOPASSWD: /opt/scripta/startup/miner-restart.sh --preflight
 www-data ALL=(root) NOPASSWD: /opt/scripta/bin/prepare-runtime-dir.sh ""
-www-data ALL=(root) NOPASSWD: /opt/scripta/bin/bkb-firmware.sh start-job verify, /opt/scripta/bin/bkb-firmware.sh start-job revert, /opt/scripta/bin/bkb-firmware.sh start-job flash-custom, /opt/scripta/bin/bkb-firmware.sh abort-job
+www-data ALL=(root) NOPASSWD: /opt/scripta/bin/bkb-firmware.sh start-job verify, /opt/scripta/bin/bkb-firmware.sh start-job revert, /opt/scripta/bin/bkb-firmware.sh start-job flash-custom, /opt/scripta/bin/bkb-firmware.sh start-job flash-custom-v2, /opt/scripta/bin/bkb-firmware.sh abort-job
 www-data ALL=(root) NOPASSWD: /opt/scripta/bin/network-settings.py status, /opt/scripta/bin/network-settings.py apply, /opt/scripta/bin/network-settings.py confirm, /opt/scripta/bin/network-settings.py rollback
 www-data ALL=(root) NOPASSWD: /opt/scripta/bin/network-settings.py pending
 EOF
@@ -192,12 +192,20 @@ fi
 
 # Clear stale firmware-operation locks after crashes or power loss. Active DFU
 # jobs keep a live PID; old locks without a process must not block future reads
-# or recovery flashes forever.
+# or recovery flashes forever, EXCEPT an explicit emergency hold-failed sentinel
+# which remains active until confirmed firmware reconciliation clears it.
 if [ -f /run/blakestream-firmware/bkb-firmware.lock ]; then
+    fw_emergency=0
+    if [ -e /run/blakestream-firmware/bkb-firmware-emergency-hold ] || [ -L /run/blakestream-firmware/bkb-firmware-emergency-hold ]; then
+        fw_emergency=1
+    elif [ -f /run/blakestream-firmware/bkb-firmware-phase ] && [ ! -L /run/blakestream-firmware/bkb-firmware-phase ]; then
+        fw_phase="$(head -n 1 /run/blakestream-firmware/bkb-firmware-phase 2>/dev/null || true)"
+        [ "$fw_phase" = "hold-failed" ] && fw_emergency=1
+    fi
     fw_pid="$(head -n 1 /run/blakestream-firmware/bkb-firmware.pid 2>/dev/null | tr -dc '0-9' || true)"
     fw_mtime="$(stat -c '%Y' /run/blakestream-firmware/bkb-firmware.lock 2>/dev/null || echo 0)"
     fw_age="$(($(date +%s) - fw_mtime))"
-    if { [ -z "$fw_pid" ] || [ ! -d "/proc/$fw_pid" ]; } && [ "$fw_age" -gt 1200 ]; then
+    if [ "$fw_emergency" -eq 0 ] && { [ -z "$fw_pid" ] || [ ! -d "/proc/$fw_pid" ]; } && [ "$fw_age" -gt 1200 ]; then
         rm -f /run/blakestream-firmware/bkb-firmware.lock \
               /run/blakestream-firmware/bkb-firmware.pid \
               /run/blakestream-firmware/bkb-firmware-meta.env \
@@ -217,11 +225,24 @@ set_owner_mode /opt/scripta/policy root:root 755
 set_owner_mode /opt/scripta/policy/miner-options.json root:root 644
 set_owner_mode /etc/systemd/system/blakestream-web-tls.service root:root 644
 set_owner_mode /etc/systemd/system/blakestream-device-identity.service root:root 644
+set_owner_mode /etc/systemd/system/blakestream-firmware-firstboot.service root:root 644
 set_owner_mode /etc/systemd/system/blakestream-firmware-recovery.service root:root 644
+set_owner_mode /etc/systemd/system/blakestream-measured-rates.service root:root 644
+set_owner_mode /etc/systemd/system/blakestream-system-perms.service root:root 644
+set_owner_mode /etc/systemd/system/blakestream-terminal.service root:root 644
 set_owner_mode /etc/systemd/system/cron.service.d root:root 755
 set_owner_mode /etc/systemd/system/cron.service.d/blakestream-firmware-recovery.conf root:root 644
+set_owner_mode /etc/systemd/system/lighttpd.service.d root:root 755
+set_owner_mode /etc/systemd/system/lighttpd.service.d/blakestream-runtime.conf root:root 644
+set_owner_mode /etc/systemd/system/NetworkManager.service.d root:root 755
+set_owner_mode /etc/systemd/system/NetworkManager.service.d/blakestream-recovery.conf root:root 644
 set_owner_mode /etc/systemd/system/ssh.service.d root:root 755
 set_owner_mode /etc/systemd/system/ssh.service.d/blakestream-device-identity.conf root:root 644
+set_owner_mode /etc/lighttpd root:root 755
+set_owner_mode /etc/lighttpd/lighttpd.conf root:root 644
+set_owner_mode /etc/lighttpd/conf-available root:root 755
+set_owner_mode /etc/lighttpd/conf-available/10-accesslog.conf root:root 644
+set_owner_mode /etc/lighttpd/conf-available/15-fastcgi-php.conf root:root 644
 set_owner_mode /opt/scripta/startup/miner-start.sh root:root 755
 set_owner_mode /opt/scripta/startup/miner-restart.sh root:root 755
 set_owner_mode /opt/scripta/bin/network-settings.py root:root 755
@@ -249,6 +270,7 @@ set_owner_mode /opt/scripta/firmware root:root 755
 set_owner_mode /opt/scripta/firmware/dfu_flash.py root:root 755
 set_owner_mode /opt/scripta/firmware/stock.bin root:root 644
 set_owner_mode /opt/scripta/firmware/custom.bin root:root 644
+set_owner_mode /opt/scripta/firmware/custom-v2.bin root:root 644
 set_owner_mode /opt/scripta/firmware/ENCODER_READY root:root 644
 
 # ping needs a raw ICMP socket; this old image ships /bin/ping without setuid or

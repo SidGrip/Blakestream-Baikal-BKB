@@ -7,9 +7,11 @@ OS-image backup and it never applies network settings.
 """
 from __future__ import print_function
 
+import errno
 import hashlib
 import io
 import json
+import math
 import os
 import signal
 import shutil
@@ -18,6 +20,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 _BIN = os.path.dirname(os.path.abspath(__file__))
@@ -88,6 +91,7 @@ CONFIG_NAMES = (
     'miner.options.json',
     'miner.pools.json',
     'clock-profiles.json',
+    'clock-rules.json',
     'failover-config.json',
     'temp-config.json',
     'clock-baseline.json',
@@ -97,8 +101,9 @@ HISTORY_NAMES = (
     'pool-history.json',
     'failover-events.json',
     'clock-history.json',
+    'clock-estimates.json',
 )
-RAM_HISTORY_NAMES = HISTORY_NAMES + ('clock-history-sd-buffer.json',)
+RAM_HISTORY_NAMES = HISTORY_NAMES + ('clock-history-sd-buffer.json', 'clock-estimates-live.json')
 SELECTABLE = (
     tuple('etc/' + name for name in CONFIG_NAMES)
     + tuple('var/' + name for name in HISTORY_NAMES)
@@ -186,6 +191,9 @@ class Layout(object):
         # again after a power loss.
         self.delete_done = os.path.join(self.backup_root, '.delete-complete')
         self.lock_path = os.path.join(self.private_ram, 'backup-settings.lock')
+        self.pool_lock_path = os.path.join(self.ram, 'pool-settings.lock')
+        self.history_lock_path = os.path.join(self.ram, 'combined-history.lock')
+        self.firmware_pid_path = os.path.join(root, 'run', 'blakestream-firmware', 'bkb-firmware.pid')
 
 
 def _service_root(layout):
@@ -282,11 +290,14 @@ def _mkdir(path, mode):
 
 
 def _read_nofollow_info(path, limit):
-    _reject_symlink(path)
+    pre = _lstat_optional(path, 'io')
+    if pre is None or not stat.S_ISREG(pre.st_mode) or pre.st_nlink != 1:
+        raise BackupError('io')
     parent_fd, _parent_info = _open_verified_directory(os.path.dirname(path))
     try:
         try:
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+            open_flags = os.O_RDONLY | os.O_NOFOLLOW | getattr(os, 'O_NONBLOCK', 0)
+            fd = os.open(path, open_flags)
         except OSError:
             raise BackupError('io')
         try:
@@ -321,7 +332,23 @@ def _read_nofollow(path, limit):
     return _read_nofollow_info(path, limit)[0]
 
 
-def _write_replace(path, blob, mode, owner=None):
+def _valid_mtime(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if math.isnan(value) or math.isinf(value) or value < 0 or value > 4102444800:
+        return None
+    return float(value)
+
+
+def _valid_local_mtime(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if math.isnan(value) or math.isinf(value) or value < -2147483648 or value > 4102444800:
+        return None
+    return float(value)
+
+
+def _write_replace(path, blob, mode, owner=None, mtime=None, mtime_ns=None, allow_negative_mtime=False):
     parent = os.path.dirname(path)
     _mkdir(parent, 0o755)
     _reject_symlink(parent)
@@ -359,6 +386,29 @@ def _write_replace(path, blob, mode, owner=None):
         if os.geteuid() == 0:
             os.fchown(tmp_fd, wanted_owner[0], wanted_owner[1])
         os.fchmod(tmp_fd, mode & 0o666)
+        if mtime is not None:
+            valid_mt = _valid_local_mtime(mtime) if allow_negative_mtime else _valid_mtime(mtime)
+        else:
+            valid_mt = None
+        valid_ns = None
+        if (allow_negative_mtime and mtime_ns is not None and sys.version_info[0] >= 3
+                and isinstance(mtime_ns, int) and not isinstance(mtime_ns, bool)
+                and -2147483648 * 1000000000 <= mtime_ns <= 4102444800 * 1000000000):
+            valid_ns = mtime_ns
+        if valid_ns is not None or valid_mt is not None:
+            if os.utime in getattr(os, 'supports_fd', ()):
+                if valid_ns is not None:
+                    os.utime(tmp_fd, ns=(valid_ns, valid_ns))
+                else:
+                    os.utime(tmp_fd, (valid_mt, valid_mt))
+            else:
+                pre_utime = os.lstat(tmp)
+                if not stat.S_ISREG(pre_utime.st_mode) or not _same_inode(tmp_info, pre_utime):
+                    raise BackupError('io')
+                if valid_ns is not None:
+                    os.utime(tmp, ns=(valid_ns, valid_ns))
+                else:
+                    os.utime(tmp, (valid_mt, valid_mt))
         os.fsync(tmp_fd)
         named_tmp = os.lstat(tmp)
         named_parent = os.lstat(parent)
@@ -392,9 +442,11 @@ def _write_replace(path, blob, mode, owner=None):
 
 
 def _unlink_file(path):
-    _reject_symlink(path)
-    if not os.path.exists(path):
+    info = _lstat_optional(path, 'io')
+    if info is None:
         return
+    if not stat.S_ISREG(info.st_mode):
+        raise BackupError('io')
     parent_fd, parent_info = _open_verified_directory(os.path.dirname(path))
     try:
         named_parent = os.lstat(os.path.dirname(path))
@@ -506,10 +558,23 @@ def _mode_for(path):
 
 
 class _Change(object):
-    def __init__(self, path, blob, mode):
+    def __init__(self, path, blob, mode, mtime=None):
         self.path = path
         self.blob = blob
         self.mode = mode
+        self.mtime = mtime
+
+
+def _lstat_optional(path, code='io'):
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return None
+        raise BackupError(code)
+    if stat.S_ISLNK(info.st_mode):
+        raise BackupError('symlink')
+    return info
 
 
 class _Journal(object):
@@ -523,18 +588,20 @@ class _Journal(object):
         index = len(self.entries)
         entry = {'key': key, 'existed': False, 'mode': 0o664, 'file': None}
         path = change.path
-        if os.path.islink(path):
-            raise BackupError('symlink')
-        if os.path.exists(path):
-            if not os.path.isfile(path):
+        info = _lstat_optional(path, 'io')
+        if info is not None:
+            if not stat.S_ISREG(info.st_mode):
                 raise BackupError('io')
-            blob, info = _read_nofollow_info(path, MAX_FILE_BYTES)
+            blob, finfo = _read_nofollow_info(path, MAX_FILE_BYTES)
             name = '%04d' % index
             _write_replace(os.path.join(self.directory, name), blob, 0o600)
             entry['existed'] = True
-            entry['mode'] = info.st_mode & 0o666
-            entry['uid'] = info.st_uid
-            entry['gid'] = info.st_gid
+            entry['mode'] = finfo.st_mode & 0o666
+            entry['uid'] = finfo.st_uid
+            entry['gid'] = finfo.st_gid
+            entry['mtime'] = float(finfo.st_mtime)
+            if hasattr(finfo, 'st_mtime_ns'):
+                entry['mtime_ns'] = int(finfo.st_mtime_ns)
             entry['file'] = name
         self.entries.append(entry)
 
@@ -546,12 +613,12 @@ class _Journal(object):
 
 
 def _discard_tree(path, parent):
-    if not os.path.lexists(path):
+    info = _lstat_optional(path, 'io')
+    if info is None:
         return
-    if os.path.islink(path) or not _within(parent, path):
+    if not _within(parent, path):
         raise BackupError('symlink')
     try:
-        info = os.lstat(path)
         if stat.S_ISDIR(info.st_mode):
             for name in os.listdir(path):
                 _discard_tree(os.path.join(path, name), path)
@@ -579,32 +646,35 @@ def _commit_rollback_removal(layout):
     the complete journal to a non-recovery tombstone and fsync the parent first;
     cleanup of that tombstone is then safely retryable.
     """
-    if os.path.lexists(layout.rollback_done):
+    if _lstat_optional(layout.rollback_done, 'rollback-failed') is not None:
         _discard_tree(layout.rollback_done, layout.backup_root)
         _fsync_directory(layout.backup_root)
-    if not os.path.lexists(layout.rollback_dir):
+    if _lstat_optional(layout.rollback_dir, 'rollback-failed') is None:
         return
-    if os.path.islink(layout.rollback_dir):
-        raise BackupError('symlink')
     os.rename(layout.rollback_dir, layout.rollback_done)
     _fsync_directory(layout.backup_root)
     _hook('restore-journal-retired')
-    if os.path.lexists(layout.rollback_done):
+    if _lstat_optional(layout.rollback_done, 'rollback-failed') is not None:
         _discard_tree(layout.rollback_done, layout.backup_root)
         _fsync_directory(layout.backup_root)
 
 
 def _recover_rollback_impl(layout):
     directory = layout.rollback_dir
-    if not os.path.lexists(directory):
+    dir_info = _lstat_optional(directory, 'rollback-failed')
+    if dir_info is None:
         return
-    if os.path.islink(directory) or not _within(layout.backup_root, directory):
+    if not stat.S_ISDIR(dir_info.st_mode) or not _within(layout.backup_root, directory):
         raise BackupError('symlink')
     journal_path = os.path.join(directory, 'journal.json')
-    if not os.path.exists(journal_path):
-        _commit_rollback_removal(layout)
-        return
-    if os.path.islink(journal_path):
+    try:
+        j_info = os.lstat(journal_path)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            _commit_rollback_removal(layout)
+            return
+        raise BackupError('rollback-failed')
+    if stat.S_ISLNK(j_info.st_mode) or not stat.S_ISREG(j_info.st_mode):
         raise BackupError('rollback-failed')
     try:
         parsed = json.loads(_read_nofollow(journal_path, 262144).decode('utf-8'))
@@ -633,12 +703,22 @@ def _recover_rollback_impl(layout):
                 owner = _canonical_restore_owner(layout, path)
             else:
                 owner = (uid, gid)
-            _write_replace(path, blob, mode & 0o666, owner=owner)
+            mtime = _valid_local_mtime(entry.get('mtime'))
+            raw_ns = entry.get('mtime_ns')
+            mtime_ns = (raw_ns if (isinstance(raw_ns, int) and not isinstance(raw_ns, bool)
+                                   and -2147483648 * 1000000000 <= raw_ns <= 4102444800 * 1000000000)
+                        else None)
+            _write_replace(path, blob, mode & 0o666, owner=owner, mtime=mtime, mtime_ns=mtime_ns, allow_negative_mtime=True)
         elif entry.get('existed') is False:
-            if os.path.islink(path):
+            try:
+                rinfo = os.lstat(path)
+            except OSError as exc:
+                if exc.errno == errno.ENOENT:
+                    continue
                 raise BackupError('rollback-failed')
-            if os.path.isfile(path):
-                _unlink_file(path)
+            if stat.S_ISLNK(rinfo.st_mode) or not stat.S_ISREG(rinfo.st_mode):
+                raise BackupError('rollback-failed')
+            _unlink_file(path)
         else:
             raise BackupError('rollback-failed')
     _commit_rollback_removal(layout)
@@ -654,27 +734,41 @@ def recover_rollback(layout):
     return result
 
 
-def _recover_pending(layout):
-    if not (os.path.lexists(layout.rollback_dir) or
-            os.path.lexists(layout.rollback_done) or
-            os.path.lexists(layout.delete_done)):
+def _recover_pending(layout, pool_locked=False, history_locked=False):
+    has_rollback = _lstat_optional(layout.rollback_dir, 'rollback-failed') is not None
+    has_done = (_lstat_optional(layout.rollback_done, 'rollback-failed') is not None or
+                _lstat_optional(layout.delete_done, 'rollback-failed') is not None)
+    if not (has_rollback or has_done):
+        return
+    if has_rollback and _firmware_job_active(layout):
+        raise BackupError('firmware-busy')
+    if has_rollback and not pool_locked:
+        with _PoolLock(layout.pool_lock_path):
+            if _firmware_job_active(layout):
+                raise BackupError('firmware-busy')
+            with _PoolLock(layout.history_lock_path, busy_code='busy', root_owned=True):
+                _recover_pending(layout, pool_locked=True, history_locked=True)
+        return
+    if has_rollback and not history_locked:
+        with _PoolLock(layout.history_lock_path, busy_code='busy', root_owned=True):
+            _recover_pending(layout, pool_locked=True, history_locked=True)
         return
     service = Service(_service_root(layout))
     with service.locked(wait=True):
         with _exclusive(service.ram, service.sd):
             # A tombstone means the live-state decision was already committed;
             # it is never a rollback source and can only be discarded.
-            if os.path.lexists(layout.rollback_done):
+            if _lstat_optional(layout.rollback_done, 'rollback-failed') is not None:
                 with _TerminationShield():
                     _discard_tree(layout.rollback_done, layout.backup_root)
                     _fsync_directory(layout.backup_root)
                 _check_termination()
-            if os.path.lexists(layout.delete_done):
+            if _lstat_optional(layout.delete_done, 'rollback-failed') is not None:
                 with _TerminationShield():
                     _discard_tree(layout.delete_done, layout.backup_root)
                     _fsync_directory(layout.backup_root)
                 _check_termination()
-            if os.path.lexists(layout.rollback_dir):
+            if _lstat_optional(layout.rollback_dir, 'rollback-failed') is not None:
                 recover_rollback(layout)
 
 
@@ -715,7 +809,8 @@ def _apply_plan(layout, changes):
                     _prune_empty(os.path.dirname(change.path), layout.baselines)
             else:
                 _write_replace(change.path, change.blob, change.mode,
-                               owner=_canonical_restore_owner(layout, change.path))
+                               owner=_canonical_restore_owner(layout, change.path),
+                               mtime=change.mtime)
             _hook('restore-wrote')
             _check_termination()
     except _LeaveJournal:
@@ -782,6 +877,104 @@ class _Lock(object):
                 pass
             self.handle.close()
         return False
+
+
+class _PoolLock(object):
+    """Non-blocking exclusive coordination on shared pool/history lock files."""
+    def __init__(self, path, busy_code='pool-busy', root_owned=False):
+        self.path = path
+        self.busy_code = busy_code
+        self.root_owned = root_owned
+        self.handle = None
+
+    def __enter__(self):
+        parent = os.path.dirname(self.path)
+        _mkdir(parent, 0o775)
+        _reject_symlink(self.path)
+        flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW
+        try:
+            fd = os.open(self.path, flags, 0o660)
+        except OSError:
+            raise BackupError('io')
+        try:
+            info = os.fstat(fd)
+            named = os.lstat(self.path)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or
+                    not stat.S_ISREG(named.st_mode) or named.st_nlink != 1 or
+                    not _same_inode(info, named)):
+                os.close(fd)
+                raise BackupError('symlink')
+            if os.geteuid() == 0:
+                import pwd
+                pw = pwd.getpwnam('www-data')
+                want_uid = 0 if self.root_owned else pw.pw_uid
+                if info.st_uid != want_uid or info.st_gid != pw.pw_gid:
+                    os.fchown(fd, want_uid, pw.pw_gid)
+                os.fchmod(fd, 0o660)
+            elif (info.st_mode & 0o777) != 0o660 and info.st_uid == os.geteuid():
+                os.fchmod(fd, 0o660)
+            self.handle = os.fdopen(fd, 'r+')
+        except BackupError:
+            raise
+        except Exception:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+            raise BackupError('io')
+        try:
+            import fcntl
+            fcntl.flock(self.handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (IOError, OSError):
+            self.handle.close()
+            self.handle = None
+            raise BackupError(self.busy_code)
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.handle is not None:
+            try:
+                import fcntl
+                fcntl.flock(self.handle.fileno(), fcntl.LOCK_UN)
+            except (IOError, OSError):
+                pass
+            self.handle.close()
+            self.handle = None
+        return False
+
+
+def _firmware_job_active(layout):
+    path = layout.firmware_pid_path
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return False
+        return True
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        return True
+    if info.st_size <= 0 or info.st_size > 64:
+        return True
+    try:
+        with open(path, 'r') as handle:
+            raw = handle.read(65)
+    except (IOError, OSError):
+        return True
+    if len(raw) > 64:
+        return True
+    stripped = raw.strip()
+    if not stripped or not stripped.isdigit():
+        return True
+    pid = int(stripped)
+    if pid <= 1:
+        return True
+    try:
+        os.lstat('/proc/%d' % pid)
+        return True
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return False
+        return True
 
 
 def _prepare(layout):
@@ -933,26 +1126,36 @@ def default_network_status():
     return parsed
 
 
-def _read_optional(path, limit, code):
-    if not os.path.lexists(path):
-        return None
-    if os.path.islink(path):
-        raise BackupError('symlink')
-    if not os.path.isfile(path):
+def _read_optional_info(path, limit, code):
+    info = _lstat_optional(path, code)
+    if info is None:
+        return (None, None)
+    if not stat.S_ISREG(info.st_mode):
         raise BackupError(code)
-    return _read_nofollow(path, limit)
+    return _read_nofollow_info(path, limit)
 
 
-def _collect_exact(root, names, prefix, budget=MAX_ARCHIVE_BYTES):
+def _read_optional(path, limit, code):
+    return _read_optional_info(path, limit, code)[0]
+
+
+def _collect_exact(root, names, prefix, budget=MAX_ARCHIVE_BYTES, mtimes=None, mtime_ns=None):
     files = {}
-    _reject_symlink(root)
-    if not os.path.isdir(root):
+    root_info = _lstat_optional(root, 'io')
+    if root_info is None:
         return files
+    if not stat.S_ISDIR(root_info.st_mode):
+        raise BackupError('io')
     for name in names:
         path = os.path.join(root, name)
-        blob = _read_optional(path, min(MAX_FILE_BYTES, budget), 'io')
+        blob, info = _read_optional_info(path, min(MAX_FILE_BYTES, budget), 'io')
         if blob is not None:
-            files[prefix + name] = blob
+            key = prefix + name
+            files[key] = blob
+            if mtimes is not None and info is not None:
+                mtimes[key] = float(info.st_mtime)
+            if mtime_ns is not None and info is not None and hasattr(info, 'st_mtime_ns'):
+                mtime_ns[key] = int(info.st_mtime_ns)
             budget -= len(blob)
     return files
 
@@ -960,30 +1163,38 @@ def _collect_exact(root, names, prefix, budget=MAX_ARCHIVE_BYTES):
 def _walk_baselines(layout, read, budget=MAX_ARCHIVE_BYTES):
     root = layout.baselines
     found = {}
-    if not os.path.lexists(root):
+    root_info = _lstat_optional(root, 'io')
+    if root_info is None:
         return found
-    if os.path.islink(root) or not os.path.isdir(root):
+    if not stat.S_ISDIR(root_info.st_mode):
         raise BackupError('symlink')
-    for campaign in sorted(os.listdir(root)):
+    try:
+        campaigns = sorted(os.listdir(root))
+    except OSError:
+        raise BackupError('io')
+    for campaign in campaigns:
         if NAME_RE.match(campaign) is None:
             continue
         campaign_path = os.path.join(root, campaign)
-        if os.path.islink(campaign_path):
-            raise BackupError('symlink')
-        if not os.path.isdir(campaign_path):
+        c_info = _lstat_optional(campaign_path, 'io')
+        if c_info is None or not stat.S_ISDIR(c_info.st_mode):
             continue
-        for algorithm in sorted(os.listdir(campaign_path)):
+        try:
+            algorithms = sorted(os.listdir(campaign_path))
+        except OSError:
+            raise BackupError('io')
+        for algorithm in algorithms:
             if NAME_RE.match(algorithm) is None:
                 continue
             algorithm_path = os.path.join(campaign_path, algorithm)
-            if os.path.islink(algorithm_path):
-                raise BackupError('symlink')
-            if not os.path.isdir(algorithm_path):
+            a_info = _lstat_optional(algorithm_path, 'io')
+            if a_info is None or not stat.S_ISDIR(a_info.st_mode):
                 continue
             baseline = os.path.join(algorithm_path, 'baseline.json')
-            if not os.path.lexists(baseline):
+            b_info = _lstat_optional(baseline, 'io')
+            if b_info is None:
                 continue
-            if os.path.islink(baseline) or not os.path.isfile(baseline):
+            if not stat.S_ISREG(b_info.st_mode):
                 raise BackupError('symlink')
             key = 'clock-baselines/%s/%s/baseline.json' % (campaign, algorithm)
             if read:
@@ -1164,10 +1375,13 @@ def _collect_measured(layout):
                 generation = control['generation']
                 db_path = os.path.join(directory, 'measured-rates-%s.sqlite' % generation)
                 for suffix in ('-wal', '-shm'):
-                    if os.path.lexists(db_path + suffix):
+                    if _lstat_optional(db_path + suffix, 'measured') is not None:
                         raise BackupError('measured')
                 journal = None
-                if os.path.lexists(db_path + '-journal'):
+                j_info = _lstat_optional(db_path + '-journal', 'measured')
+                if j_info is not None:
+                    if not stat.S_ISREG(j_info.st_mode) or j_info.st_nlink != 1:
+                        raise BackupError('measured')
                     journal = _read_nofollow(db_path + '-journal', MAX_DB_BYTES)
                 db_blob = _read_optional(db_path, MAX_DB_BYTES, 'measured')
                 if db_blob is None and control['target'] != 'RAM':
@@ -1200,9 +1414,16 @@ def _collect_measured(layout):
 def _measured_files(layout):
     found = []
     for directory, prefix in ((layout.var, 'var'), (layout.ram, 'ram')):
-        if not os.path.isdir(directory) or os.path.islink(directory):
+        d_info = _lstat_optional(directory, 'measured')
+        if d_info is None:
             continue
-        for name in os.listdir(directory):
+        if not stat.S_ISDIR(d_info.st_mode):
+            raise BackupError('symlink')
+        try:
+            names = os.listdir(directory)
+        except OSError:
+            raise BackupError('measured')
+        for name in names:
             key = prefix + '/' + name
             if _key_ok(key) and (
                 name == 'measured-rates-control.json'
@@ -1265,8 +1486,57 @@ def _plan_measured(layout, files):
     return changes
 
 
-def _plan(layout, fmt, files, backup_name):
+def _fallback_history_mtimes(files, mtimes):
+    """For older V2 backups that predate per-file manifest mtimes, ensure
+    restoring both var/ and ram/ copies never leaves the configured active
+    history copy older than the inactive copy due to write order."""
+    fallback = {}
+    cfg = {}
+    raw_cfg = files.get('etc/scripta.conf')
+    if raw_cfg is not None:
+        try:
+            parsed = json.loads(raw_cfg.decode('utf-8'))
+            if isinstance(parsed, dict):
+                cfg = parsed
+        except (ValueError, UnicodeError):
+            pass
+    sd_selected = {
+        'hashrate-history.json': (_is_text(cfg.get('userChartsSaveTo')) and cfg.get('userChartsSaveTo').upper() == 'SD'),
+        'pool-history.json': (cfg.get('userPersistPoolHistory') is True),
+        'failover-events.json': (cfg.get('userPersistFailoverHistory') is True),
+        'clock-history.json': (cfg.get('userPersistClockHistory') is True),
+    }
+    now_ts = float(int(time.time()))
+    for name, use_sd in sd_selected.items():
+        if name == 'clock-history.json':
+            clock_keys = ('var/clock-history.json', 'ram/clock-history.json', 'ram/clock-history-sd-buffer.json')
+            present_clock = [k for k in clock_keys if k in files]
+            if len(present_clock) >= 2 and any(k not in mtimes for k in present_clock):
+                order = (
+                    ('var/clock-history.json', 'ram/clock-history-sd-buffer.json', 'ram/clock-history.json')
+                    if use_sd else
+                    ('ram/clock-history.json', 'var/clock-history.json', 'ram/clock-history-sd-buffer.json')
+                )
+                for offset, key in enumerate(order):
+                    if key in files:
+                        fallback[key] = max(0.0, now_ts - float(offset))
+            continue
+        var_key = 'var/' + name
+        ram_key = 'ram/' + name
+        if var_key in files and ram_key in files:
+            if var_key not in mtimes or ram_key not in mtimes:
+                if use_sd:
+                    fallback[var_key] = now_ts
+                    fallback[ram_key] = max(0.0, now_ts - 1.0)
+                else:
+                    fallback[ram_key] = now_ts
+                    fallback[var_key] = max(0.0, now_ts - 1.0)
+    return fallback
+
+
+def _plan(layout, fmt, files, backup_name, mtimes=None):
     changes = []
+    mtimes = dict(mtimes) if mtimes else {}
     if fmt == 'legacy':
         for archive_path in sorted(files):
             if archive_path not in LEGACY_PATHS:
@@ -1276,10 +1546,12 @@ def _plan(layout, fmt, files, backup_name):
     if 'network/portable.json' not in files:
         raise BackupError('unsafe-archive')
     portable = _parse_portable_blob(files['network/portable.json'], 'unsafe-archive')
+    fallback_mt = _fallback_history_mtimes(files, mtimes)
     for archive_path in SELECTABLE:
         dest = _dest_for_archive(layout, archive_path)
         if archive_path in files:
-            changes.append(_Change(dest, files[archive_path], _mode_for(archive_path)))
+            mt = fallback_mt[archive_path] if archive_path in fallback_mt else mtimes.get(archive_path)
+            changes.append(_Change(dest, files[archive_path], _mode_for(archive_path), mtime=mt))
         else:
             changes.append(_Change(dest, None, _mode_for(archive_path)))
     wanted = {}
@@ -1304,20 +1576,91 @@ def _plan(layout, fmt, files, backup_name):
     return changes
 
 
-def _manifest_for(files):
+def _history_groups():
+    groups = [('var/' + hname, 'ram/' + hname) for hname in HISTORY_NAMES if hname != 'clock-history.json']
+    groups.append(('var/clock-history.json', 'ram/clock-history.json', 'ram/clock-history-sd-buffer.json'))
+    return groups
+
+
+def _raise_walk_error(_exc):
+    raise BackupError('io')
+
+
+def _finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    val = float(value)
+    if math.isnan(val) or math.isinf(val):
+        return None
+    return val
+
+
+def _manifest_for(files, mtimes=None, mtime_ns=None):
+    valid_mtimes = {}
+    raw_mtimes = {}
+    if mtimes:
+        for path in files:
+            if path in mtimes:
+                raw = _finite_number(mtimes[path])
+                if raw is not None:
+                    raw_mtimes[path] = raw
+                mt = _valid_mtime(mtimes[path])
+                if mt is not None:
+                    valid_mtimes[path] = mt
+    # Never emit a partially timestamped history group; when every present member
+    # has a finite raw timestamp and any member is out-of-range OR two distinct
+    # timestamps are less than 1 second apart (which would collapse on rounding or
+    # integer-second readers), normalize the group monotonically with >= 1s spacing.
+    for group in _history_groups():
+        present = [k for k in group if k in files]
+        if len(present) < 2:
+            continue
+        if all(k in raw_mtimes for k in present):
+            use_ns = bool(mtime_ns) and all(
+                k in mtime_ns and isinstance(mtime_ns[k], int) and not isinstance(mtime_ns[k], bool)
+                for k in present
+            )
+            order_key = dict((k, mtime_ns[k] if use_ns else raw_mtimes[k]) for k in present)
+            close_distinct = False
+            for i, a in enumerate(present):
+                for b in present[i + 1:]:
+                    if order_key[a] != order_key[b] and (
+                        abs(raw_mtimes[a] - raw_mtimes[b]) < 1.0 or int(raw_mtimes[a]) == int(raw_mtimes[b])
+                    ):
+                        close_distinct = True
+                        break
+                if close_distinct:
+                    break
+            if all(k in valid_mtimes for k in present) and not close_distinct:
+                continue
+            uniq = sorted(set(order_key[k] for k in present))
+            valid_vals = [float(int(raw_mtimes[k])) for k in present if 0.0 <= raw_mtimes[k] <= 4102444800.0]
+            top = max(valid_vals) if valid_vals else float(int(time.time()))
+            top = max(float(len(uniq)), min(4102444800.0, top))
+            mapped = {}
+            for idx, val in enumerate(uniq):
+                mapped[val] = top - float(len(uniq) - 1 - idx)
+            for k in present:
+                valid_mtimes[k] = mapped[order_key[k]]
+        elif any(k in valid_mtimes for k in present):
+            for k in present:
+                valid_mtimes.pop(k, None)
     entries = []
     for path in sorted(files):
         if not archive_path_ok(path):
             raise BackupError('unsafe-archive')
         blob = files[path]
-        entries.append({'bytes': len(blob), 'path': path, 'sha256': _sha256(blob)})
+        item = {'bytes': len(blob), 'path': path, 'sha256': _sha256(blob)}
+        if path in valid_mtimes:
+            item['mtime'] = valid_mtimes[path]
+        entries.append(item)
     if len(entries) > MAX_ARCHIVE_FILES or sum(item['bytes'] for item in entries) > MAX_ARCHIVE_BYTES:
         raise BackupError('limit')
     return {'v': 2, 'kind': KIND, 'os_image': False, 'files': entries}
 
 
-def _write_tree(directory, files):
-    manifest = _json_bytes(_manifest_for(files))
+def _write_tree(directory, files, mtimes=None, mtime_ns=None):
+    manifest = _json_bytes(_manifest_for(files, mtimes=mtimes, mtime_ns=mtime_ns))
     digest = (_sha256(manifest) + '\n').encode('ascii')
     payload = dict(files)
     payload['manifest.json'] = manifest
@@ -1334,7 +1677,7 @@ def _write_tree(directory, files):
         _write_replace(os.path.join(directory, *parts), payload[path], 0o600)
 
 
-def _load_v2_files(directory, supplied=None):
+def _load_v2_bundle(directory, supplied=None):
     def read(path, limit):
         if supplied is None:
             return _read_nofollow(os.path.join(directory, *path.split('/')), limit)
@@ -1344,7 +1687,7 @@ def _load_v2_files(directory, supplied=None):
         return blob
     names = list(supplied) if supplied is not None else []
     if supplied is None:
-        for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+        for dirpath, dirnames, filenames in os.walk(directory, followlinks=False, onerror=_raise_walk_error):
             for name in dirnames:
                 _reject_symlink(os.path.join(dirpath, name))
             for name in filenames:
@@ -1372,9 +1715,12 @@ def _load_v2_files(directory, supplied=None):
     ):
         raise BackupError('unsafe-archive')
     files = {}
+    mtimes = {}
     total = 0
+    allowed_keys_plain = set(('bytes', 'path', 'sha256'))
+    allowed_keys_mtime = set(('bytes', 'path', 'sha256', 'mtime'))
     for entry in manifest['files']:
-        if not isinstance(entry, dict) or set(entry.keys()) != set(('bytes', 'path', 'sha256')):
+        if not isinstance(entry, dict) or set(entry.keys()) not in (allowed_keys_plain, allowed_keys_mtime):
             raise BackupError('unsafe-archive')
         path = entry.get('path')
         if not archive_path_ok(path) or path in files:
@@ -1385,6 +1731,11 @@ def _load_v2_files(directory, supplied=None):
             raise BackupError('checksum')
         if isinstance(size, bool) or not isinstance(size, int) or size < 0 or size > MAX_FILE_BYTES:
             raise BackupError('limit')
+        if 'mtime' in entry:
+            mt = _valid_mtime(entry.get('mtime'))
+            if mt is None:
+                raise BackupError('unsafe-archive')
+            mtimes[path] = mt
         total += size
         if total > MAX_ARCHIVE_BYTES:
             raise BackupError('limit')
@@ -1395,6 +1746,12 @@ def _load_v2_files(directory, supplied=None):
     expected = set(files) | set(ENVELOPE)
     if set(names) != expected:
         raise BackupError('unsafe-archive')
+    # Reject partially timestamped history groups (including clock SD buffer)
+    # so a single missing mtime cannot let restore write order invert freshness.
+    for group in _history_groups():
+        present = [k for k in group if k in files]
+        if len(present) >= 2 and any(k in mtimes for k in present) and not all(k in mtimes for k in present):
+            raise BackupError('unsafe-archive')
     if 'network/portable.json' not in files:
         raise BackupError('unsafe-archive')
     _parse_portable_blob(files['network/portable.json'], 'unsafe-archive')
@@ -1404,13 +1761,17 @@ def _load_v2_files(directory, supplied=None):
         control = _load_control_blob(files['measured/control.json'], 'unsafe-archive')
         if control['target'] == 'SD' and 'measured/history.sqlite' not in files:
             raise BackupError('unsafe-archive')
-    return files
+    return files, mtimes
+
+
+def _load_v2_files(directory, supplied=None):
+    return _load_v2_bundle(directory, supplied=supplied)[0]
 
 
 def _load_legacy_files(directory):
     files = {}
     budget = MAX_ARCHIVE_BYTES
-    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
+    for dirpath, dirnames, filenames in os.walk(directory, followlinks=False, onerror=_raise_walk_error):
         rel_dir = os.path.relpath(dirpath, directory).replace(os.sep, '/')
         if rel_dir == '.':
             if filenames:
@@ -1436,14 +1797,20 @@ def _load_legacy_files(directory):
     return files
 
 
-def _load_backup(layout, name):
+def _load_backup_with_mtimes(layout, name):
     directory = _backup_dir(layout, name)
     if not os.path.isdir(directory):
         raise BackupError('not-found')
     manifest = os.path.join(directory, 'manifest.json')
     if os.path.lexists(manifest):
-        return _load_v2_files(directory), 'v2'
-    return _load_legacy_files(directory), 'legacy'
+        files, mtimes = _load_v2_bundle(directory)
+        return files, 'v2', mtimes
+    return _load_legacy_files(directory), 'legacy', {}
+
+
+def _load_backup(layout, name):
+    files, fmt, _mtimes = _load_backup_with_mtimes(layout, name)
+    return files, fmt
 
 
 def _list_one(layout, name):
@@ -1500,6 +1867,8 @@ def _zip_entries(blob):
     seen = set()
     files = {}
     total = 0
+    envelope_limits = {'manifest.json': 262144, 'manifest.sha256': 128}
+    seen_envelope = set()
     try:
         for info in infos:
             parts = _member_name(info.filename[:-1] if info.filename.endswith('/') else info.filename)
@@ -1518,7 +1887,19 @@ def _zip_entries(blob):
             if rel in seen:
                 raise BackupError('unsafe-archive')
             seen.add(rel)
-            if info.file_size > MAX_FILE_BYTES:
+            env_name = None
+            if rel in envelope_limits:
+                env_name = rel
+            elif len(parts) == 2 and parts[1] in envelope_limits:
+                env_name = parts[1]
+            if env_name is not None:
+                if env_name in seen_envelope:
+                    raise BackupError('unsafe-archive')
+                seen_envelope.add(env_name)
+                member_limit = envelope_limits[env_name]
+            else:
+                member_limit = MAX_FILE_BYTES
+            if info.file_size > member_limit:
                 raise BackupError('limit')
             source = handle.open(info, 'r')
             try:
@@ -1529,13 +1910,14 @@ def _zip_entries(blob):
                     if not block:
                         break
                     got += len(block)
-                    if got > MAX_FILE_BYTES or total + got > MAX_ARCHIVE_BYTES:
+                    if got > member_limit or (env_name is None and total + got > MAX_ARCHIVE_BYTES):
                         raise BackupError('limit')
                     chunks.append(block)
             finally:
                 source.close()
             files[rel] = b''.join(chunks)
-            total += len(files[rel])
+            if env_name is None:
+                total += len(files[rel])
     finally:
         handle.close()
     return _unwrap_members(files)
@@ -1572,11 +1954,12 @@ def _accept_archive_files(files):
         for path in files:
             if path not in ENVELOPE and not archive_path_ok(path):
                 raise BackupError('unsafe-archive')
-        return _load_v2_files(None, supplied=files), 'v2'
+        loaded, mtimes = _load_v2_bundle(None, supplied=files)
+        return loaded, 'v2', mtimes
     for path in files:
         if path not in LEGACY_PATHS:
             raise BackupError('unsafe-archive')
-    return files, 'legacy'
+    return files, 'legacy', {}
 
 
 def _write_tree_raw(directory, files):
@@ -1590,14 +1973,14 @@ def _write_tree_raw(directory, files):
         _write_replace(os.path.join(directory, *parts), blob, 0o600)
 
 
-def _store_new(layout, name, files, fmt):
+def _store_new(layout, name, files, fmt, mtimes=None, mtime_ns=None):
     final = _backup_dir(layout, name)
     if os.path.lexists(final):
         raise BackupError('exists')
     _discard_tree(layout.incoming, layout.backup_root) if os.path.lexists(layout.incoming) else None
     try:
         if fmt == 'v2':
-            _write_tree(layout.incoming, files)
+            _write_tree(layout.incoming, files, mtimes=mtimes, mtime_ns=mtime_ns)
         else:
             _write_tree_raw(layout.incoming, files)
         _hook('snapshot-before-rename')
@@ -1621,46 +2004,60 @@ def _store_new(layout, name, files, fmt):
 def snapshot(layout, name, items=None, network_status=None):
     if not _name_ok(name):
         raise BackupError('invalid-name')
+    if _firmware_job_active(layout):
+        raise BackupError('firmware-busy')
     selected = _parse_items(items)
     _prepare(layout)
     with _Lock(layout.lock_path):
-        _recover_pending(layout)
-        if os.path.exists(_backup_dir(layout, name)):
-            raise BackupError('exists')
-        files = {}
-        files.update(_collect_exact(layout.etc, CONFIG_NAMES, 'etc/'))
-        remaining = lambda: MAX_ARCHIVE_BYTES - sum(len(blob) for blob in files.values())
-        files.update(_collect_exact(layout.var, HISTORY_NAMES, 'var/', remaining()))
-        files.update(_collect_exact(layout.ram, RAM_HISTORY_NAMES, 'ram/', remaining()))
-        files.update(_walk_baselines(layout, True, remaining()))
-        files.update(_collect_measured(layout))
+        with _PoolLock(layout.pool_lock_path):
+            if _firmware_job_active(layout):
+                raise BackupError('firmware-busy')
+            with _PoolLock(layout.history_lock_path, busy_code='busy', root_owned=True):
+                _recover_pending(layout, pool_locked=True, history_locked=True)
+                if os.path.exists(_backup_dir(layout, name)):
+                    raise BackupError('exists')
+                files = {}
+                mtimes = {}
+                mtime_ns = {}
+                files.update(_collect_exact(layout.etc, CONFIG_NAMES, 'etc/', mtimes=mtimes, mtime_ns=mtime_ns))
+                remaining = lambda: MAX_ARCHIVE_BYTES - sum(len(blob) for blob in files.values())
+                files.update(_collect_exact(layout.var, HISTORY_NAMES, 'var/', remaining(), mtimes=mtimes, mtime_ns=mtime_ns))
+                files.update(_collect_exact(layout.ram, RAM_HISTORY_NAMES, 'ram/', remaining(), mtimes=mtimes, mtime_ns=mtime_ns))
+                files.update(_walk_baselines(layout, True, remaining()))
+                files.update(_collect_measured(layout))
         for item in selected:
             if item not in files:
                 raise BackupError('missing', item)
         status = (network_status or default_network_status)()
         files['network/portable.json'] = _json_bytes(portable_from_status(status))
-        _store_new(layout, name, files, 'v2')
+        _store_new(layout, name, files, 'v2', mtimes=mtimes, mtime_ns=mtime_ns)
     return {'ok': True, 'name': name, 'format': 'v2', 'stored': sorted(files)}
 
 
 def restore(layout, name):
     if not _name_ok(name):
         raise BackupError('invalid-name')
+    if _firmware_job_active(layout):
+        raise BackupError('firmware-busy')
     _prepare(layout)
     with _Lock(layout.lock_path):
-        _recover_pending(layout)
-        files, fmt = _load_backup(layout, name)
-        service = Service(_service_root(layout))
-        try:
-            lock = service.locked(wait=True)
-        except StoreError as exc:
-            if 'busy' in str(exc).lower():
-                raise BackupError('busy')
-            raise BackupError('measured')
-        with lock:
-            with _exclusive(service.ram, service.sd):
-                changes = _plan(layout, fmt, files, name)
-                _apply_plan(layout, changes)
+        with _PoolLock(layout.pool_lock_path):
+            if _firmware_job_active(layout):
+                raise BackupError('firmware-busy')
+            with _PoolLock(layout.history_lock_path, busy_code='busy', root_owned=True):
+                _recover_pending(layout, pool_locked=True, history_locked=True)
+                files, fmt, mtimes = _load_backup_with_mtimes(layout, name)
+                service = Service(_service_root(layout))
+                try:
+                    lock = service.locked(wait=True)
+                except StoreError as exc:
+                    if 'busy' in str(exc).lower():
+                        raise BackupError('busy')
+                    raise BackupError('measured')
+                with lock:
+                    with _exclusive(service.ram, service.sd):
+                        changes = _plan(layout, fmt, files, name, mtimes=mtimes)
+                        _apply_plan(layout, changes)
     return {
         'ok': True,
         'name': name,
@@ -1685,20 +2082,34 @@ def list_backups(layout):
 
 
 def _zip_bytes(directory):
-    files, _fmt = _load_backup_directory(directory)
-    # Re-read the verified directory, including the envelope, after validation.
+    files, fmt = _load_backup_directory(directory)
+    payload = dict(files)
+    if fmt == 'v2':
+        manifest_blob = _read_nofollow(os.path.join(directory, 'manifest.json'), 262144)
+        digest_blob = _read_nofollow(os.path.join(directory, 'manifest.sha256'), 128)
+        if _sha256(manifest_blob) != digest_blob.decode('ascii').strip():
+            raise BackupError('checksum')
+        try:
+            manifest = json.loads(manifest_blob.decode('utf-8'))
+        except (ValueError, UnicodeError):
+            raise BackupError('unsafe-archive')
+        if (not isinstance(manifest, dict) or not isinstance(manifest.get('files'), list)
+                or set(entry.get('path') for entry in manifest['files']) != set(files)):
+            raise BackupError('unsafe-archive')
+        for entry in manifest['files']:
+            ep = entry.get('path')
+            if ep not in files or len(files[ep]) != entry.get('bytes') or _sha256(files[ep]) != entry.get('sha256'):
+                raise BackupError('checksum')
+        payload['manifest.json'] = manifest_blob
+        payload['manifest.sha256'] = digest_blob
     buffer = io.BytesIO()
     handle = zipfile.ZipFile(buffer, 'w', compression=zipfile.ZIP_DEFLATED)
     try:
-        for dirpath, dirnames, filenames in os.walk(directory, followlinks=False):
-            dirnames[:] = sorted(dirnames)
-            for name in sorted(filenames):
-                path = os.path.join(dirpath, name)
-                rel = os.path.relpath(path, directory).replace(os.sep, '/')
-                info = zipfile.ZipInfo(rel)
-                info.external_attr = (stat.S_IFREG | 0o600) << 16
-                info.compress_type = zipfile.ZIP_DEFLATED
-                handle.writestr(info, _read_nofollow(path, MAX_FILE_BYTES))
+        for rel in sorted(payload):
+            info = zipfile.ZipInfo(rel)
+            info.external_attr = (stat.S_IFREG | 0o600) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            handle.writestr(info, payload[rel])
     finally:
         handle.close()
     blob = buffer.getvalue()
@@ -1709,7 +2120,7 @@ def _zip_bytes(directory):
 
 def _load_backup_directory(directory):
     manifest = os.path.join(directory, 'manifest.json')
-    if os.path.lexists(manifest):
+    if _lstat_optional(manifest, 'io') is not None:
         return _load_v2_files(directory), 'v2'
     return _load_legacy_files(directory), 'legacy'
 
@@ -1739,14 +2150,14 @@ def import_bytes(layout, name, blob):
     if not _name_ok(name):
         raise BackupError('invalid-name')
     files = _zip_entries(blob)
-    loaded, fmt = _accept_archive_files(files)
+    loaded, fmt, mtimes = _accept_archive_files(files)
     _prepare(layout)
     with _Lock(layout.lock_path):
         _recover_pending(layout)
         if os.path.exists(_backup_dir(layout, name)):
             raise BackupError('exists')
         if fmt == 'v2':
-            _store_new(layout, name, loaded, 'v2')
+            _store_new(layout, name, loaded, 'v2', mtimes=mtimes)
         else:
             _store_new(layout, name, loaded, 'legacy')
     return {'ok': True, 'name': name, 'format': fmt}
@@ -1786,8 +2197,8 @@ def finish(layout):
 
 def recover(layout):
     _prepare(layout)
-    pending = os.path.lexists(layout.rollback_dir)
     with _Lock(layout.lock_path):
+        pending = _lstat_optional(layout.rollback_dir, 'rollback-failed') is not None
         _recover_pending(layout)
     return {'ok': True, 'recovered': pending}
 

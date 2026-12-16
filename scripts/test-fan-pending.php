@@ -77,6 +77,54 @@ try {
   file_put_contents($state, json_encode($json));
   check_fan(bs_read_fan_control_state($stats, $state, $settings, 1040)['status'] === 'emergency',
     'emergency state is preserved');
+  file_put_contents($settings, json_encode(array('userAutoFan' => false)));
+  $manual_json = array(
+    'enabled' => false,
+    'mode' => 'manual',
+    'status' => 'safety',
+    'safety_override' => true,
+    'fan' => 85,
+    'max_temp' => 52.5,
+    'reason' => 'manual safety ramp 52.5 C (50.0-55.0 C)',
+    'updated' => 1040,
+    'config' => array('manual_fan' => 60, 'cutoff_temp' => 55, 'safety_start_temp' => 50.0)
+  );
+  file_put_contents($state, json_encode($manual_json));
+  $stats['data']['STATS'][0]['FanPercent'] = 85;
+  $rm = bs_read_fan_control_state($stats, $state, $settings, 1040);
+  check_fan(!$rm['enabled'] && $rm['status'] === 'safety' && $rm['safety_override'] === true,
+    'manual safety override fields are surfaced');
+  check_fan($rm['manual_fan'] === 60 && $rm['cutoff_temp'] == 55 && $rm['safety_start_temp'] == 50.0,
+    'manual fan safety thresholds are surfaced');
+  // Regression: when all 3 boards are intentionally idle and sgminer is stopped,
+  // Auto Fan reports idle instead of stale 95% / Fan Error; assigned boards still report error.
+  $assign = tempnam(sys_get_temp_dir(), 'fan-assign-');
+  try {
+    file_put_contents($settings, json_encode(array('userAutoFan' => true, 'userAutoFanMin' => 40)));
+    file_put_contents($state, json_encode(array(
+      'enabled' => true, 'mode' => 'auto', 'status' => 'error', 'fan' => 95,
+      'reason' => 'temperature unavailable: [Errno 111] Connection refused', 'updated' => 1040,
+      'config' => array('min_fan' => 40)
+    )));
+    file_put_contents($assign, json_encode(array(
+      '0' => array('primary' => null, 'failover' => null),
+      '1' => array('primary' => null, 'failover' => null),
+      '2' => array('primary' => null, 'failover' => null)
+    )));
+    $ri = bs_read_fan_control_state(null, $state, $settings, 1040, $assign);
+    check_fan($ri['status'] === 'idle' && $ri['fan'] === 0 && !$ri['pending'] && $ri['min_fan'] === 40,
+      'all-boards-idle overrides stale Fan Error when sgminer is stopped');
+    file_put_contents($assign, json_encode(array(
+      '0' => array('primary' => 'p-blc-0', 'failover' => null),
+      '1' => array('primary' => null, 'failover' => null),
+      '2' => array('primary' => null, 'failover' => null)
+    )));
+    $re = bs_read_fan_control_state(null, $state, $settings, 1040, $assign);
+    check_fan($re['status'] === 'error' && $re['fan'] === 95,
+      'assigned board with stopped sgminer preserves real Fan Error');
+  } finally {
+    @unlink($assign);
+  }
 } finally {
   unlink($state);
   unlink($settings);

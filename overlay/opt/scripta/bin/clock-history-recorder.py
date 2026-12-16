@@ -17,6 +17,7 @@ import json
 import math
 import os
 import socket
+import stat
 import sys
 import tempfile
 import time
@@ -24,6 +25,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from measured_rate_service import Service
 from measured_rates import PENDING
+import clock_estimates
 from history_json import (HistorySample, compact_sample_hook,
                           encode_history_sample, write_history_json)
 
@@ -263,21 +265,46 @@ def empty_history():
 
 def newest_existing_path(paths):
     best_path = ''
-    best_mtime = -1
+    best_mtime = None
     for path in paths:
         try:
             mtime = os.path.getmtime(path)
         except OSError:
             continue
-        if mtime > best_mtime:
+        if best_mtime is None or mtime > best_mtime:
             best_mtime = mtime
             best_path = path
     return best_path
 
 
+def _stat_clock_file(path):
+    try:
+        st = os.lstat(path)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return None
+        raise
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        raise ValueError('Unsafe clock history path')
+    return st
+
+
 def open_runs(persist_sd):
-    path = (newest_existing_path([SD_BUFFER_HISTORY, SD_HISTORY])
-            if persist_sd else RAM_HISTORY)
+    if persist_sd:
+        buf_st = _stat_clock_file(SD_BUFFER_HISTORY)
+        sd_st = _stat_clock_file(SD_HISTORY)
+        # Never let a 0-byte RAM-cleared SD buffer supersede populated SD history.
+        if buf_st is not None and buf_st.st_size > 0 and (sd_st is None or buf_st.st_mtime >= sd_st.st_mtime):
+            path = SD_BUFFER_HISTORY
+        elif sd_st is not None:
+            path = SD_HISTORY
+        elif buf_st is not None:
+            path = SD_BUFFER_HISTORY
+        else:
+            path = ''
+    else:
+        ram_st = _stat_clock_file(RAM_HISTORY)
+        path = RAM_HISTORY if ram_st is not None else ''
     if not path:
         return [], None
     try:
@@ -506,10 +533,40 @@ def accepted_rates_summary(history, now):
     return summary
 
 
+def _load_scripta_conf_strict():
+    try:
+        st = os.lstat(SCRIPTA_CONF)
+    except OSError as e:
+        if e.errno == errno.ENOENT:
+            return ('ok', {})
+        return ('error', None)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 262144:
+        return ('error', None)
+    try:
+        with open(SCRIPTA_CONF, 'r') as f:
+            fst = os.fstat(f.fileno())
+            if (not stat.S_ISREG(fst.st_mode) or fst.st_nlink != 1 or
+                    fst.st_dev != st.st_dev or fst.st_ino != st.st_ino or
+                    fst.st_size > 262144):
+                return ('error', None)
+            raw = f.read(262145)
+        if len(raw) > 262144:
+            return ('error', None)
+        cfg = json.loads(raw)
+    except (IOError, OSError, ValueError):
+        return ('error', None)
+    if not isinstance(cfg, dict):
+        return ('error', None)
+    return ('ok', cfg)
+
+
 def main():
     force = '--force' in sys.argv[1:]
-    cfg = load_json(SCRIPTA_CONF, {})
-    persist_sd = bool(cfg.get('userPersistClockHistory'))
+    cfg_status, cfg = _load_scripta_conf_strict()
+    if cfg_status != 'ok':
+        sys.stderr.write('clock-history: skipping cycle because %s could not be read reliably\n' % SCRIPTA_CONF)
+        return 0
+    persist_sd = (cfg.get('userPersistClockHistory') is True)
 
     options = load_json(MINER_OPTIONS, [])
     configured_fan = int_or_default(miner_option_value(options, 'baikal-fan', 0), 0)
@@ -526,8 +583,10 @@ def main():
     after = call_api('stats')
     rates = {}
     try:
-        measured = Service().record(before, after, devs_resp, pools_resp, cfg, options,
-                                    int(time.time()), force=force)
+        svc = Service()
+        now_ts = int(time.time())
+        measured = svc.record(before, after, devs_resp, pools_resp, cfg, options,
+                              now_ts, force=force)
         rates = (measured or {}).get('boards', {})
     except Exception as error:
         sys.stderr.write('measured-rates: %s\n' % error)

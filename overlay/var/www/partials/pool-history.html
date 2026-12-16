@@ -1,71 +1,102 @@
-<div class="bs-wide-page">
-<div class="bs-history-heading">
-  <h3>
-    Pool History
-    <small>
-      <a href ng-click="bsLoadPoolHistory(1)"
-         ng-class="{'bs-history-window-current': bsHistoryWindow === 1}"
-         ng-attr-aria-current="{{bsHistoryWindow === 1}}">1h</a> -
-      <a href ng-click="bsLoadPoolHistory(24)"
-         ng-class="{'bs-history-window-current': bsHistoryWindow === 24}"
-         ng-attr-aria-current="{{bsHistoryWindow === 24}}">24h</a> -
-      <a href ng-click="bsLoadPoolHistory(168)"
-         ng-class="{'bs-history-window-current': bsHistoryWindow === 168}"
-         ng-attr-aria-current="{{bsHistoryWindow === 168}}">7d</a> -
-      <a href ng-click="bsLoadPoolHistory()">refresh</a>
-      <span ng-show="bsHistoryWindow"> &mdash; window: {{bsHistoryWindow === 168 ? '7d' : bsHistoryWindow + 'h'}}</span>
-      <span ng-show="bsHistoryUpdated"> &mdash; updated {{1000*bsHistoryUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
-    </small>
-  </h3>
-  <div class="bs-history-controls">
-    <button type="button" class="btn btn-default btn-sm"
-            ng-click="bsClearPoolHistory()"
-            ng-disabled="!bsPoolHistory.length">
-      Clear History
-    </button>
+<div class="bs-glass-page bs-history-page bs-wide-page">
+<h3 class="sr-only">Pool History</h3>
+
+<section class="bs-ui-card bs-history-table-card">
+  <div class="bs-ui-card-head bs-history-heading">
+    <div class="bs-history-head-left">
+      <div class="bs-history-window-group" role="group" aria-label="History time window">
+        <a href class="bs-history-win-btn" ng-click="bsLoadPoolHistory(1)"
+           ng-class="{'bs-history-window-current': bsHistoryWindow === 1}"
+           ng-attr-aria-current="{{bsHistoryWindow === 1}}">1h</a>
+        <a href class="bs-history-win-btn" ng-click="bsLoadPoolHistory(24)"
+           ng-class="{'bs-history-window-current': bsHistoryWindow === 24}"
+           ng-attr-aria-current="{{bsHistoryWindow === 24}}">24h</a>
+        <a href class="bs-history-win-btn" ng-click="bsLoadPoolHistory(168)"
+           ng-class="{'bs-history-window-current': bsHistoryWindow === 168}"
+           ng-attr-aria-current="{{bsHistoryWindow === 168}}">7d</a>
+      </div>
+      <button type="button" class="btn btn-default btn-xs" ng-click="bsLoadPoolHistory()">
+        <i class="fa fa-refresh" aria-hidden="true"></i> Refresh
+      </button>
+      <span class="bs-history-meta" ng-show="bsHistoryUpdated">
+        Updated {{1000*bsHistoryUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+      </span>
+    </div>
+    <div class="bs-history-flip" ng-class="{'is-flipped': bsPoolClearConfirm}">
+      <div class="bs-history-flip-inner">
+        <div class="bs-history-flip-face bs-history-flip-front bs-history-controls" aria-hidden="{{bsPoolClearConfirm}}">
+          <span class="bs-ui-card-meta" ng-show="bsPoolHistory && bsPoolHistory.length > 0">
+            {{bsPoolHistory.length}} {{bsPoolHistory.length === 1 ? 'pool' : 'pools'}}
+          </span>
+          <button type="button" class="btn btn-default btn-xs bs-delete-pool-btn"
+                  ng-click="bsClearPoolHistory()"
+                  ng-disabled="!bsPoolHistory.length || bsPoolClearing"
+                  ng-attr-tabindex="{{bsPoolClearConfirm ? -1 : 0}}">
+            Clear History
+          </button>
+        </div>
+        <div class="bs-history-flip-face bs-history-flip-back bs-history-confirm-bar" aria-hidden="{{!bsPoolClearConfirm}}">
+          <span class="bs-history-confirm-prompt">Clear all pool history?</span>
+          <button type="button" class="btn btn-default btn-xs"
+                  ng-click="bsCancelClearPoolHistory()"
+                  ng-disabled="bsPoolClearing"
+                  ng-attr-tabindex="{{bsPoolClearConfirm ? 0 : -1}}">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass"
+                  ng-click="bsConfirmClearPoolHistory()"
+                  ng-disabled="bsPoolClearing"
+                  ng-attr-tabindex="{{bsPoolClearConfirm ? 0 : -1}}">
+            {{bsPoolClearing ? 'Clearing...' : 'Confirm Clear'}}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
-</div>
 
-<p class="help-block" ng-show="settings.userHelp">
-  Per-pool aggregate accepted/rejected shares over the selected window.
-  History is recorded every 5 minutes by a background cron job and kept
-  for 7 days. New pools begin appearing after the first sample.
-</p>
+  <p class="help-block bs-history-help" ng-show="settings.userHelp">
+    Per-pool aggregate accepted/rejected shares over the selected window.
+    History is recorded every 5 minutes by a background cron job and kept
+    for 7 days. New pools begin appearing after the first sample.
+  </p>
 
-<div ng-show="!bsPoolHistory || bsPoolHistory.length === 0" class="alert alert-info bs-history-empty">
-  No pool history yet. The recorder runs every 5 minutes &mdash; check back shortly.
-</div>
+  <div ng-show="!bsPoolHistory || bsPoolHistory.length === 0" class="bs-history-empty-wrap">
+    <div class="alert alert-info bs-history-empty">
+      No pool history yet. The recorder runs every 5 minutes &mdash; check back shortly.
+    </div>
+  </div>
 
-<div class="bs-history-scroll" tabindex="0" role="region" aria-label="Pool history records" ng-show="bsPoolHistory.length > 0">
-  <table class="table table-bordered table-right table-hover bs-history-table">
-    <thead>
-      <tr>
-        <th class="text-left">Pool</th>
-        <th class="text-left">Category</th>
-        <th class="text-left">Algo</th>
-        <th>Accepted</th>
-        <th>Rejected</th>
-        <th>Diff Accepted</th>
-        <th>Diff Rejected</th>
-        <th>Best</th>
-        <th>Status</th>
-        <th>Samples</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr ng-repeat="p in bsPoolHistory">
-        <td class="text-left"><strong>{{p.name}}</strong></td>
-        <td class="text-left">{{p.category}}</td>
-        <td class="text-left">{{p.algo}}</td>
-        <td>{{p.accepted}}</td>
-        <td>{{p.rejected}}</td>
-        <td>{{p.diff_accepted|number:2}}</td>
-        <td>{{p.diff_rejected|number:2}}</td>
-        <td>{{p.last_best|number:2}}</td>
-        <td ng-class="{success:p.last_status=='Alive', danger:p.last_status!='Alive'}">{{p.last_status}}</td>
-        <td>{{p.sample_count}}</td>
-      </tr>
-    </tbody>
-  </table>
-</div>
+  <div class="bs-history-scroll" tabindex="0" role="region" aria-label="Pool history records" ng-show="bsPoolHistory.length > 0">
+    <table class="table table-bordered table-right table-hover bs-history-table">
+      <thead>
+        <tr>
+          <th class="text-left">Pool</th>
+          <th class="text-left">Category</th>
+          <th class="text-left">Algo</th>
+          <th>Accepted</th>
+          <th>Rejected</th>
+          <th>Diff Accepted</th>
+          <th>Diff Rejected</th>
+          <th>Best</th>
+          <th>Status</th>
+          <th>Samples</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr ng-repeat="p in bsPoolHistory">
+          <td class="text-left"><strong>{{p.name}}</strong></td>
+          <td class="text-left">{{p.category}}</td>
+          <td class="text-left">{{p.algo}}</td>
+          <td>{{p.accepted}}</td>
+          <td>{{p.rejected}}</td>
+          <td>{{p.diff_accepted|number:2}}</td>
+          <td>{{p.diff_rejected|number:2}}</td>
+          <td>{{p.last_best|number:2}}</td>
+          <td ng-class="{success:p.last_status=='Alive', danger:p.last_status!='Alive'}">{{p.last_status}}</td>
+          <td>{{p.sample_count}}</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
 </div>

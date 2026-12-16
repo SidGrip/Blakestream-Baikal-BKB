@@ -206,3 +206,325 @@ function bs_web_auth_log($path, $success, $server, $password) {
     $line = bs_web_auth_audit_line($success, $server, $password);
     return $line !== false && bs_web_auth_update_audit($path, $line);
 }
+
+// Bounded server-side login attempt throttling (per-IP + global progressive backoff).
+// Runs before password_verify() so direct HTTPS scripts cannot burn bcrypt CPU or
+// brute-force passwords; cooldowns decay automatically (never permanent lockout).
+function bs_web_auth_throttle_path($securityLog) {
+    if ($securityLog === '/opt/scripta/var/security.log') {
+        return '/run/blakestream/login-throttle.json';
+    }
+    return dirname((string)$securityLog) . '/login-throttle.json';
+}
+
+function bs_web_auth_client_ip($server) {
+    if (is_array($server) && isset($server['REMOTE_ADDR']) && is_string($server['REMOTE_ADDR'])
+        && filter_var($server['REMOTE_ADDR'], FILTER_VALIDATE_IP) !== false) {
+        return $server['REMOTE_ADDR'];
+    }
+    return 'unknown';
+}
+
+function bs_web_auth_throttle_prune($state, $now, &$clamped = null) {
+    $clamped = false;
+    $ipWindow = 300;
+    $globalWindow = 60;
+    $maxIps = 256;
+    $maxIpBlock = 60;
+    $maxGlobalBlock = 30;
+    $ips = array();
+    if (isset($state['ips']) && is_array($state['ips'])) {
+        foreach ($state['ips'] as $ip => $entry) {
+            if (!is_string($ip) || !is_array($entry)) continue;
+            $attempts = array();
+            if (isset($entry['attempts']) && is_array($entry['attempts'])) {
+                foreach ($entry['attempts'] as $ts) {
+                    if (is_numeric($ts) && ($now - (int)$ts) <= $ipWindow && (int)$ts <= $now + 5) {
+                        $attempts[] = (int)$ts;
+                    }
+                }
+            }
+            $blockedUntil = (isset($entry['blocked_until']) && is_numeric($entry['blocked_until']))
+                ? (int)$entry['blocked_until'] : 0;
+            if ($blockedUntil <= $now) {
+                $blockedUntil = 0;
+            } elseif ($blockedUntil > $now + $maxIpBlock) {
+                // Clamp backward NTP clock steps so cooldown never exceeds the 60s cap.
+                $blockedUntil = $now + $maxIpBlock;
+                $clamped = true;
+            }
+            if (!empty($attempts) || $blockedUntil > $now) {
+                $last = !empty($attempts) ? max($attempts) : $blockedUntil;
+                $ips[$ip] = array(
+                    'attempts' => array_slice($attempts, -32),
+                    'blocked_until' => $blockedUntil,
+                    'last' => $last,
+                );
+            }
+        }
+    }
+    if (count($ips) > $maxIps) {
+        uasort($ips, function ($a, $b) {
+            return $a['last'] - $b['last'];
+        });
+        $ips = array_slice($ips, -$maxIps, null, true);
+    }
+    $global = array();
+    if (isset($state['global']) && is_array($state['global'])) {
+        foreach ($state['global'] as $ts) {
+            if (is_numeric($ts) && ($now - (int)$ts) <= $globalWindow && (int)$ts <= $now + 5) {
+                $global[] = (int)$ts;
+            }
+        }
+    }
+    if (count($global) > 200) {
+        $global = array_slice($global, -200);
+    }
+    $globalBlockedUntil = (isset($state['global_blocked_until']) && is_numeric($state['global_blocked_until']))
+        ? (int)$state['global_blocked_until'] : 0;
+    if ($globalBlockedUntil <= $now) {
+        $globalBlockedUntil = 0;
+    } elseif ($globalBlockedUntil > $now + $maxGlobalBlock) {
+        // Clamp backward NTP clock steps so global backoff never exceeds the 30s cap.
+        $globalBlockedUntil = $now + $maxGlobalBlock;
+        $clamped = true;
+    }
+    return array(
+        'ips' => $ips,
+        'global' => $global,
+        'global_blocked_until' => $globalBlockedUntil,
+    );
+}
+
+function bs_web_auth_throttle_write_atomic($path, $json) {
+    $dir = dirname($path);
+    $rand = function_exists('random_bytes')
+        ? bin2hex(random_bytes(8))
+        : bin2hex(openssl_random_pseudo_bytes(8));
+    $tmp = $dir . '/.' . basename($path) . '.tmp.' . getmypid() . '.' . $rand;
+    $fp = @fopen($tmp, 'xb');
+    if ($fp === false) return false;
+    $ok = bs_web_auth_write_all($fp, $json) && @fflush($fp);
+    if (!@fclose($fp)) $ok = false;
+    if (!$ok) {
+        @unlink($tmp);
+        return false;
+    }
+    @chmod($tmp, 0660);
+    if (!@rename($tmp, $path)) {
+        @unlink($tmp);
+        return false;
+    }
+    @chmod($path, 0660);
+    return true;
+}
+
+function bs_web_auth_throttle_io($path, $callback) {
+    if (!is_string($path) || $path === '' || is_link($path) || (file_exists($path) && !is_file($path))) {
+        return null;
+    }
+    $dir = dirname($path);
+    if ($dir && !is_dir($dir)) {
+        @mkdir($dir, 0775, true);
+    }
+    if (!$dir || !is_dir($dir) || !is_writable($dir)) {
+        return null;
+    }
+    $lock = bs_web_auth_audit_lock($path);
+    if ($lock === false) return null;
+    clearstatcache(true, $path);
+    $result = null;
+    if (!is_link($path) && (!file_exists($path) || is_file($path))) {
+        $decoded = array();
+        $readOk = true;
+        if (file_exists($path)) {
+            $fp = @fopen($path, 'rb');
+            if ($fp === false) {
+                $readOk = false;
+            } else {
+                $stat = @fstat($fp);
+                if ($stat !== false && ($stat['mode'] & 0170000) === 0100000) {
+                    $raw = @stream_get_contents($fp, 131073);
+                    if (!is_string($raw) || $raw === '' || strlen($raw) > 131072) {
+                        error_log('Web authentication throttle state read/size error: ' . $path);
+                        $readOk = false;
+                    } else {
+                        $parsed = @json_decode($raw, true);
+                        if (!is_array($parsed)) {
+                            error_log('Web authentication throttle state corrupt JSON: ' . $path);
+                            $readOk = false;
+                        } else {
+                            $decoded = $parsed;
+                        }
+                    }
+                } else {
+                    $readOk = false;
+                }
+                @fclose($fp);
+            }
+        }
+        if ($readOk) {
+            $out = call_user_func($callback, $decoded);
+            if (is_array($out) && array_key_exists('result', $out)) {
+                if (!empty($out['write'])) {
+                    if (isset($out['state']) && is_array($out['state'])) {
+                        $json = json_encode($out['state']);
+                        if (is_string($json) && bs_web_auth_throttle_write_atomic($path, $json)) {
+                            $result = $out['result'];
+                        } else {
+                            error_log('Web authentication throttle state write failed: ' . $path);
+                            $result = null;
+                        }
+                    } else {
+                        $result = null;
+                    }
+                } else {
+                    $result = $out['result'];
+                }
+            }
+        }
+    }
+    bs_web_auth_audit_unlock($lock);
+    return $result;
+}
+
+function bs_web_auth_throttle_add_attempt($state, $ip, $ts) {
+    if (!isset($state['ips'][$ip])) {
+        $state['ips'][$ip] = array('attempts' => array(), 'blocked_until' => 0, 'last' => $ts);
+    }
+    $state['ips'][$ip]['attempts'][] = $ts;
+    $state['ips'][$ip]['last'] = $ts;
+    $ipCount = count($state['ips'][$ip]['attempts']);
+    if ($ipCount >= 5) {
+        // Bounded exponential backoff: 2s, 4s, 8s, 16s, 32s, capped at 60s.
+        $delay = (int)min(60, pow(2, min(6, $ipCount - 4)));
+        $state['ips'][$ip]['blocked_until'] = max($state['ips'][$ip]['blocked_until'], $ts + $delay);
+    }
+    $state['global'][] = $ts;
+    $globalCount = count($state['global']);
+    if ($globalCount >= 30) {
+        // Bounded global CPU shield against multi-IP floods: 5s..30s.
+        $gDelay = min(30, 5 + ($globalCount - 30));
+        $state['global_blocked_until'] = max($state['global_blocked_until'], $ts + $gDelay);
+    }
+    return bs_web_auth_throttle_prune($state, $ts);
+}
+
+function bs_web_auth_throttle_check($path, $server, $now = null) {
+    $ts = ($now === null) ? time() : (int)$now;
+    $ip = bs_web_auth_client_ip($server);
+    $res = bs_web_auth_throttle_io($path, function ($decoded) use ($ts, $ip) {
+        $clamped = false;
+        $state = bs_web_auth_throttle_prune($decoded, $ts, $clamped);
+        if (isset($state['ips'][$ip]) && $state['ips'][$ip]['blocked_until'] > $ts) {
+            return array(
+                'write' => $clamped,
+                'state' => $state,
+                'result' => array(
+                    'allowed' => false,
+                    'retry_after' => max(1, (int)($state['ips'][$ip]['blocked_until'] - $ts)),
+                    'scope' => 'ip',
+                ),
+            );
+        }
+        if ($state['global_blocked_until'] > $ts) {
+            return array(
+                'write' => $clamped,
+                'state' => $state,
+                'result' => array(
+                    'allowed' => false,
+                    'retry_after' => max(1, (int)($state['global_blocked_until'] - $ts)),
+                    'scope' => 'global',
+                ),
+            );
+        }
+        return array(
+            'write' => $clamped,
+            'state' => $state,
+            'result' => array('allowed' => true, 'retry_after' => 0, 'scope' => null),
+        );
+    });
+    if (!is_array($res)) {
+        error_log('Web authentication throttle state unavailable: ' . $path);
+        return array('allowed' => false, 'retry_after' => 5, 'scope' => 'storage_error');
+    }
+    return $res;
+}
+
+// Atomically check AND reserve one login attempt under the exclusive lock before
+// password_verify() runs so parallel bursts cannot overshoot rate limits, and
+// fail closed (HTTP 429) if the throttle state cannot be read or written.
+function bs_web_auth_throttle_reserve($path, $server, $now = null) {
+    $ts = ($now === null) ? time() : (int)$now;
+    $ip = bs_web_auth_client_ip($server);
+    $res = bs_web_auth_throttle_io($path, function ($decoded) use ($ts, $ip) {
+        $clamped = false;
+        $state = bs_web_auth_throttle_prune($decoded, $ts, $clamped);
+        if (isset($state['ips'][$ip]) && $state['ips'][$ip]['blocked_until'] > $ts) {
+            return array(
+                'write' => $clamped,
+                'state' => $state,
+                'result' => array(
+                    'allowed' => false,
+                    'retry_after' => max(1, (int)($state['ips'][$ip]['blocked_until'] - $ts)),
+                    'scope' => 'ip',
+                    'reserved_ts' => null,
+                ),
+            );
+        }
+        if ($state['global_blocked_until'] > $ts) {
+            return array(
+                'write' => $clamped,
+                'state' => $state,
+                'result' => array(
+                    'allowed' => false,
+                    'retry_after' => max(1, (int)($state['global_blocked_until'] - $ts)),
+                    'scope' => 'global',
+                    'reserved_ts' => null,
+                ),
+            );
+        }
+        $nextState = bs_web_auth_throttle_add_attempt($state, $ip, $ts);
+        return array(
+            'write' => true,
+            'state' => $nextState,
+            'result' => array(
+                'allowed' => true,
+                'retry_after' => 0,
+                'scope' => null,
+                'reserved_ts' => $ts,
+            ),
+        );
+    });
+    if (!is_array($res)) {
+        error_log('Web authentication throttle reserve failed: ' . $path);
+        return array('allowed' => false, 'retry_after' => 5, 'scope' => 'storage_error', 'reserved_ts' => null);
+    }
+    return $res;
+}
+
+function bs_web_auth_throttle_record($path, $server, $success, $now = null, $refundGlobalTs = null) {
+    $ts = ($now === null) ? time() : (int)$now;
+    $ip = bs_web_auth_client_ip($server);
+    $ok = (bool)$success;
+    $res = bs_web_auth_throttle_io($path, function ($decoded) use ($ts, $ip, $ok, $refundGlobalTs) {
+        $state = bs_web_auth_throttle_prune($decoded, $ts);
+        if ($ok) {
+            unset($state['ips'][$ip]);
+            if ($refundGlobalTs !== null && is_numeric($refundGlobalTs)) {
+                $target = (int)$refundGlobalTs;
+                $idx = array_search($target, $state['global'], true);
+                if ($idx !== false) {
+                    array_splice($state['global'], $idx, 1);
+                }
+                if (count($state['global']) < 30 && $state['global_blocked_until'] > $ts) {
+                    $state['global_blocked_until'] = 0;
+                }
+            }
+            return array('write' => true, 'state' => $state, 'result' => true);
+        }
+        $state = bs_web_auth_throttle_add_attempt($state, $ip, $ts);
+        return array('write' => true, 'state' => $state, 'result' => true);
+    });
+    return ($res === true);
+}

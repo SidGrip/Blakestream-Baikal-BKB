@@ -7,4 +7,4 @@
 # buttons can still rewrite the files. Fan control and temp-watchdog stay on
 # their own crons.
 PYTHONDONTWRITEBYTECODE=1
-* * * * * www-data /usr/bin/flock -n /tmp/blakestream-combined-history.lock /usr/bin/python /opt/scripta/bin/combined-history-recorder.py
+* * * * * www-data /usr/bin/flock -n /run/blakestream/combined-history.lock /usr/bin/python /opt/scripta/bin/combined-history-recorder.py

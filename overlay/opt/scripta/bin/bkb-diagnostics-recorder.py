@@ -189,6 +189,12 @@ KNOWN_EXTRA_KEYS = (
     'DiagTraceExport',
     'DiagCoSnapshot',
     'CountersCoSnapshot',
+    'BridgeMultiAlgo',
+    'BridgeDevMode',
+    'BoardAlgoCode',
+    'AlgoSwitches',
+    'MixedAlgoBlocked',
+    'BridgeSetOptionDiagCode',
 )
 
 # Diag* share names are used only when both validity flags are 1 and every
@@ -1505,7 +1511,7 @@ def resolve_artifacts(paths, cache):
     found = []
     if not directory or not os.path.isdir(directory):
         return found
-    for name in ('custom.bin', 'stock.bin'):
+    for name in ('custom.bin', 'custom-v2.bin', 'custom-v2-dev.bin', 'stock.bin'):
         path = os.path.join(directory, name)
         row = hash_identity(path, cache, PROVENANCE_ARTIFACT)
         if row is not None:

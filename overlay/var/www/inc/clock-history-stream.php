@@ -720,11 +720,46 @@ function bs_clock_run_clear($data, $paths, $start, $end, $run_key, $now) {
     return $ok ? array('ok' => true, 'removed_samples' => $removed) : false;
 }
 
-function bs_clock_history_clear($path, $paths, $start, $end, $profile_key, $run_key, $now) {
-    $lock = @fopen('/tmp/blakestream-combined-history.lock', 'c');
+function bs_clock_history_open_lock($path) {
+    $st = @lstat($path);
+    if (is_array($st)) {
+        if (($st['mode'] & 0170000) !== 0100000 || (int)$st['nlink'] !== 1) return false;
+    } elseif (is_link($path) || file_exists($path)) {
+        return false;
+    }
+    $old_umask = umask(0117);
+    $lock = @fopen($path, 'c+b');
+    umask($old_umask);
     if ($lock === false) return false;
-    if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return false; }
+    $fst = @fstat($lock);
+    if (!is_array($fst) || ($fst['mode'] & 0170000) !== 0100000 || (int)$fst['nlink'] !== 1) {
+        @fclose($lock);
+        return false;
+    }
+    $st2 = @lstat($path);
+    if (!is_array($st2) || ($st2['mode'] & 0170000) !== 0100000 ||
+        $st2['dev'] !== $fst['dev'] || $st2['ino'] !== $fst['ino'] ||
+        !@flock($lock, LOCK_EX | LOCK_NB)) {
+        @fclose($lock);
+        return false;
+    }
+    return $lock;
+}
+
+function bs_clock_history_clear($path, $paths, $start, $end, $profile_key, $run_key, $now, $resolve_cb = null) {
+    $lock = bs_clock_history_open_lock('/run/blakestream/combined-history.lock');
+    if ($lock === false) return false;
     try {
+        if ($resolve_cb !== null) {
+            if (!is_callable($resolve_cb)) return false;
+            $resolved = call_user_func($resolve_cb);
+            if (!is_array($resolved) || count($resolved) !== 2 ||
+                !is_string($resolved[0]) || !is_array($resolved[1]) || empty($resolved[1])) {
+                return false;
+            }
+            $path = $resolved[0];
+            $paths = $resolved[1];
+        }
         $runs = bs_clock_history_read_runs($path);
         if ($runs !== null) return bs_clock_run_clear($runs, $paths, $start, $end, $run_key, $now);
         $history = new BSClockHistory($path, $run_key === '' ? null : $start, $end);
@@ -745,11 +780,18 @@ function bs_clock_history_clear($path, $paths, $start, $end, $profile_key, $run_
 }
 
 
-function bs_clock_history_clear_all($paths, $now) {
-    $lock = @fopen('/tmp/blakestream-combined-history.lock', 'c');
+function bs_clock_history_clear_all($paths, $now, $resolve_cb = null) {
+    $lock = bs_clock_history_open_lock('/run/blakestream/combined-history.lock');
     if ($lock === false) return false;
-    if (!flock($lock, LOCK_EX | LOCK_NB)) { fclose($lock); return false; }
     try {
+        if ($resolve_cb !== null) {
+            if (!is_callable($resolve_cb)) return false;
+            $resolved = call_user_func($resolve_cb);
+            if (!is_array($resolved) || empty($resolved)) {
+                return false;
+            }
+            $paths = $resolved;
+        }
         $empty = array('version' => 3, 'step_seconds' => 600, 'updated' => $now, 'runs' => array());
         return bs_clock_history_replace($paths, function($out) use ($empty) {
             bs_clock_history_write($out, bs_clock_history_json($empty));

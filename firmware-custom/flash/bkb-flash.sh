@@ -50,7 +50,14 @@ check_images() {
 
 wait_job() {
   local job=$1 expected=${2:-}
-  "${SSH[@]}" "$WRAPPER start-job $job"
+  "${SSH[@]}" "
+    set -eu
+    /bin/sh /opt/scripta/bin/prepare-runtime-dir.sh
+    exec 6>>/run/blakestream/pool-settings.lock
+    flock -n 6
+    '$WRAPPER' start-job '$job' 6>&-
+    exec 6>&-
+  "
   "${SSH[@]}" "
     i=0
     while [ \"\$i\" -lt 180 ]; do
@@ -90,14 +97,25 @@ guarded_read() {
     set -eu
     /bin/sh /opt/scripta/bin/prepare-runtime-dir.sh
     test ! -e /var/lib/blakestream-firstboot/firmware-recovery-required
+    exec 6>>/run/blakestream/pool-settings.lock
+    flock -n 6
+    exec 7>>/var/run/blakestream-miner-restart.lock
+    flock -n 7
     exec 9>>'$RUNDIR/bkb-firmware-start.lock'
     flock -n 9
     test ! -e '$RUNDIR/bkb-firmware.lock'
+    cleanup_guard() { rm -f -- '$RUNDIR/bkb-firmware.lock' '$RUNDIR/bkb-firmware.pid'; }
+    trap cleanup_guard EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     echo \$\$ > '$RUNDIR/bkb-firmware.pid'
     : > '$RUNDIR/bkb-firmware.lock'
     chown root:www-data '$RUNDIR/bkb-firmware.pid' '$RUNDIR/bkb-firmware.lock'
     chmod 0640 '$RUNDIR/bkb-firmware.pid' '$RUNDIR/bkb-firmware.lock'
-    trap 'rm -f -- "$RUNDIR/bkb-firmware.lock" "$RUNDIR/bkb-firmware.pid"' EXIT HUP INT TERM
+    exec 9>&-
+    exec 7>&-
+    exec 6>&-
     if [ '$mode' = backup ]; then
       rm -f -- '$remote_out'
       /usr/bin/python -u /opt/scripta/firmware/dfu_flash.py backup '$remote_out'

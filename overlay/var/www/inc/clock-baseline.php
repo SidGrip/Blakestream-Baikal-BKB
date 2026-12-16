@@ -5,6 +5,8 @@ function bs_clock_baseline_read($path = '/opt/scripta/etc/clock-baseline.json') 
     $bridge_images = array(
         'caf95856393914cf01436d07724e067f41dab9d1fa98057e7b3a272c16ab4a54' => '0e8467eddabf589ad94549a8d572c759',
         'd2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a' => '18babe0c4c67d9146e230f9dc423f2f2',
+        '3f3e4f292ac91045235212754b4248f1c86ba5c93b007145d57e82e643b5f969' => 'f3970aba479665c8677b75135eb2698b',
+        'a909c020140856d042bd6b60045d3aeaf08ccdab50e5699ea2dede83321aa87a' => 'baaa6c44cafaa87ebbf0ebc34804fb2b',
     );
     $raw = @file_get_contents($path, false, null, 0, 65537);
     $data = is_string($raw) && strlen($raw) <= 65536 ? json_decode($raw, true) : null;
@@ -23,17 +25,22 @@ function bs_clock_baseline_read($path = '/opt/scripta/etc/clock-baseline.json') 
         $data['power_scope'] !== 'whole-miner-wall-power')) return null;
     // Compatibility is explicit per reviewed binary; measured provenance stays unchanged.
     $compatible_hosts = array_key_exists('compatible_host_sha256', $data) ? $data['compatible_host_sha256'] : array();
-    if (!is_array($compatible_hosts) || count($compatible_hosts) > 8 ||
+    if (!is_array($compatible_hosts) || count($compatible_hosts) > 16 ||
         array_values($compatible_hosts) !== $compatible_hosts) return null;
     foreach ($compatible_hosts as $sha) {
         if (!is_string($sha) || !preg_match('/\A[a-f0-9]{64}\z/', $sha)) return null;
     }
     if (count(array_unique($compatible_hosts)) !== count($compatible_hosts)) return null;
     $compatible_bridges = array_key_exists('compatible_bridge_chip_md5', $data) ? $data['compatible_bridge_chip_md5'] : array();
+    $allowed_compatible_bridges = array(
+        '18babe0c4c67d9146e230f9dc423f2f2',
+        'f3970aba479665c8677b75135eb2698b',
+    );
     if (!is_array($compatible_bridges) || array_values($compatible_bridges) !== $compatible_bridges ||
-        count($compatible_bridges) > 1) return null;
+        count($compatible_bridges) > count($allowed_compatible_bridges) ||
+        count(array_unique($compatible_bridges)) !== count($compatible_bridges)) return null;
     foreach ($compatible_bridges as $md5) {
-        if ($md5 !== '18babe0c4c67d9146e230f9dc423f2f2') return null;
+        if (!in_array($md5, $allowed_compatible_bridges, true)) return null;
     }
     $rows = array();
     $has_power = false;

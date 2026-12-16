@@ -97,12 +97,16 @@ DELETE_PATHS=(
     "opt/scripta/etc/bkb-firmware-identity.json"
     "run/blakestream/bkb-firmware-identity.json"
     "opt/scripta/var/firmware-firstboot.log"
+    "opt/scripta/var/clock-estimates.json"
+    "run/blakestream/clock-estimates-live.json"
     "opt/scripta/var/security.log"
     "var/log/blakestream-security"
     "var/log/blakestream-miner"
     "var/log/blakestream-firstboot"
     "opt/scripta/firmware/BRIDGE_GLOBAL_V1_READY"
     "opt/scripta/firmware/BRIDGE_GLOBAL_V11_READY"
+    "opt/scripta/firmware/BRIDGE_MULTI_ALGO_V2_READY"
+    "opt/scripta/firmware/custom-v2-dev.bin"
     "run/blakestream/backup-upload.bin"
     "run/blakestream/backup-export.zip"
     "var/log/lighttpd/error.log"
@@ -154,6 +158,9 @@ assert_safe_parent etc/machine-id
 if [[ -L "$machine_id" ]]; then
     echo "refusing symlinked machine-id cleanup" >&2
     exit 1
+fi
+if [[ -e "$machine_id" ]]; then
+    rm -f -- "$machine_id"
 fi
 : > "$machine_id"
 if [[ $EUID -eq 0 ]]; then

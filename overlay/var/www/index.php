@@ -1,7 +1,13 @@
 <?php
 require_once __DIR__ . '/inc/web-security.php';
+require_once __DIR__ . '/inc/boot-status.php';
 bs_secure_session_start();
 if (!isset($_SESSION['_logged_']) || $_SESSION['_logged_'] !== true) {
+    header('Location: login.php' . (isset($_GET['network']) && $_GET['network'] === '1' ? '?network=1' : ''));
+    die();
+}
+$bsBootCheck = bs_boot_check_state();
+if (!empty($bsBootCheck['checking'])) {
     header('Location: login.php' . (isset($_GET['network']) && $_GET['network'] === '1' ? '?network=1' : ''));
     die();
 }
@@ -16,7 +22,7 @@ if ($bsCsrf === '') {
 <html lang="en" ng-app="Scripta">
 <head>
     <meta charset="utf-8">
-    <title>Blakestream-GaintB v2.3</title>
+    <title>Blakestream-GaintB v2.4</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="description" content="Blakestream miner controller">
     <meta name="author" content="Blakestream">
@@ -32,9 +38,9 @@ if ($bsCsrf === '') {
     <link href="css/theme.css" rel="stylesheet">
     <link href="css/alertify.css" rel="stylesheet">
     <link href='css/css.css' rel="stylesheet" type='text/css'>
-    <link href="css/blakestream-dark.css?v=category-algo-6" rel="stylesheet">
+    <link href="css/blakestream-dark.css?v=v24-multi-algo-97" rel="stylesheet">
     <script src="js/blakestream-theme.js?v=wifi-ui-1"></script>
-    <script src="js/blakestream-tooltips.js?v=pool-label-tips-2"></script>
+    <script src="js/blakestream-tooltips.js?v=v24-multi-algo-84"></script>
 </head>
 
 
@@ -74,14 +80,14 @@ if ($bsCsrf === '') {
 
                     <span class="navbar-text scripta-more">{{counter}}s</span>
 
-                    <button class="btn btn-danger btn-flat navbar-btn ng-cloak" ng-show="downNow"
-                        title="Hopefully it's restarting">
+                    <button class="btn btn-danger btn-flat navbar-btn ng-cloak bs-tip bs-tip-down" ng-show="downNow"
+                        data-tip="Hopefully it's restarting">
                     {{downTime}}s downtime
                     </button>
 
                     <button class="btn btn-default btn-flat navbar-btn bs-navbar-action bs-tip bs-tip-down bs-tip-right" ng-click="tick(1,1)"
                         aria-label="Refresh now" data-tip="Auto refresh in {{counter}}s">
-                    <i class="fa fa-refresh " ng-class="{'fa-spin':counter<2}"></i>
+                    <span class="bs-spinner" ng-show="counter<2" aria-hidden="true"></span><i class="fa fa-refresh" ng-hide="counter<2" aria-hidden="true"></i>
                     </button>
 
                     <button class="btn btn-default btn-flat navbar-btn bs-theme-toggle bs-tip bs-tip-down bs-tip-right" type="button"
@@ -105,7 +111,7 @@ if ($bsCsrf === '') {
         <!-- /.container-fluid -->
     </nav>
 </header>
-<div class="container" ng-class="{down:status.minerDown}">
+<div class="container" ng-class="{down: status.minerDown && !bsRestartUi.clock && !bsRestartUi.statusProfile}">
     <div ng-view>
         <h1 class="text-center">
         Loading Blakestream-GaintB...
@@ -117,7 +123,19 @@ if ($bsCsrf === '') {
 <div class="bs-modal-overlay ng-cloak" ng-show="bsConfirmShow" ng-click="bsConfirmBackdrop()">
     <div class="bs-modal-box" ng-class="bsConfirmBoxClass" ng-click="$event.stopPropagation()">
         <div class="bs-modal-title" ng-class="bsConfirmTitleClass" ng-show="bsConfirmTitle">{{bsConfirmTitle}}</div>
-        <div class="bs-modal-msg" ng-bind-html-unsafe="bsConfirmMsg"></div>
+        <div class="bs-modal-msg" ng-show="!settingsFirmware.overlay" ng-bind-html-unsafe="settingsFirmware.overlay ? '' : bsConfirmMsg"></div>
+        <div class="bs-modal-msg bs-fw-terminal-live" ng-show="settingsFirmware.overlay">
+            <div class="bs-fw-terminal">
+                <div class="bs-fw-terminal-head">
+                    <span class="bs-fw-spinner" aria-hidden="true"></span>
+                    <span>{{bsFwOverlay.title}} &mdash; {{bsFwOverlay.elapsed}}s elapsed &middot; mining may pause, do not power off</span>
+                </div>
+                <div class="bs-fw-terminal-timing" ng-show="bsFwOverlay.timing">{{bsFwOverlay.timing}}</div>
+                <div class="bs-fw-terminal-timing" role="status" ng-show="bsFwOverlay.abortText">{{bsFwOverlay.abortText}}</div>
+                <pre class="bs-fw-terminal-body">{{bsFwOverlay.text}}</pre>
+            </div>
+            <div class="bs-fw-power-warning">DO NOT POWER OFF</div>
+        </div>
         <div class="bs-modal-actions">
             <button type="button" class="btn btn-primary bs-modal-yes" ng-click="bsConfirmOk()" ng-show="bsConfirmShowOk !== false">{{bsConfirmYesLabel || 'OK'}}</button>
             <button type="button" class="btn btn-default bs-modal-no" ng-click="bsConfirmCancel()" ng-show="bsConfirmShowCancel !== false">{{bsConfirmNoLabel || 'Cancel'}}</button>
@@ -136,7 +154,7 @@ if ($bsCsrf === '') {
         &nbsp;-&nbsp;
         <span class="bs-tip" data-tip="{{bsSysStats.mem_used_mb}}M used of {{bsSysStats.mem_total_mb}}M total">Mem {{bsSysStats.mem_pct}}%</span>
         </span>
-        <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.3</a>
+        <a href='https://github.com/SidGrip/Blakestream-Baikal-BKB' target='_blank' rel='noopener noreferrer'>Blakestream-GaintB v2.4</a>
         &middot; Based on Baikal&rsquo;s fork of <a href='http://www.lateralfactory.com/' target='_blank' rel='noopener noreferrer'>Lateral Factory</a>&rsquo;s <a href='http://www.lateralfactory.com/scripta/' target='_blank' rel='noopener noreferrer'>Scripta</a>
         &middot; GPLv3
         </p>
@@ -159,19 +177,19 @@ if ($bsCsrf === '') {
 <script src="js/app.min.js">
 </script>
 
-<script src="ng/app.js?v=category-algo-6">
+<script src="ng/app.js?v=v24-multi-algo-99">
 </script>
 <script src="ng/services.js?v=20260518-clock-diagnostics">
 </script>
 <script src="ng/dev-activity.js?v=clock-index-1">
 </script>
-<script src="ng/controllers.js?v=category-algo-7">
+<script src="ng/controllers.js?v=v24-multi-algo-99">
 </script>
 <script src="ng/network-settings.js?v=20260930-ui-backup"></script>
-<script src="ng/wifi-settings.js?v=wifi-password-2"></script>
+<script src="ng/wifi-settings.js?v=v24-multi-algo-80"></script>
 <script src="ng/filters.js?v=pool-address-1">
 </script>
-<script src="ng/directives.js?v=category-algo-6">
+<script src="ng/directives.js?v=v24-multi-algo-85">
 </script>
 </body>
 </html>

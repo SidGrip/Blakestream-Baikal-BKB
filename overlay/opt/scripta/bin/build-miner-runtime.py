@@ -53,6 +53,7 @@ Exits:
 """
 
 from __future__ import print_function
+import errno
 import json
 import grp
 import os
@@ -70,6 +71,7 @@ OPTIONS = os.path.join(ETC_DIR, "miner.options.json")
 OPTION_POLICY = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "policy", "miner-options.json"))
 BRIDGE_GLOBAL_V1_READY = "/opt/scripta/firmware/BRIDGE_GLOBAL_V1_READY"
+BRIDGE_MULTI_ALGO_V2_READY = "/opt/scripta/firmware/BRIDGE_MULTI_ALGO_V2_READY"
 TEMP_STATE = os.path.join(RUNTIME_DIR, "temp-state.json")
 FAILOVER_CONFIG = os.path.join(ETC_DIR, "failover-config.json")
 MINER_RUNTIME_DIR = "/run/blakestream-miner"
@@ -83,6 +85,18 @@ BAIKAL_TEMP_MIN = 1
 BAIKAL_TEMP_MAX = 99
 BKB_DEV_CHIP_MD5 = "0e8467eddabf589ad94549a8d572c759"
 BKB_V1_CHIP_MD5 = "18babe0c4c67d9146e230f9dc423f2f2"
+BKB_V2_CHIP_MD5 = "f3970aba479665c8677b75135eb2698b"
+BKB_V2_DEV_CHIP_MD5 = "baaa6c44cafaa87ebbf0ebc34804fb2b"
+BKB_CLOCK_IMAGES = {
+    BKB_DEV_CHIP_MD5: "CUSTOM V1",
+    BKB_V1_CHIP_MD5: "CUSTOM V1",
+    BKB_V2_CHIP_MD5: "CUSTOM V2",
+    BKB_V2_DEV_CHIP_MD5: "CUSTOM V2",
+}
+BKB_MIXED_ALGO_IMAGES = {
+    BKB_V2_CHIP_MD5: "CUSTOM V2",
+    BKB_V2_DEV_CHIP_MD5: "CUSTOM V2",
+}
 # \Z, not $, so a final newline is not an exact index tuple.
 EXPERIMENTAL_CLOCK_INDEX_RE = re.compile(
     r"^(?:[8-9]|[1-2][0-9]|3[0-2])(?::(?:[8-9]|[1-2][0-9]|3[0-2])){2}\Z")
@@ -156,10 +170,11 @@ def write_json_atomic(path, data):
 
 def load_json(path, default=None):
     try:
-        with open(path, "r") as f:
-            return json.load(f)
-    except IOError:
-        if default is not None:
+        return _read_json_nofollow(path)
+    except (IOError, OSError) as e:
+        if default is not None and getattr(e, "errno", None) == errno.ENOENT:
+            return default
+        if default is not None and not os.path.lexists(path):
             return default
         raise
     except ValueError as e:
@@ -290,31 +305,143 @@ def board_clock_indices_equal(clock_index):
     return len(parts) == 3 and parts[0] == parts[1] == parts[2]
 
 
-def firmware_supports_clock_index(paths=None):
+def _read_verified_marker_digest(marker_path, allowed_images):
+    """Read and validate a root-owned bridge capability marker.
+
+    Returns the lowercase chip_md5 when the marker is a regular non-symlink
+    root-owned file with a paired (chip_md5, bridge_firmware) entry in
+    allowed_images; otherwise returns None (fail closed).
+    """
+    if not marker_path:
+        return None
+    try:
+        info = os.lstat(marker_path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
+        return None
+    if os.geteuid() == 0 and (info.st_uid != 0 or (info.st_mode & 0o022)):
+        return None
+    fields = {}
+    try:
+        with open(marker_path, "r") as handle:
+            for line in handle:
+                line = line.strip()
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    if k in ("chip_md5", "bridge_firmware"):
+                        if k in fields:
+                            return None
+                        fields[k] = v.strip()
+    except (IOError, OSError):
+        return None
+    chip = _exact_text(fields.get("chip_md5"))
+    fw = _exact_text(fields.get("bridge_firmware"))
+    if chip is None or fw is None:
+        return None
+    chip_l = chip.lower()
+    if chip_l in allowed_images and fw == allowed_images[chip_l]:
+        return chip_l
+    return None
+
+
+def _marker_supports_clock_index(marker_path):
+    return _read_verified_marker_digest(marker_path, BKB_CLOCK_IMAGES) is not None
+
+
+def _marker_supports_mixed_algorithms(marker_path):
+    return _read_verified_marker_digest(marker_path, BKB_MIXED_ALGO_IMAGES) is not None
+
+
+def _read_json_nofollow(path, max_bytes=262144):
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(path, flags)
+    owned = True
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise IOError("Non-regular JSON file")
+        if info.st_size > max_bytes:
+            raise IOError("JSON file exceeds size limit")
+        handle = os.fdopen(fd, "r")
+        owned = False
+        with handle:
+            raw = handle.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise IOError("JSON file exceeds size limit")
+            return json.loads(raw)
+    finally:
+        if owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
+def firmware_supports_clock_index(paths=None, marker_path=None):
+    """Return True only when the root-owned V1/V2 marker authorizes clocks.
+
+    The web-writable bkb-firmware-identity.json is never sufficient on its own;
+    if present, it must also agree with the root-owned marker (fail closed).
+    """
+    if marker_path is None:
+        marker_path = BRIDGE_GLOBAL_V1_READY
+    marker_digest = _read_verified_marker_digest(marker_path, BKB_CLOCK_IMAGES)
+    if marker_digest is None:
+        return False
     if paths is None:
         paths = (os.path.join(ETC_DIR, "bkb-firmware-identity.json"),)
     for path in paths:
+        if not os.path.lexists(path):
+            continue
         try:
-            with open(path, "r") as handle:
-                record = json.load(handle)
+            record = _read_json_nofollow(path)
         except (IOError, OSError, ValueError):
-            continue
+            return False
         if not isinstance(record, dict):
-            continue
+            return False
         chip = _exact_text(record.get("chip_md5"))
-        # The current RAM record takes precedence over a stale SD fallback.
-        images = {BKB_DEV_CHIP_MD5: "CUSTOM V1", BKB_V1_CHIP_MD5: "CUSTOM V1"}
-        return (chip is not None and chip.lower() in images and
-                record.get("identity") == images[chip.lower()])
-    return False
+        return (chip is not None and chip.lower() == marker_digest and
+                chip.lower() in BKB_CLOCK_IMAGES and
+                record.get("identity") == BKB_CLOCK_IMAGES[chip.lower()])
+    return True
+
+
+def firmware_supports_mixed_algorithms(paths=None, marker_path=None):
+    """Return True only when the root-owned V2 marker authorizes mixed algos.
+
+    The web-writable bkb-firmware-identity.json cannot independently authorize
+    mixed algorithms; if present, it must also agree with the root marker.
+    """
+    if marker_path is None:
+        marker_path = BRIDGE_MULTI_ALGO_V2_READY
+    marker_digest = _read_verified_marker_digest(marker_path, BKB_MIXED_ALGO_IMAGES)
+    if marker_digest is None:
+        return False
+    if paths is None:
+        paths = (os.path.join(ETC_DIR, "bkb-firmware-identity.json"),)
+    for path in paths:
+        if not os.path.lexists(path):
+            continue
+        try:
+            record = _read_json_nofollow(path)
+        except (IOError, OSError, ValueError):
+            return False
+        if not isinstance(record, dict):
+            return False
+        chip = _exact_text(record.get("chip_md5"))
+        return (chip is not None and chip.lower() == marker_digest and
+                chip.lower() in BKB_MIXED_ALGO_IMAGES and
+                record.get("identity") == BKB_MIXED_ALGO_IMAGES[chip.lower()])
+    return True
 
 
 def adjustable_clocks_enabled(path=None):
     if path is None:
         path = os.path.join(ETC_DIR, "scripta.conf")
     try:
-        with open(path, "r") as handle:
-            data = json.load(handle)
+        data = _read_json_nofollow(path)
     except (IOError, OSError, ValueError):
         return False
     return isinstance(data, dict) and data.get("userAdjustableClocks") is True
@@ -508,25 +635,71 @@ def apply_experimental_clock_index(options, explicit_clock_mode, identity_paths=
     return "enabled"
 
 
+CANONICAL_POOL_ALGOS = {
+    "blake256r8": "blake256r8",
+    "blakecoin": "blake256r8",
+    "blake256": "blake256r8",
+    "decred": "decred",
+    "blake256r14": "decred",
+    "sia": "sia",
+    "lbry": "lbry",
+    "pascal": "pascal",
+}
+
+
+def canonical_pool_algorithm(raw):
+    text = _exact_text(raw)
+    if text is None:
+        return "blake256r8"
+    norm = text.strip().lower()
+    if not norm:
+        return "blake256r8"
+    return CANONICAL_POOL_ALGOS.get(norm)
+
+
 def index_pools_by_id(saved_pools_doc):
-    """Return dict: pool_id -> pool_object (inheriting category algo when set)."""
+    """Return dict: pool_id -> pool_object using the same raw-catalog algo
+    precedence as PHP pool_algorithm(): an unsupported explicit pool algo is
+    never masked by a valid category algo."""
     out = {}
     for cat in saved_pools_doc.get("categories", []):
-        cat_algo = _exact_text(cat.get("algo"))
-        cat_algo = cat_algo.strip().lower() if cat_algo else ""
+        if not isinstance(cat, dict):
+            continue
+        cat_algo_raw = cat.get("algo")
+        cat_algo_text = _exact_text(cat_algo_raw)
+        cat_algo_nonempty = (cat_algo_raw is not None and
+                             (cat_algo_text is None or bool(cat_algo_text.strip())))
         for pool in cat.get("pools", []):
+            if not isinstance(pool, dict):
+                continue
             pid = pool.get("id")
             if pid:
                 entry = dict(pool)
-                if cat_algo:
-                    entry["algo"] = cat_algo
+                pool_algo_raw = pool.get("algo")
+                pool_algo_text = _exact_text(pool_algo_raw)
+                pool_invalid = False
+                if pool_algo_raw is not None:
+                    if pool_algo_text is None:
+                        pool_invalid = True
+                    elif pool_algo_text.strip() and canonical_pool_algorithm(pool_algo_text) is None:
+                        entry["algo"] = pool_algo_text.strip().lower()
+                        pool_invalid = True
+                if not pool_invalid and cat_algo_nonempty:
+                    entry["algo"] = (cat_algo_text.strip().lower()
+                                     if cat_algo_text is not None else cat_algo_raw)
                 out[pid] = entry
     return out
 
 
 def pool_algorithm(pool):
-    algo = _exact_text(pool.get("algo"))
-    return (algo.strip().lower() if algo else "") or "blake256r8"
+    if not isinstance(pool, dict):
+        return None
+    raw = pool.get("algo")
+    if raw is None:
+        return "blake256r8"
+    if _exact_text(raw) is None:
+        return None
+    return canonical_pool_algorithm(raw)
 
 
 def assignment_slot(value):
@@ -535,12 +708,19 @@ def assignment_slot(value):
     return _exact_text(value), None
 
 
-def check_primary_algorithms(assignments, pools):
+def check_primary_algorithms(assignments, pools, allow_mixed=False):
     assigned = []
     for board in ("0", "1", "2"):
         primary, _ = assignment_slot(assignments.get(board))
         if _exact_text(primary) and primary in pools:
-            assigned.append((board, pool_algorithm(pools[primary])))
+            algo = pool_algorithm(pools[primary])
+            if algo is None:
+                sys.stderr.write("Unsupported pool algorithm on Board %s: %r\n" %
+                                 (board, pools[primary].get("algo")))
+                return False
+            assigned.append((board, algo))
+    if allow_mixed:
+        return True
     if len(set(algo for _, algo in assigned)) > 1:
         sys.stderr.write("Mixed pool algorithms. All assigned boards must mine the same algorithm: %s\n" %
                          ", ".join("Board %s: %s" % item for item in assigned))
@@ -566,7 +746,8 @@ def main():
     saved = load_json(SAVED_POOLS, default={"categories": []})
     assignments = load_json(ASSIGNMENTS, default={"0": None, "1": None, "2": None})
     pool_index = index_pools_by_id(saved)
-    if not check_primary_algorithms(assignments, pool_index):
+    if not check_primary_algorithms(assignments, pool_index,
+                                    allow_mixed=firmware_supports_mixed_algorithms()):
         sys.exit(1)
     if sys.argv[1:] == ['--check-pool-algorithms']:
         return
@@ -601,9 +782,9 @@ def main():
                 sys.stderr.write("WARN: board %s failover == primary, ignoring\n" % board_id_str)
             elif primary_endpoint and failover_endpoint and primary_endpoint == failover_endpoint:
                 sys.stderr.write("WARN: board %s failover endpoint == primary endpoint, ignoring\n" % board_id_str)
-            elif primary_algo != failover_algo:
+            elif failover_algo is None or primary_algo != failover_algo:
                 sys.stderr.write("WARN: board %s failover algo (%s) != primary algo (%s), ignoring\n"
-                                 % (board_id_str, failover_algo, primary_algo))
+                                 % (board_id_str, failover_algo if failover_algo is not None else pool_index[failover_id].get("algo"), primary_algo))
             else:
                 explicit_failover_by_board[board_id_str] = failover_id
                 boards_with_explicit_failover.add(board_id_str)
@@ -640,7 +821,7 @@ def main():
         has_board_clocks)
     options["baikal-options"] = normalize_baikal_options(options.get("baikal-options"))
     options["baikal-clock-mode"] = clock_mode
-    if os.path.isfile(BRIDGE_GLOBAL_V1_READY):
+    if _marker_supports_clock_index(BRIDGE_GLOBAL_V1_READY):
         options["baikal-bridge-global"] = True
     else:
         options.pop("baikal-bridge-global", None)
@@ -766,7 +947,13 @@ def main():
     # manually edited configuration widen the loopback control plane.
     enforce_fixed_options(runtime)
     runtime.setdefault("scan-time", "0")
-    runtime.setdefault("no-submit-stale", True)
+    nss = runtime.get("no-submit-stale", True)
+    if isinstance(nss, bool):
+        runtime["no-submit-stale"] = nss
+    elif nss is None:
+        runtime["no-submit-stale"] = True
+    else:
+        runtime["no-submit-stale"] = (str(nss).strip().lower() == "true")
 
     # Write the runtime conf atomically
     try:

@@ -1,14 +1,19 @@
-"""Container-only GPIO redirection and shorter hardware settling delays."""
+"""Container-only GPIO/controller-ID redirection and shorter hardware settling delays."""
 import os
 import sys
 
 if os.path.isfile('/etc/bkb-firmware-qa-container'):
-    import __builtin__
+    try:
+        import __builtin__ as _builtins
+        _str_types = (basestring,)
+    except ImportError:
+        import builtins as _builtins
+        _str_types = (str,)
     import errno
     import json
     import time
 
-    original_open = __builtin__.open
+    original_open = _builtins.open
     original_sleep = time.sleep
     original_unlink = os.unlink
     original_fsync = os.fsync
@@ -53,10 +58,13 @@ if os.path.isfile('/etc/bkb-firmware-qa-container'):
             return getattr(self.handle, name)
 
     def fixture_open(path, *args, **kwargs):
-        if isinstance(path, basestring) and path.startswith('/sys/class/gpio_sw/'):
-            pin, node = path.rsplit('/', 2)[-2:]
-            path = path.replace('/sys/class/gpio_sw/', '/run/qa-hardware/gpio/', 1)
-            return GPIOFile(original_open(path, *args, **kwargs), pin, node)
+        if isinstance(path, _str_types):
+            if path.startswith('/sys/class/gpio_sw/'):
+                pin, node = path.rsplit('/', 2)[-2:]
+                path = path.replace('/sys/class/gpio_sw/', '/run/qa-hardware/gpio/', 1)
+                return GPIOFile(original_open(path, *args, **kwargs), pin, node)
+            if path == '/sys/class/sunxi_info/sys_info':
+                return original_open('/run/qa-hardware/sunxi_info', *args, **kwargs)
         return original_open(path, *args, **kwargs)
 
     def fixture_sleep(seconds):
@@ -65,7 +73,7 @@ if os.path.isfile('/etc/bkb-firmware-qa-container'):
             seconds = min(seconds, 0.02)
         return original_sleep(seconds)
 
-    __builtin__.open = fixture_open
+    _builtins.open = fixture_open
     time.sleep = fixture_sleep
     os.unlink = fixture_unlink
     os.fsync = fixture_fsync

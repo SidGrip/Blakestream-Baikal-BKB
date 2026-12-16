@@ -218,6 +218,29 @@ class ServiceTests(unittest.TestCase):
                 other.command('clear', now=1700001000)
         self.assertTrue(other.command('status', now=1700001000)['ok'])
 
+    def test_clear_side_rejects_mismatched_expected_target_without_clearing(self):
+        for at in range(1000, 1601, 60):
+            self.collect(at)
+        self.service.command('target', 'SD', now=1700001660)
+        before = self.service.command('status', now=1700001660)
+        self.assertEqual(before['target'], 'SD')
+        before_work = sum(c['difficulty'] for c in before['contexts'])
+        self.assertGreater(before_work, 0)
+        # Move Measured Rates from SD to RAM, then submit stale RAM:SD clear-side.
+        self.service.command('target', 'RAM', now=1700001700)
+        res = self.service.command('clear-side', 'RAM:SD', now=1700001705)
+        self.assertFalse(res.get('ok'))
+        self.assertTrue(res.get('conflict'))
+        self.assertEqual(res.get('target'), 'RAM')
+        after = self.service.command('status', now=1700001705)
+        self.assertTrue(after['ok'], 'conflict must not poison published summary')
+        self.assertEqual(sum(c['difficulty'] for c in after['contexts']), before_work,
+                         'moved measured history must survive stale clear-side request')
+        # Matching RAM:RAM clears as expected.
+        cleared = self.service.command('clear-side', 'RAM:RAM', now=1700001710)
+        self.assertTrue(cleared['ok'])
+        self.assertEqual(cleared['contexts'], [])
+
 
 if __name__ == '__main__':
     unittest.main()

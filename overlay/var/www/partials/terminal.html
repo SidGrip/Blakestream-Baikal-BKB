@@ -1,22 +1,44 @@
-<style>
-  .terminal-page { margin-top: 16px; }
-  .terminal-toolbar { margin-bottom: 10px; }
-  .terminal-toolbar .text-muted { margin-left: 10px; }
-  .terminal-frame-wrap {
-    height: calc(100vh - 270px);
-    min-height: 460px;
-    border: 1px solid #2b3642;
-    background: #000;
-  }
-  #shellinaboxframe { width: 100%; height: 100%; border: 0; display: block; }
-</style>
+<div class="bs-glass-page bs-terminal-page">
+<h3 class="sr-only">Terminal</h3>
 
-<div class="terminal-page">
-  <div class="terminal-toolbar">
-    <a class="btn btn-default btn-sm" href="/terminal/" target="_blank" rel="noopener noreferrer">Open in new window</a>
-    <span class="text-muted">HTTPS &middot; Sign in with your Linux SSH account.</span>
+<section class="bs-ui-card bs-terminal-card">
+  <div class="bs-ui-card-head bs-terminal-head">
+    <div class="bs-terminal-head-left">
+      <span class="bs-ui-card-title">SSH Terminal</span>
+      <span class="bs-ui-badge bs-ui-badge-accent"><i class="fa fa-lock" aria-hidden="true"></i> HTTPS</span>
+      <span class="bs-terminal-hint">Sign in with your Linux SSH account.</span>
+    </div>
+    <div class="bs-history-flip bs-terminal-flip" ng-class="{'is-flipped': bsTerminalReconnectConfirm}">
+      <div class="bs-history-flip-inner">
+        <div class="bs-history-flip-face bs-history-flip-front bs-terminal-head-actions" aria-hidden="{{bsTerminalReconnectConfirm}}">
+          <button type="button" class="btn btn-default btn-xs"
+                  ng-click="bsRequestTerminalReconnect()"
+                  ng-attr-tabindex="{{bsTerminalReconnectConfirm ? -1 : 0}}">
+            <i class="fa fa-refresh" aria-hidden="true"></i> Reconnect
+          </button>
+          <a class="btn btn-default btn-xs" href="/terminal/" target="_blank" rel="noopener noreferrer"
+             ng-attr-tabindex="{{bsTerminalReconnectConfirm ? -1 : 0}}">
+            <i class="fa fa-external-link" aria-hidden="true"></i> Open in new window
+          </a>
+        </div>
+        <div class="bs-history-flip-face bs-history-flip-back bs-history-confirm-bar" aria-hidden="{{!bsTerminalReconnectConfirm}}">
+          <span class="bs-history-confirm-prompt">Reconnect terminal session?</span>
+          <button type="button" class="btn btn-default btn-xs"
+                  ng-click="bsCancelTerminalReconnect()"
+                  ng-attr-tabindex="{{bsTerminalReconnectConfirm ? 0 : -1}}">
+            Cancel
+          </button>
+          <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass"
+                  ng-click="bsConfirmTerminalReconnect()"
+                  ng-attr-tabindex="{{bsTerminalReconnectConfirm ? 0 : -1}}">
+            Reconnect
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
-  <div class="terminal-frame-wrap">
+  <div class="bs-terminal-frame-wrap">
     <iframe id="shellinaboxframe" src="/terminal/" title="SSH terminal" referrerpolicy="same-origin"></iframe>
   </div>
+</section>
 </div>

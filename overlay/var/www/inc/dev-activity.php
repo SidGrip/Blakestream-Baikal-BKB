@@ -122,6 +122,31 @@ function dev_activity_zero_one_bool($v) {
     return null;
 }
 
+function dev_activity_safe_label($v) {
+    if (!is_string($v)) return null;
+    $t = trim($v);
+    if ($t === '' || strlen($t) > 32) return null;
+    if (preg_match('/^[A-Za-z0-9._ -]+$/', $t) !== 1) return null;
+    return $t;
+}
+
+function dev_activity_v2_diag_label($code) {
+    if ($code === null || !is_string($code) || preg_match('/^[0-9]+$/', $code) !== 1) return null;
+    $n = (int) $code;
+    if ($n === 0) return null;
+    if ($n === 0xE0) return 'bad host index';
+    if ($n === 0xE1) return 'bad dest selector';
+    if ($n === 0xE2) return 'bad clock code';
+    if ($n >= 0xA0 && $n <= 0xA2) return 'host ' . ($n - 0xA0) . ' state gate rejected';
+    if ($n >= 0xB0 && $n <= 0xBB) {
+        $host = (int)(($n - 0xB0) / 4);
+        $unit = ($n - 0xB0) % 4;
+        return 'host ' . $host . ' unit ' . $unit . ' not ready';
+    }
+    if ($n >= 0xD1 && $n <= 0xD7) return sprintf('SPI board sender failed (mask 0x%X)', $n & 0x07);
+    return sprintf('0x%02X', $n);
+}
+
 function dev_activity_decode_json($raw, $depth) {
     if (!defined('JSON_BIGINT_AS_STRING')) return null;
     if (!is_string($raw)) return null;
@@ -274,6 +299,8 @@ function dev_activity_extension_keys() {
         'DiagTraceDropped', 'TraceDropped', 'trace_dropped',
         'DiagTraceRecorded', 'TraceRecorded', 'trace_recorded',
         'DiagTraceExport',
+        'BridgeMultiAlgo', 'BridgeDevMode', 'BoardAlgoCode',
+        'AlgoSwitches', 'MixedAlgoBlocked', 'BridgeSetOptionDiagCode',
     );
 }
 
@@ -299,6 +326,15 @@ function dev_activity_empty_board($id, $present) {
         'bridge_status_echo' => null,
         'bridge_status_echo_code' => null,
         'command_verified' => null,
+        'fw_ver' => null,
+        'bridge_multi_algo' => null,
+        'bridge_dev_mode' => null,
+        'algo' => null,
+        'board_algo_code' => null,
+        'algo_switches' => null,
+        'mixed_algo_blocked' => null,
+        'set_option_diag_code' => null,
+        'set_option_diag_label' => null,
         'last_info_ok' => null,
         'last_result_ok' => null,
         'nonce' => null,
@@ -452,6 +488,29 @@ function dev_activity_parse_board_fields($row) {
         'dev_activity_bool'
     );
     $b['command_verified'] = $verified_conflict ? null : $verified;
+
+    list(, $fwv, $fwv_conflict) = dev_activity_pick($row, array('FWV'), 'dev_activity_nonneg');
+    $b['fw_ver'] = $fwv_conflict ? null : $fwv;
+    list(, $multi_algo, $multi_conflict) = dev_activity_pick($row, array('BridgeMultiAlgo'), 'dev_activity_zero_one_bool');
+    $b['bridge_multi_algo'] = $multi_conflict ? null : $multi_algo;
+    list(, $dev_mode, $dev_conflict) = dev_activity_pick($row, array('BridgeDevMode'), 'dev_activity_zero_one_bool');
+    $b['bridge_dev_mode'] = $dev_conflict ? null : $dev_mode;
+    if ($info_state === '0' || $info_state === 'bad') {
+        $b['fw_ver'] = null;
+        $b['bridge_multi_algo'] = null;
+        $b['bridge_dev_mode'] = null;
+    }
+    list(, $algo_lbl, $algo_conflict) = dev_activity_pick($row, array('Algo'), 'dev_activity_safe_label');
+    $b['algo'] = $algo_conflict ? null : $algo_lbl;
+    list(, $algo_code, $algo_code_conflict) = dev_activity_pick($row, array('BoardAlgoCode'), 'dev_activity_nonneg');
+    $b['board_algo_code'] = $algo_code_conflict ? null : $algo_code;
+    list(, $algo_sw, $algo_sw_conflict) = dev_activity_pick($row, array('AlgoSwitches'), 'dev_activity_nonneg');
+    $b['algo_switches'] = $algo_sw_conflict ? null : $algo_sw;
+    list(, $mixed_blk, $mixed_blk_conflict) = dev_activity_pick($row, array('MixedAlgoBlocked'), 'dev_activity_nonneg');
+    $b['mixed_algo_blocked'] = $mixed_blk_conflict ? null : $mixed_blk;
+    list(, $diag_code, $diag_code_conflict) = dev_activity_pick($row, array('BridgeSetOptionDiagCode'), 'dev_activity_positive_code');
+    $b['set_option_diag_code'] = $diag_code_conflict ? null : $diag_code;
+    $b['set_option_diag_label'] = dev_activity_v2_diag_label($b['set_option_diag_code']);
 
     list(, $last_info, $last_info_conflict) = dev_activity_pick($row, array('DiagLastInfoOk'), 'dev_activity_zero_one');
     list(, $last_result, $last_result_conflict) = dev_activity_pick($row, array('DiagLastResultOk'), 'dev_activity_zero_one');

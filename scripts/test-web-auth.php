@@ -22,6 +22,7 @@ auth_expect(mkdir($tmp, 0700), 'temporary fixture directory');
 register_shutdown_function(function () use ($tmp) { if (is_dir($tmp)) auth_remove_tree($tmp); });
 $helper = realpath(__DIR__ . '/../overlay/var/www/inc/web-auth.php');
 $securityHelper = realpath(__DIR__ . '/../overlay/var/www/inc/web-security.php');
+$bootStatusHelper = realpath(__DIR__ . '/../overlay/var/www/inc/boot-status.php');
 $credential = $tmp . '/credential';
 $log = $tmp . '/security.log';
 $custom = 'Synthetic-custom:7!';
@@ -214,8 +215,10 @@ auth_expect(substr_count(file_get_contents($concurrent), 'web login-FAIL') === 3
 $loginSource = file_get_contents(__DIR__ . '/../overlay/var/www/f_login.php');
 $loginSource = str_replace(
     array("__DIR__ . '/inc/web-auth.php'", "__DIR__ . '/inc/web-security.php'",
+        "__DIR__ . '/inc/boot-status.php'",
         "'/opt/scripta/etc/uipasswd'", "'/opt/scripta/var/security.log'"),
     array(var_export($helper, true), var_export($securityHelper, true),
+        var_export($bootStatusHelper, true),
         var_export($credential, true), var_export($tmp . '/endpoint.log', true)),
     $loginSource);
 auth_expect(strpos($loginSource, '/opt/scripta/') === false, 'endpoint fixture cannot access system paths');
@@ -325,4 +328,130 @@ if (is_file($sshPath)) {
     auth_expect(strpos($ssh, 'flock -u 9') > strpos($ssh, '>> "$SEC"'), 'SSH append happens under lock');
 }
 
-echo "PASS bcrypt-only login/save, input boundaries, audit redaction, errors and concurrent writers\n";
+// Regression: server-side login attempt throttling
+$throttleFile = $tmp . '/throttle-test.json';
+$srvA = array('REMOTE_ADDR' => '198.51.100.10');
+$srvB = array('REMOTE_ADDR' => '198.51.100.20');
+$t0 = 1700000000;
+auth_expect(bs_web_auth_throttle_path('/opt/scripta/var/security.log') === '/run/blakestream/login-throttle.json',
+    'production throttle state uses /run/blakestream tmpfs');
+for ($i = 0; $i < 4; $i++) {
+    auth_expect(bs_web_auth_throttle_check($throttleFile, $srvA, $t0)['allowed'] === true, 'first 4 attempts allowed');
+    auth_expect(bs_web_auth_throttle_record($throttleFile, $srvA, false, $t0) === true, 'failure recorded');
+}
+// 5th failure activates bounded 2s per-IP backoff
+auth_expect(bs_web_auth_throttle_record($throttleFile, $srvA, false, $t0) === true, '5th failure recorded');
+$chk5 = bs_web_auth_throttle_check($throttleFile, $srvA, $t0);
+auth_expect($chk5['allowed'] === false && $chk5['retry_after'] === 2 && $chk5['scope'] === 'ip',
+    '5th failure enforces 2s per-IP backoff');
+// Different IP is unaffected by single-IP backoff
+auth_expect(bs_web_auth_throttle_check($throttleFile, $srvB, $t0)['allowed'] === true,
+    'other IP remains unaffected by single-IP backoff');
+// Cooldown expires automatically (never permanent lockout) and success clears IP history
+auth_expect(bs_web_auth_throttle_check($throttleFile, $srvA, $t0 + 3)['allowed'] === true,
+    'per-IP cooldown expires automatically');
+auth_expect(bs_web_auth_throttle_record($throttleFile, $srvA, true, $t0 + 3) === true,
+    'successful login clears IP failure history');
+auth_expect(bs_web_auth_throttle_record($throttleFile, $srvA, false, $t0 + 4) === true,
+    'fresh failure after success starts clean');
+auth_expect(bs_web_auth_throttle_check($throttleFile, $srvA, $t0 + 4)['allowed'] === true,
+    'single failure after success is not immediately throttled');
+// Global CPU shield activates after 30 distributed failures within 60s and decays cleanly
+$globalFile = $tmp . '/throttle-global.json';
+for ($i = 0; $i < 30; $i++) {
+    $distSrv = array('REMOTE_ADDR' => '192.0.2.' . (($i % 250) + 1));
+    auth_expect(bs_web_auth_throttle_record($globalFile, $distSrv, false, $t0) === true, 'distributed failure recorded');
+}
+$chkGlobal = bs_web_auth_throttle_check($globalFile, array('REMOTE_ADDR' => '203.0.113.99'), $t0);
+auth_expect($chkGlobal['allowed'] === false && $chkGlobal['scope'] === 'global' && $chkGlobal['retry_after'] >= 5,
+    'distributed multi-IP flood activates bounded global backoff');
+auth_expect(bs_web_auth_throttle_check($globalFile, array('REMOTE_ADDR' => '203.0.113.99'), $t0 + 31)['allowed'] === true,
+    'global backoff expires automatically');
+// Bounded IP map never grows past 256 entries
+$capFile = $tmp . '/throttle-cap.json';
+for ($i = 0; $i < 270; $i++) {
+    $capSrv = array('REMOTE_ADDR' => '10.0.' . intdiv($i, 200) . '.' . (($i % 200) + 1));
+    bs_web_auth_throttle_record($capFile, $capSrv, false, $t0 + $i);
+}
+$capData = json_decode(file_get_contents($capFile), true);
+auth_expect(is_array($capData) && count($capData['ips']) <= 256, 'throttle IP map bounded to <=256 entries');
+// Actual f_login.php rejects throttled client BEFORE password_verify even if correct password supplied
+$thrSrv = array('REMOTE_ADDR' => '198.51.100.77');
+for ($i = 0; $i < 5; $i++) {
+    bs_web_auth_throttle_record($tmp . '/login-throttle.json', $thrSrv, false, time());
+}
+$throttledCode = 'ini_set("session.save_path", ' . var_export($tmp, true) . '); $_SERVER = ' . var_export($thrSrv, true) . '; $_POST = ' . var_export(array('userPassword' => $custom), true) . '; ' . $loginSource . '; echo "|" . http_response_code() . "|" . (!empty($_SESSION["_logged_"]) ? "1" : "0");';
+$throttledRes = auth_finish_php(auth_start_php($throttledCode));
+auth_expect($throttledRes === array('0|429|0', ''), 'f_login.php returns HTTP 429 and skips auth while IP is in backoff');
+
+// Regression:
+// 1. Pre-bcrypt atomic reservation counts attempts immediately under lock so bursts cannot overshoot.
+$resFile = $tmp . '/throttle-reserve.json';
+$resSrv = array('REMOTE_ADDR' => '198.51.100.88');
+for ($i = 0; $i < 5; $i++) {
+    $r = bs_web_auth_throttle_reserve($resFile, $resSrv, $t0);
+    auth_expect($r['allowed'] === true && $r['reserved_ts'] === $t0, 'reserve allows first 5 attempts');
+}
+$r6 = bs_web_auth_throttle_reserve($resFile, $resSrv, $t0);
+auth_expect($r6['allowed'] === false && $r6['scope'] === 'ip' && $r6['retry_after'] === 2,
+    '6th simultaneous reserve is immediately blocked before password_verify');
+// Successful login clears IP attempts and refunds the reserved global slot.
+$refFile = $tmp . '/throttle-refund.json';
+$refRes = bs_web_auth_throttle_reserve($refFile, $resSrv, $t0);
+auth_expect($refRes['allowed'] === true, 'initial reserve succeeds');
+auth_expect(bs_web_auth_throttle_record($refFile, $resSrv, true, $t0, $refRes['reserved_ts']) === true, 'success clears IP and refunds global');
+$refData = json_decode(file_get_contents($refFile), true);
+auth_expect(empty($refData['ips']) && empty($refData['global']), 'successful login leaves zero lingering IP or global reservation');
+// 2. Backward NTP clock jump clamps AND persists per-IP (<=60s) and global (<=30s) deadlines on deny
+//    so expiry at T + cap + 1 actually admits the client instead of sliding forever.
+$ntpFile = $tmp . '/throttle-ntp.json';
+file_put_contents($ntpFile, json_encode(array(
+    'ips' => array('198.51.100.99' => array('attempts' => array($t0 + 3600), 'blocked_until' => $t0 + 3660, 'last' => $t0 + 3600)),
+    'global' => array($t0 + 3600),
+    'global_blocked_until' => $t0 + 3630,
+)));
+$ntpIpRes = bs_web_auth_throttle_reserve($ntpFile, array('REMOTE_ADDR' => '198.51.100.99'), $t0);
+auth_expect($ntpIpRes['allowed'] === false && $ntpIpRes['retry_after'] <= 60,
+    'backward NTP clock step clamps per-IP cooldown to <=60s cap');
+$ntpStored = json_decode(file_get_contents($ntpFile), true);
+auth_expect($ntpStored['ips']['198.51.100.99']['blocked_until'] === $t0 + 60 && $ntpStored['global_blocked_until'] === $t0 + 30,
+    'denied request persists clamped per-IP (t0+60) and global (t0+30) deadlines to disk');
+$ntpGlbChk = bs_web_auth_throttle_check($ntpFile, array('REMOTE_ADDR' => '198.51.100.100'), $t0);
+auth_expect($ntpGlbChk['allowed'] === false && $ntpGlbChk['retry_after'] <= 30,
+    'backward NTP clock step clamps global cooldown to <=30s cap');
+$ntpGlbAfter = bs_web_auth_throttle_reserve($ntpFile, array('REMOTE_ADDR' => '198.51.100.100'), $t0 + 31);
+auth_expect($ntpGlbAfter['allowed'] === true,
+    'other IP is admitted at T+31 after clamped global deadline expires');
+$ntpIpAfter = bs_web_auth_throttle_reserve($ntpFile, array('REMOTE_ADDR' => '198.51.100.99'), $t0 + 61);
+auth_expect($ntpIpAfter['allowed'] === true,
+    'blocked IP is admitted at T+61 after persisted clamped deadline expires');
+// 3. Unwritable/symlink/corrupt/oversized throttle storage fails closed (HTTP 429 / storage_error), never fails open.
+$symThrottle = $tmp . '/throttle-symlink.json';
+symlink($tmp . '/security.log', $symThrottle);
+$failClosed = bs_web_auth_throttle_reserve($symThrottle, $resSrv, $t0);
+auth_expect($failClosed['allowed'] === false && $failClosed['scope'] === 'storage_error' && $failClosed['retry_after'] >= 1,
+    'symlink/unavailable throttle storage fails closed instead of failing open');
+auth_expect(bs_web_auth_throttle_record($symThrottle, $resSrv, false, $t0) === false,
+    'failed throttle state write propagates false');
+$corruptThrottle = $tmp . '/throttle-corrupt.json';
+file_put_contents($corruptThrottle, '{not valid json');
+$corruptRes = bs_web_auth_throttle_reserve($corruptThrottle, $resSrv, $t0);
+auth_expect($corruptRes['allowed'] === false && $corruptRes['scope'] === 'storage_error',
+    'corrupt JSON throttle file fails closed instead of resetting to empty state');
+$oversizedThrottle = $tmp . '/throttle-oversized.json';
+file_put_contents($oversizedThrottle, str_repeat(' ', 131073));
+$oversizedRes = bs_web_auth_throttle_check($oversizedThrottle, $resSrv, $t0);
+auth_expect($oversizedRes['allowed'] === false && $oversizedRes['scope'] === 'storage_error',
+    'oversized (>128KB) throttle file fails closed instead of resetting to empty state');
+$emptyThrottle = $tmp . '/throttle-empty.json';
+file_put_contents($emptyThrottle, '');
+$emptyRes = bs_web_auth_throttle_reserve($emptyThrottle, $resSrv, $t0);
+auth_expect($emptyRes['allowed'] === false && $emptyRes['scope'] === 'storage_error',
+    'existing 0-byte throttle file fails closed on reserve instead of treating as fresh state');
+$emptyChk = bs_web_auth_throttle_check($emptyThrottle, $resSrv, $t0);
+auth_expect($emptyChk['allowed'] === false && $emptyChk['scope'] === 'storage_error',
+    'existing 0-byte throttle file fails closed on check instead of treating as fresh state');
+auth_expect(filesize($emptyThrottle) === 0,
+    'fail-closed 0-byte throttle file is left untouched');
+
+echo "PASS bcrypt-only login/save, input boundaries, audit redaction, errors, throttling and concurrent writers\n";

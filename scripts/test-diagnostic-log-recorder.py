@@ -347,6 +347,9 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn('Automatic fan: 65%', cooling)
         self.assertIn('Automatic fan: 100%', cooling)
 
+        ev_idle, _ = logs.describe_event('Fan', 'auto=True status=idle fan=0% all boards idle (miner stopped)')
+        self.assertEqual(ev_idle[0]['message'], 'Automatic fan: idle; all boards idle (miner stopped)')
+
 
 if __name__ == '__main__':
     unittest.main()

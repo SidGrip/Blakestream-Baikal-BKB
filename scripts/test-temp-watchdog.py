@@ -145,6 +145,22 @@ class WatchdogTests(unittest.TestCase):
         self.assertIn('board 0 DISABLE', self.output.getvalue())
         self.assertIn('board 0 RECOVER', self.output.getvalue())
 
+    def test_all_boards_idle_suppresses_connection_refused_warning(self):
+        assign = self.root / 'board-assignments.json'
+        assign.write_text(json.dumps({
+            '0': {'primary': None, 'failover': None},
+            '1': {'primary': None, 'failover': None},
+            '2': {'primary': None, 'failover': None},
+        }))
+        self.assertEqual(self.query(failure=OSError(errno.ECONNREFUSED, 'Connection refused')), {})
+        self.clock = 1200
+        self.assertEqual(self.query(failure=OSError(errno.ECONNREFUSED, 'Connection refused')), {})
+        self.assertEqual(self.output.getvalue(), '')
+        # Once a board is assigned, connection refused reports normally again.
+        assign.write_text(json.dumps({'0': {'primary': 'p-blc-0'}, '1': None, '2': None}))
+        self.assertEqual(self.query(failure=OSError(errno.ECONNREFUSED, 'Connection refused')), {})
+        self.assertIn('waiting for sgminer API', self.output.getvalue())
+
 
 if __name__ == '__main__':
     unittest.main()

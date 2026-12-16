@@ -50,6 +50,7 @@ import errno
 import json
 import os
 import socket
+import stat
 import sys
 import time
 
@@ -64,11 +65,35 @@ DEFAULT_API_PORT = 4028
 BAIKAL_POOL_UNSET = -1   # matches BAIKAL_POOL_UNSET in driver-baikal.h
 
 
+def _read_json_nofollow(path, max_bytes=262144):
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    fd = os.open(path, flags)
+    owned = True
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise IOError('Non-regular JSON file')
+        if info.st_size > max_bytes:
+            raise IOError('JSON file exceeds size limit')
+        handle = os.fdopen(fd, 'r')
+        owned = False
+        with handle:
+            raw = handle.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise IOError('JSON file exceeds size limit')
+            return json.loads(raw)
+    finally:
+        if owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+
+
 def load_assignments(path):
     try:
-        with open(path, 'r') as f:
-            return json.load(f)
-    except IOError as e:
+        return _read_json_nofollow(path)
+    except (IOError, OSError) as e:
         if getattr(e, 'errno', None) != errno.ENOENT:
             sys.stderr.write('apply-board-assignments: cannot read %s, using all-idle default: %s\n'
                              % (path, e))
@@ -81,9 +106,8 @@ def load_assignments(path):
 
 def load_temp_state(path):
     try:
-        with open(path, 'r') as f:
-            return json.load(f)
-    except IOError as e:
+        return _read_json_nofollow(path)
+    except (IOError, OSError) as e:
         if getattr(e, 'errno', None) == errno.ENOENT:
             return {}
         sys.stderr.write('apply-board-assignments: CRITICAL cannot read %s: %s\n'
@@ -107,9 +131,8 @@ def load_poolmap(path):
     leave sgminer running with mis-pinned ASCs.
     """
     try:
-        with open(path, 'r') as f:
-            d = json.load(f)
-    except IOError as e:
+        d = _read_json_nofollow(path)
+    except (IOError, OSError) as e:
         sys.stderr.write('apply-board-assignments: CRITICAL cannot read poolmap %s: %s\n'
                          % (path, e))
         return None

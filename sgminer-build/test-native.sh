@@ -105,11 +105,116 @@ run_helpers() {
         run_bin "${OUT}/test-bkb-diag-concurrency"
 }
 
+prepare_harness_headers() {
+    mkdir -p "${OUT}/include"
+    rm -f "${OUT}/include/config.h" "${OUT}/include/jansson_config.h"
+    # Harness-only headers for unconfigured source trees. When ${SRC} has
+    # already been configured (e.g., inside build-arm.sh), use its generated
+    # config.h and jansson_config.h instead of emitting duplicate definitions.
+    if [[ ! -f "${SRC}/config.h" ]]; then
+        cat > "${OUT}/include/config.h" <<'EOF'
+#define HAVE_STDINT_H 1
+#define HAVE_STDBOOL_H 1
+#define HAVE_UNISTD_H 1
+#define HAVE_SYS_STAT_H 1
+#define HAVE_SYS_TYPES_H 1
+#define HAVE_STRING_H 1
+#define HAVE_STDLIB_H 1
+#define HAVE_ALLOCA_H 1
+#define HAVE_ALLOCA 1
+#define HAVE_FCNTL_H 1
+#define HAVE_LOCALE_H 1
+#define HAVE_ENDIAN_H 1
+#define HAVE_STRTOLL 1
+#define HAVE_SNPRINTF 1
+#define HAVE_VSNPRINTF 1
+#define HAVE_OPEN 1
+#define HAVE_READ 1
+#define HAVE_CLOSE 1
+#define HAVE_GETPID 1
+#define HAVE_GETTIMEOFDAY 1
+#define USE_USBUTILS 1
+#define USE_BAIKAL 1
+#define HAVE_LIBCURL 1
+#define STDC_HEADERS 1
+#define VERSION "5.6.2-BK_cod3gen_MOD"
+#define PACKAGE "sgminer"
+#define PACKAGE_VERSION VERSION
+#define PACKAGE_STRING PACKAGE " " VERSION
+#define EXECV_2ND_ARG_TYPE char * const *
+#define SGMINER_PREFIX "/opt/scripta/bin"
+EOF
+    fi
+    if [[ ! -f "${SRC}/submodules/jansson/src/jansson_config.h" ]]; then
+        cat > "${OUT}/include/jansson_config.h" <<'EOF'
+#ifndef JANSSON_CONFIG_H
+#define JANSSON_CONFIG_H
+#include <stdint.h>
+#define JSON_INLINE inline
+#define JSON_INTEGER_IS_LONG_LONG 1
+#define JSON_HAVE_LOCALECONV 1
+#endif
+EOF
+    fi
+}
+
 run_tsan() {
     echo "== native concurrency (ThreadSanitizer) =="
     compile_diag "${ROOT}/scripts/test-bkb-diag-concurrency.c" test-bkb-diag-concurrency-tsan tsan
     TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1} \
         run_bin "${OUT}/test-bkb-diag-concurrency-tsan" no-aslr
+
+    prepare_harness_headers
+    local -a tsan_core_flags=(
+        -std=gnu11 -fcommon -Wall -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable
+        -Wno-format -Wno-sign-compare -Wno-missing-field-initializers
+        -pthread -g -O1 -fno-omit-frame-pointer
+        -ffunction-sections -fdata-sections
+        -fsanitize=thread
+        -D_GNU_SOURCE
+        -include stdint.h
+        -I"${OUT}/include"
+        -I"${SRC}"
+        -I"${SRC}/sph"
+        -I"${SRC}/submodules/jansson/src"
+        -I"${SRC}/submodules/libusb-bk/libusb"
+    )
+    local -a algo_sources=(
+        "${SRC}/algorithm.c"
+        "${SRC}/algorithm/blakecoin.c"
+        "${SRC}/algorithm/blake256.c"
+        "${SRC}/algorithm/decred.c"
+        "${SRC}/algorithm/sia.c"
+        "${SRC}/algorithm/lbry.c"
+        "${SRC}/algorithm/pascal.c"
+        "${SRC}/sph/blake.c"
+        "${SRC}/sph/sha2.c"
+        "${SRC}/sph/sha2big.c"
+        "${SRC}/sph/ripemd.c"
+    )
+    local -a jansson_sources=(
+        "${SRC}/submodules/jansson/src/dump.c"
+        "${SRC}/submodules/jansson/src/error.c"
+        "${SRC}/submodules/jansson/src/hashtable.c"
+        "${SRC}/submodules/jansson/src/hashtable_seed.c"
+        "${SRC}/submodules/jansson/src/load.c"
+        "${SRC}/submodules/jansson/src/memory.c"
+        "${SRC}/submodules/jansson/src/pack_unpack.c"
+        "${SRC}/submodules/jansson/src/strbuffer.c"
+        "${SRC}/submodules/jansson/src/strconv.c"
+        "${SRC}/submodules/jansson/src/utf.c"
+        "${SRC}/submodules/jansson/src/value.c"
+    )
+    gcc "${tsan_core_flags[@]}" \
+        "${ROOT}/scripts/test-bkb-single-algo-core.c" \
+        "${ROOT}/scripts/test-bkb-api-deven-bridge.c" \
+        "${SRC}/util.c" \
+        "${algo_sources[@]}" \
+        "${jansson_sources[@]}" \
+        -Wl,--gc-sections -pthread -lm \
+        -o "${OUT}/test-bkb-single-algo-core-tsan"
+    TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1} \
+        run_bin "${OUT}/test-bkb-single-algo-core-tsan" no-aslr
 }
 
 run_driver() {
@@ -122,46 +227,22 @@ run_driver() {
         echo "vendored libusb/jansson headers missing under ${SRC}" >&2
         exit 1
     fi
-    mkdir -p "${OUT}/include"
-    # Harness-only headers. They are not copied into the sgminer tree and are
-    # not a substitute for configure-host.sh when building the miner itself.
-    cat > "${OUT}/include/config.h" <<'EOF'
-#define HAVE_STDINT_H 1
-#define HAVE_STDBOOL_H 1
-#define HAVE_UNISTD_H 1
-#define HAVE_SYS_STAT_H 1
-#define HAVE_STRING_H 1
-#define HAVE_STDLIB_H 1
-#define HAVE_ALLOCA_H 1
-#define HAVE_ALLOCA 1
-#define USE_USBUTILS 1
-#define USE_BAIKAL 1
-#define HAVE_LIBCURL 1
-#define STDC_HEADERS 1
-#define VERSION "5.6.2-BK_cod3gen_MOD"
-#define PACKAGE "sgminer"
-#define PACKAGE_VERSION VERSION
-EOF
-    cat > "${OUT}/include/jansson_config.h" <<'EOF'
-#ifndef JANSSON_CONFIG_H
-#define JANSSON_CONFIG_H
-#define JSON_INLINE inline
-#define JSON_INTEGER_IS_LONG_LONG 1
-#define JSON_HAVE_LOCALECONV 1
-#endif
-EOF
+    prepare_harness_headers
+    local -a driver_flags=(
+        -std=gnu11 -fcommon -Wall -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable
+        -pthread -g -O1 -fno-omit-frame-pointer
+        -ffunction-sections -fdata-sections
+        -fsanitize=address,undefined --param asan-globals=0
+        -D_GNU_SOURCE
+        -I"${OUT}/include"
+        -I"${SRC}"
+        -I"${SRC}/sph"
+        -I"${SRC}/submodules/jansson/src"
+        -I"${SRC}/submodules/libusb-bk/libusb"
+    )
     # Do not register unused driver globals with ASan: that defeats --gc-sections
     # and pulls in the whole miner. Stack/heap ASan and UBSan remain enabled.
-    gcc -std=gnu11 -Wall -Wno-unused-function -Wno-unused-parameter -Wno-unused-variable \
-        -pthread -g -O1 -fno-omit-frame-pointer \
-        -ffunction-sections -fdata-sections \
-        -fsanitize=address,undefined --param asan-globals=0 \
-        -D_GNU_SOURCE \
-        -I"${OUT}/include" \
-        -I"${SRC}" \
-        -I"${SRC}/sph" \
-        -I"${SRC}/submodules/jansson/src" \
-        -I"${SRC}/submodules/libusb-bk/libusb" \
+    gcc "${driver_flags[@]}" \
         "${ROOT}/scripts/test-bkb-driver-io.c" \
         "${SRC}/sph/sha2.c" \
         -Wl,--gc-sections -pthread -lm \
@@ -169,6 +250,55 @@ EOF
     ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1} \
         UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1} \
         "${OUT}/test-bkb-driver-io"
+
+    local -a algo_sources=(
+        "${SRC}/algorithm.c"
+        "${SRC}/algorithm/blakecoin.c"
+        "${SRC}/algorithm/blake256.c"
+        "${SRC}/algorithm/decred.c"
+        "${SRC}/algorithm/sia.c"
+        "${SRC}/algorithm/lbry.c"
+        "${SRC}/algorithm/pascal.c"
+        "${SRC}/sph/blake.c"
+        "${SRC}/sph/sha2.c"
+        "${SRC}/sph/sha2big.c"
+        "${SRC}/sph/ripemd.c"
+    )
+    local -a jansson_sources=(
+        "${SRC}/submodules/jansson/src/dump.c"
+        "${SRC}/submodules/jansson/src/error.c"
+        "${SRC}/submodules/jansson/src/hashtable.c"
+        "${SRC}/submodules/jansson/src/hashtable_seed.c"
+        "${SRC}/submodules/jansson/src/load.c"
+        "${SRC}/submodules/jansson/src/memory.c"
+        "${SRC}/submodules/jansson/src/pack_unpack.c"
+        "${SRC}/submodules/jansson/src/strbuffer.c"
+        "${SRC}/submodules/jansson/src/strconv.c"
+        "${SRC}/submodules/jansson/src/utf.c"
+        "${SRC}/submodules/jansson/src/value.c"
+    )
+    gcc "${driver_flags[@]}" \
+        "${ROOT}/scripts/test-bkb-single-algo.c" \
+        "${algo_sources[@]}" \
+        -Wl,--gc-sections -pthread -lm \
+        -o "${OUT}/test-bkb-single-algo"
+    ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1} \
+        UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1} \
+        "${OUT}/test-bkb-single-algo"
+
+    gcc "${driver_flags[@]}" \
+        -include stdint.h \
+        -Wno-format -Wno-sign-compare -Wno-missing-field-initializers \
+        "${ROOT}/scripts/test-bkb-single-algo-core.c" \
+        "${ROOT}/scripts/test-bkb-api-deven-bridge.c" \
+        "${SRC}/util.c" \
+        "${algo_sources[@]}" \
+        "${jansson_sources[@]}" \
+        -Wl,--gc-sections -pthread -lm \
+        -o "${OUT}/test-bkb-single-algo-core"
+    ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1} \
+        UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1} \
+        "${OUT}/test-bkb-single-algo-core"
 }
 
 case "${mode}" in

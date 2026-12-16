@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 05-repack.sh — Build the output Blakestream-GaintB-v2.3.img by:
+# 05-repack.sh — Build the output Blakestream-GaintB-v2.4.img by:
 #   1. Copying the original .img to build/
 #   2. Mounting the copy's rootfs partition read-write via loop device
 #   3. rsync'ing firmware-modified/rootfs/ over the mounted rootfs
@@ -19,7 +19,7 @@ fi
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 SRC_IMG="${BKB_FACTORY_IMG:-${HERE}/firmware-original/PiZero_GB_180105_V1.0.img}"
 OUT_DIR="${BKB_IMAGE_OUT:-${HERE}/build}"
-OUT_IMG="${OUT_DIR}/Blakestream-GaintB-v2.3.img"
+OUT_IMG="${OUT_DIR}/Blakestream-GaintB-v2.4.img"
 PARTIAL_IMG="${OUT_IMG}.partial"
 ROOTFS_SRC="${HERE}/firmware-modified/rootfs"
 MNT="${BKB_MNT_RW:-/mnt/baikal-rw}"
@@ -37,6 +37,10 @@ fi
 command -v sunxi-fexc >/dev/null || { echo 'sunxi-tools 1.4.2 or newer is required' >&2; exit 1; }
 command -v depmod >/dev/null || { echo 'kmod is required' >&2; exit 1; }
 command -v fsck.fat >/dev/null || { echo 'dosfstools is required' >&2; exit 1; }
+OUT_DIR_CREATED=0
+if [[ ! -e "${OUT_DIR}" ]]; then
+    OUT_DIR_CREATED=1
+fi
 mkdir -p "${OUT_DIR}" "${MNT}" "${MNT_BOOT}"
 if [[ -e "${OUT_IMG}" || -e "${PARTIAL_IMG}" || -L "${OUT_IMG}" || -L "${PARTIAL_IMG}" ]]; then
     echo "[05-repack] ERROR: output already exists; choose a fresh BKB_IMAGE_OUT directory." >&2
@@ -173,7 +177,7 @@ if [[ -d "${ROOTFS_SRC}/opt/scripta/etc" ]]; then
     # web password, sgminer options). Without these the Settings tab silently
     # fails to save — file_put_contents() returns false and the toast says
     # "Configuration saved" but nothing actually persists.
-    for f in saved-pools.json board-assignments.json clock-profiles.json temp-config.json temp-state.json failover-config.json \
+    for f in saved-pools.json board-assignments.json clock-profiles.json clock-rules.json temp-config.json temp-state.json failover-config.json \
              scripta.conf uipasswd miner.options.json miner.pools.json; do
         if [[ -f "${ROOTFS_SRC}/opt/scripta/etc/${f}" ]]; then
             chown 33:33 "${ROOTFS_SRC}/opt/scripta/etc/${f}"
@@ -207,6 +211,26 @@ fi
 if [[ -d "${ROOTFS_SRC}/etc/cron.d" ]]; then
     chmod 644 "${ROOTFS_SRC}"/etc/cron.d/* 2>/dev/null || true
 fi
+# Normalize Blakestream systemd units/drop-ins and lighttpd configs to 0644/0755
+# so host checkout umask (0002) never leaves group-writable 0664/0775 root files.
+if [[ -d "${ROOTFS_SRC}/etc/systemd/system" ]]; then
+    find "${ROOTFS_SRC}/etc/systemd/system" -maxdepth 2 -type f \( -name 'blakestream-*' -o -path '*/blakestream-*.conf' \) -exec chmod 0644 {} +
+    for d in cron.service.d lighttpd.service.d NetworkManager.service.d ssh.service.d; do
+        if [[ -d "${ROOTFS_SRC}/etc/systemd/system/${d}" && ! -L "${ROOTFS_SRC}/etc/systemd/system/${d}" ]]; then
+            chmod 0755 "${ROOTFS_SRC}/etc/systemd/system/${d}"
+        fi
+    done
+fi
+for d in etc/lighttpd etc/lighttpd/conf-available; do
+    if [[ -d "${ROOTFS_SRC}/${d}" && ! -L "${ROOTFS_SRC}/${d}" ]]; then
+        chmod 0755 "${ROOTFS_SRC}/${d}"
+    fi
+done
+for f in etc/lighttpd/lighttpd.conf etc/lighttpd/conf-available/10-accesslog.conf etc/lighttpd/conf-available/15-fastcgi-php.conf; do
+    if [[ -f "${ROOTFS_SRC}/${f}" && ! -L "${ROOTFS_SRC}/${f}" ]]; then
+        chmod 0644 "${ROOTFS_SRC}/${f}"
+    fi
+done
 # Add www-data to systemd-journal group so f_dev.php's journal-backed log
 # sources (syslog/kern/daemon/auth/recorder) can read via journalctl. Edit
 # /etc/group in place so it persists across reboots without runtime usermod.
@@ -249,6 +273,9 @@ cat "${OUT_IMG}.sha256"
 
 INVOKING_USER="${SUDO_USER:-$(id -un)}"
 INVOKING_GROUP="$(id -gn "${INVOKING_USER}")"
+if [[ "${OUT_DIR_CREATED}" == 1 ]]; then
+    chown "${INVOKING_USER}:${INVOKING_GROUP}" "${OUT_DIR}" 2>/dev/null || true
+fi
 chown "${INVOKING_USER}:${INVOKING_GROUP}" "${OUT_IMG}" "${OUT_IMG}.sha256" 2>/dev/null || true
 
 echo "[05-repack] Done. Output: ${OUT_IMG}"

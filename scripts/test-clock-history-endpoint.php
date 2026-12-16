@@ -167,7 +167,7 @@ $endpoint = dirname(__DIR__) . '/overlay/var/www/f_blakestream.php';
 $inc = dirname(__DIR__) . '/overlay/var/www/inc';
 // Keep the production collector's lock untouched, including on development hosts.
 file_put_contents($tmp . '/clock-helper.php', str_replace(
-    array('__DIR__', "'/tmp/blakestream-combined-history.lock'"),
+    array('__DIR__', "'/run/blakestream/combined-history.lock'"),
     array(var_export($inc, true), var_export($tmp . '/collector.lock', true)),
     file_get_contents($inc . '/clock-history-stream.php')));
 $paths = array('ram/clock-history.json', 'ram/clock-history-sd-buffer.json', 'sd/clock-history.json');

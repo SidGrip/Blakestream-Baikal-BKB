@@ -18,15 +18,34 @@ SGMINER=/opt/scripta/bin/sgminer
 LOCK=/var/run/blakestream-miner-restart.lock
 FW_OPERATION_LOCK=/run/blakestream-firmware/bkb-firmware.lock
 FW_OPERATION_PID=/run/blakestream-firmware/bkb-firmware.pid
+FW_OPERATION_PHASE=/run/blakestream-firmware/bkb-firmware-phase
+FW_EMERGENCY_HOLD=/run/blakestream-firmware/bkb-firmware-emergency-hold
 FW_OPERATION_MAX_AGE=1200
 FW_RECOVERY_REQUIRED=/var/lib/blakestream-firstboot/firmware-recovery-required
+FW_SWAP_PENDING=/var/lib/blakestream-firstboot/hardware-swap.pending
+FIRSTBOOT_HELPER=/opt/scripta/bin/firmware-firstboot.py
 REPAIR=/opt/scripta/bin/repair-system-perms.sh
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') restart: $*" | logger -t "$LOG_TAG"; echo "$*"; }
 
+firmware_emergency_hold_active() {
+    if [[ -e "$FW_EMERGENCY_HOLD" || -L "$FW_EMERGENCY_HOLD" ]]; then
+        return 0
+    fi
+    if [[ -f "$FW_OPERATION_PHASE" && ! -L "$FW_OPERATION_PHASE" ]]; then
+        local phase
+        phase=$(head -n 1 "$FW_OPERATION_PHASE" 2>/dev/null || true)
+        [[ "$phase" == "hold-failed" ]] && return 0
+    fi
+    return 1
+}
+
 firmware_operation_active() {
     local pid now mtime age
 
+    if firmware_emergency_hold_active; then
+        return 0
+    fi
     [[ -f "$FW_OPERATION_LOCK" ]] || return 1
     pid=$(head -n 1 "$FW_OPERATION_PID" 2>/dev/null | tr -dc '0-9')
     if [[ -n "$pid" && -d "/proc/$pid" ]]; then
@@ -58,6 +77,16 @@ if [[ -f "$FW_RECOVERY_REQUIRED" ]]; then
     exit 1
 fi
 
+if firmware_emergency_hold_active; then
+    log "firmware emergency hold active; explicit restart refused"
+    exit 1
+fi
+
+if [[ -f "$FW_SWAP_PENDING" ]]; then
+    log "hardware swap verification pending; explicit restart refused"
+    exit 1
+fi
+
 if [[ "${BS_FIRMWARE_RESTART:-}" != "1" ]] && firmware_operation_active; then
     log "firmware operation active; explicit restart deferred"
     exit 0
@@ -71,6 +100,15 @@ if [[ "${BS_LAUNCHER_LOCKED:-}" != "1" ]]; then
 fi
 
 log "explicit restart requested (locked)"
+
+if [[ ! -f "$FIRSTBOOT_HELPER" || -L "$FIRSTBOOT_HELPER" ]]; then
+    log "bridge firmware verification helper unavailable; explicit restart refused"
+    exit 1
+fi
+if ! fb_reason=$(/usr/bin/python3 "$FIRSTBOOT_HELPER" --check-required 2>&1); then
+    log "bridge firmware verification required ($fb_reason); explicit restart refused"
+    exit 1
+fi
 
 if ! diagnostic=$(/usr/bin/python /opt/scripta/bin/build-miner-runtime.py --check-pool-algorithms 2>&1); then
     log "restart refused: $diagnostic"
@@ -88,4 +126,5 @@ sleep 1
 
 # Hand off to the regular launcher (which will now find no running sgminer
 # and start a fresh one with the current config)
+export BS_EXPLICIT_RESTART=1
 exec /opt/scripta/startup/miner-start.sh

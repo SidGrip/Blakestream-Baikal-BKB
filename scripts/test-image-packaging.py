@@ -73,6 +73,9 @@ class PackagingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='bkb rootfs ') as tmp:
             root = Path(tmp)
             (root / 'etc').mkdir()
+            machine_id = root / 'etc/machine-id'
+            machine_id.write_text('factory-machine-id\n')
+            machine_id.chmod(0o444)
             (root / 'opt/scripta/etc').mkdir(parents=True)
             (root / 'var/www').mkdir(parents=True)
             removed = root / 'opt/scripta/etc/miner.conf'
@@ -113,6 +116,8 @@ class PackagingTests(unittest.TestCase):
             self.assertFalse(cache.exists(), str(cache))
             self.assertEqual(kept.read_text(), 'retain')
             self.assertEqual(terminal.read_text(), 'supported terminal')
+            self.assertEqual(machine_id.read_text(), '')
+            self.assertEqual(machine_id.stat().st_mode & 0o777, 0o444)
 
     def test_security_policy_and_tls_material_are_not_web_writable_or_shipped(self):
         policy = ROOT / 'overlay/opt/scripta/policy/miner-options.json'
@@ -130,6 +135,20 @@ class PackagingTests(unittest.TestCase):
         self.assertNotIn('monitor', parsed['allowed_keys'])
         repair = (ROOT / 'overlay/opt/scripta/bin/repair-system-perms.sh').read_text()
         self.assertIn('set_owner_mode /opt/scripta/policy/miner-options.json root:root 644', repair)
+        for hardened in (
+            'set_owner_mode /etc/systemd/system/blakestream-firmware-firstboot.service root:root 644',
+            'set_owner_mode /etc/systemd/system/blakestream-measured-rates.service root:root 644',
+            'set_owner_mode /etc/systemd/system/blakestream-system-perms.service root:root 644',
+            'set_owner_mode /etc/systemd/system/blakestream-terminal.service root:root 644',
+            'set_owner_mode /etc/systemd/system/lighttpd.service.d/blakestream-runtime.conf root:root 644',
+            'set_owner_mode /etc/systemd/system/NetworkManager.service.d/blakestream-recovery.conf root:root 644',
+            'set_owner_mode /etc/lighttpd root:root 755',
+            'set_owner_mode /etc/lighttpd/lighttpd.conf root:root 644',
+            'set_owner_mode /etc/lighttpd/conf-available root:root 755',
+            'set_owner_mode /etc/lighttpd/conf-available/10-accesslog.conf root:root 644',
+            'set_owner_mode /etc/lighttpd/conf-available/15-fastcgi-php.conf root:root 644',
+        ):
+            self.assertIn(hardened, repair)
         self.assertIn('/bin/sh /opt/scripta/bin/prepare-runtime-dir.sh', repair)
         self.assertIn('cmp -s "$tmp" "$file"', repair)
         self.assertNotIn('ensure_blakestream_sudoers || true', repair)
@@ -146,16 +165,17 @@ class PackagingTests(unittest.TestCase):
         self.assertIn('sanitize_root_file "$miner_runtime_dir/sgminer.log" root:www-data 0660', prepare_runtime)
         self.assertIn('sanitize_root_file "$miner_log_dir/sgminer.log" root:www-data 0660', prepare_runtime)
         self.assertIn('bkb-firmware-start.lock" root:root 0600', prepare_runtime)
+        self.assertIn('bkb-firmware-apply.lock" root:www-data 0660', prepare_runtime)
         self.assertIn('firmware-recovery-required" 0600', prepare_runtime)
         self.assertIn('validate_critical_root_file "$firstboot_state_dir/firmware-recovery-required" 0600', prepare_runtime)
         self.assertNotIn('sanitize_root_file "$firstboot_state_dir/firmware-recovery-required"', prepare_runtime)
-        self.assertIn("stat -c '%h'", prepare_runtime)
+        self.assertIn("stat -c '%F|%u|%h'", prepare_runtime)
         firmware = (ROOT / 'overlay/opt/scripta/bin/bkb-firmware.sh').read_text()
         self.assertIn('flock -n 9', firmware)
         self.assertLess(firmware.index('flock -n 9'), firmware.index('if fw_active; then'))
-        self.assertIn('run-job "$op" 9>&-', firmware)
+        self.assertIn('run-job "$op" 9>&- 8>&-', firmware)
         self.assertLess(firmware.index('rm -f -- "$PROG"'), firmware.index(': > "$PROG"'))
-        self.assertIn('fw_mark_recovery_required "$op"', firmware)
+        self.assertIn('fw_mark_recovery_required "$flash_op"', firmware)
         self.assertIn('fw_job_recovery_hold', firmware)
         self.assertIn('BKB_RECOVERY_REQUIRED="$was_recovery"', firmware)
         self.assertIn('fw_fsync_file "$recovery_tmp"', firmware)
@@ -286,7 +306,7 @@ class PackagingTests(unittest.TestCase):
                           'test ! -e "$image.xz"\n'
                           'cp "$image" "$image.xz"\n')
             xz.chmod(0o755)
-            image = root / 'Blakestream-GaintB-v2.3.img'
+            image = root / 'Blakestream-GaintB-v2.4.img'
             image.write_bytes(b'test image, not flashable')
             env = dict(os.environ, PATH=str(bindir) + os.pathsep + os.environ['PATH'],
                        BKB_IMAGE_OUT=str(root), BKB_XZ_THREADS='2', BKB_XZ_PRESET='6',
@@ -296,13 +316,13 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual((root / 'args').read_text().splitlines(),
                              ['-T2', '-6', '-k', str(image)])
             expected = hashlib.sha256(image.read_bytes()).hexdigest()
-            checksum = root / 'Blakestream-GaintB-v2.3.img.xz.sha256'
+            checksum = root / 'Blakestream-GaintB-v2.4.img.xz.sha256'
             self.assertEqual(checksum.read_text(),
-                             expected + '  Blakestream-GaintB-v2.3.img.xz\n')
+                             expected + '  Blakestream-GaintB-v2.4.img.xz\n')
             again = subprocess.run(args, cwd='/', env=env, stdout=subprocess.PIPE)
             self.assertNotEqual(again.returncode, 0)
             self.assertEqual(checksum.read_text(),
-                             expected + '  Blakestream-GaintB-v2.3.img.xz\n')
+                             expected + '  Blakestream-GaintB-v2.4.img.xz\n')
             env['BKB_XZ_THREADS'] = '0'
             invalid = subprocess.run(args, cwd='/', env=env, stderr=subprocess.PIPE)
             self.assertNotEqual(invalid.returncode, 0)
@@ -311,7 +331,7 @@ class PackagingTests(unittest.TestCase):
     def test_repack_contract(self):
         script = (ROOT / 'scripts/05-repack.sh').read_text()
         self.assertNotIn('--delete', script)
-        self.assertIn('Blakestream-GaintB-v2.3.img', script)
+        self.assertIn('Blakestream-GaintB-v2.4.img', script)
         self.assertIn('PARTIAL_IMG="${OUT_IMG}.partial"', script)
         self.assertIn('scripts/prune-rootfs.sh', script)
         self.assertIn('clock-profiles.json', script)

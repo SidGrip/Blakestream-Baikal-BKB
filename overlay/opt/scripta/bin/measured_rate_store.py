@@ -74,6 +74,7 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import time
 
 try:
@@ -1159,8 +1160,18 @@ def _publish_control(sd_dir, control):
 
 def _read_control(sd_dir):
     path = _control_path(sd_dir)
-    if not os.path.exists(path):
-        return None
+    try:
+        info = os.lstat(path)
+    except OSError as exc:
+        if exc.errno == errno.ENOENT:
+            return None
+        raise StoreError(
+            'measured-rate control record is unreadable; refusing to start an '
+            'empty dataset')
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise StoreError(
+            'measured-rate control record is unreadable; refusing to start an '
+            'empty dataset')
     try:
         handle = open(path, 'rb')
         try:

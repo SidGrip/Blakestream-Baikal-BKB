@@ -1,0 +1,2166 @@
+diff --git a/api.c b/api.c
+index 374755e..9fbbe94 100644
+--- a/api.c
++++ b/api.c
+@@ -1546,7 +1546,7 @@ static void ascstatus(struct io_data *io_data, int asc, bool isjson, bool precom
+ 
+         cgpu->utility = cgpu->accepted / dev_runtime * 60;
+ 
+-        if (cgpu->deven != DEV_DISABLED)
++        if (cgpu_deven_load(cgpu) != DEV_DISABLED)
+             enabled = (char *)YES;
+         else
+             enabled = (char *)NO;
+@@ -1580,6 +1580,7 @@ static void ascstatus(struct io_data *io_data, int asc, bool isjson, bool precom
+         root = api_add_int(root, "Primary Pool", &primary_pool_no, false);
+         root = api_add_int(root, "Effective Pool", &effective_pool_no, false);
+         root = api_add_bool(root, "Failover Active", &failover_active, false);
++        root = api_add_string(root, "Algorithm", (char *)cgpu->algorithm.name, true);
+ #ifdef USE_USBUTILS
+         root = api_add_bool(root, "No Device", &(cgpu->usbinfo.nodev), false);
+ #endif
+@@ -1622,7 +1623,7 @@ static void gpustatus(struct io_data *io_data, int gpu, bool isjson, bool precom
+ #endif
+             gt = gv = gm = gc = ga = gf = gp = pt = 0;
+ 
+-        if (cgpu->deven != DEV_DISABLED)
++        if (cgpu_deven_load(cgpu) != DEV_DISABLED)
+             enabled = (char *)YES;
+         else
+             enabled = (char *)NO;
+@@ -1973,7 +1974,7 @@ static void gpuenable(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
+     applog(LOG_DEBUG, "API: request to gpuenable gpuid %d %s%u",
+            id, gpus[id].drv->name, gpus[id].device_id);
+ 
+-    if (gpus[id].deven != DEV_DISABLED) {
++    if (cgpu_deven_load(&gpus[id]) != DEV_DISABLED) {
+         message(io_data, MSG_ALRENA, id, NULL, isjson);
+         return;
+     }
+@@ -1987,7 +1988,7 @@ static void gpuenable(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
+                 message(io_data, MSG_GPUMRE, id, NULL, isjson);
+                 return;
+             }
+-            gpus[id].deven = DEV_ENABLED;
++            cgpu_deven_store(&gpus[id], DEV_ENABLED);
+             applog(LOG_DEBUG, "API Pushing sem post to thread %d", thr->id);
+             cgsem_post(&thr->sem);
+         }
+@@ -2022,12 +2023,12 @@ static void gpudisable(struct io_data *io_data, __maybe_unused SOCKETTYPE c, cha
+     applog(LOG_DEBUG, "API: request to gpudisable gpuid %d %s%u",
+            id, gpus[id].drv->name, gpus[id].device_id);
+ 
+-    if (gpus[id].deven == DEV_DISABLED) {
++    if (cgpu_deven_load(&gpus[id]) == DEV_DISABLED) {
+         message(io_data, MSG_ALRDIS, id, NULL, isjson);
+         return;
+     }
+ 
+-    gpus[id].deven = DEV_DISABLED;
++    cgpu_deven_store(&gpus[id], DEV_DISABLED);
+ 
+     message(io_data, MSG_GPUDIS, id, NULL, isjson);
+ #endif
+@@ -2808,7 +2809,7 @@ static void notify(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __maybe
+ 
+     for (i = 0, j = 0; i < total_devices; i++) {
+         cgpu = get_devices(i);
+-        if (!opt_removedisabled || cgpu->deven != DEV_DISABLED)
++        if (!opt_removedisabled || cgpu_deven_load(cgpu) != DEV_DISABLED)
+             notifystatus(io_data, j++, cgpu, isjson, group);
+     }
+ 
+@@ -2837,7 +2838,7 @@ static void devdetails(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
+     for (i = 0, j = 0; i < total_devices; i++) {
+         cgpu = get_devices(i);
+ 
+-        if (opt_removedisabled && cgpu->deven == DEV_DISABLED)
++        if (opt_removedisabled && cgpu_deven_load(cgpu) == DEV_DISABLED)
+             continue;
+ 
+         root = api_add_int(root, "DEVDETAILS", &j, false);
+@@ -3046,7 +3047,7 @@ static void minerstats(struct io_data *io_data, __maybe_unused SOCKETTYPE c, __m
+ 
+         cgpu = get_devices(j);
+ 
+-        if (cgpu && cgpu->drv && (!opt_removedisabled || cgpu->deven != DEV_DISABLED)) {
++        if (cgpu && cgpu->drv && (!opt_removedisabled || cgpu_deven_load(cgpu) != DEV_DISABLED)) {
+             if (cgpu->drv->get_api_stats)
+                 extra = cgpu->drv->get_api_stats(cgpu);
+             else
+@@ -3379,7 +3380,7 @@ static void ascenable(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
+     applog(LOG_DEBUG, "API: request to ascenable ascid %d device %d %s%u",
+            id, dev, cgpu->drv->name, cgpu->device_id);
+ 
+-    if (cgpu->deven != DEV_DISABLED) {
++    if (cgpu_deven_load(cgpu) != DEV_DISABLED) {
+         message(io_data, MSG_ASCLRENA, id, NULL, isjson);
+         return;
+     }
+@@ -3402,7 +3403,7 @@ static void ascenable(struct io_data *io_data, __maybe_unused SOCKETTYPE c, char
+         thr = mining_thr[i];
+         asc = thr->cgpu->sgminer_id;
+         if (asc == dev) {
+-            cgpu->deven = DEV_ENABLED;
++            cgpu_deven_store(cgpu, DEV_ENABLED);
+             enabled_now = 1;
+             applog(LOG_DEBUG, "API: Pushing sem post to thread %d", thr->id);
+             cgsem_post(&thr->sem);
+@@ -3448,12 +3449,12 @@ static void ascdisable(struct io_data *io_data, __maybe_unused SOCKETTYPE c, cha
+     applog(LOG_DEBUG, "API: request to ascdisable ascid %d device %d %s%u",
+            id, dev, cgpu->drv->name, cgpu->device_id);
+ 
+-    if (cgpu->deven == DEV_DISABLED) {
++    if (cgpu_deven_load(cgpu) == DEV_DISABLED) {
+         message(io_data, MSG_ASCLRDIS, id, NULL, isjson);
+         return;
+     }
+ 
+-    cgpu->deven = DEV_DISABLED;
++    cgpu_deven_store(cgpu, DEV_DISABLED);
+     baikal_diag_note_enable(cgpu, 0);
+ 
+     message(io_data, MSG_ASCDIS, id, NULL, isjson);
+diff --git a/driver-baikal.h b/driver-baikal.h
+index 7738440..7591b90 100644
+--- a/driver-baikal.h
++++ b/driver-baikal.h
+@@ -67,6 +67,9 @@
+ #define BAIKAL_CHECK_STALE      (0)
+ #define BAIKAL_EN_HWE           (1)
+ #define BAIKAL_CLK_FIX          (0)
++#define BAIKAL_FW_V2_MIN        (0x20)
++#define BAIKAL_FW_V2_RELEASE    (0x20)
++#define BAIKAL_FW_V2_DEV        (0x21)
+ 
+ struct asic_info {
+     uint32_t nonce;
+@@ -112,6 +115,11 @@ struct miner_info {
+     struct baikal_diag_counters diag;
+     struct baikal_diag_activity diag_activity;
+     uint64_t diag_open_request_us;
++    uint8_t board_algo;
++    uint32_t algo_switches;
++    uint32_t mixed_algo_blocked;
++    uint8_t last_set_option_diag_code;
++    bool work_update_pending;
+ };
+ 
+ 
+@@ -138,6 +146,7 @@ struct baikal_info {
+     time_t last_fanspeed_apply_time;
+     time_t last_fanspeed_failure_time;
+     uint8_t recovertemp;
++    pthread_mutex_t poll_lock;
+     pthread_mutex_t clock_lock;
+     pthread_mutex_t diag_lock;
+     pthread_mutex_t diag_sample_lock;
+@@ -168,6 +177,10 @@ struct baikal_info {
+     uint8_t trace_work_idx;
+     uint8_t trace_tx[BAIKAL_DIAG_TX_MAX];
+     char diag_export_path[128];
++    bool bridge_multi_algo;
++    bool bridge_dev_firmware;
++    uint8_t bridge_fw_ver;
++    uint8_t last_set_option_diag_code;
+ };
+ 
+ typedef struct {
+diff --git a/driver-baikals.c b/driver-baikals.c
+index 9f05b2f..abee44e 100644
+--- a/driver-baikals.c
++++ b/driver-baikals.c
+@@ -331,7 +331,7 @@ static void baikal_cleanup(struct cgpu_info *baikal)
+         thr = mining_thr[miner->thr_id];
+         if (thr) {
+             tmp = thr->cgpu;
+-            tmp->deven = DEV_DISABLED;
++            cgpu_deven_store(tmp, DEV_DISABLED);
+             tmp->shutdown = true;
+         }
+     }
+@@ -588,7 +588,7 @@ static bool baikal_detect_remains(struct cgpu_info *baikal)
+     for (index = 1; index < info->miner_count; index++) {
+         struct cgpu_info *tmp = calloc(1, sizeof(*tmp));
+         tmp->drv            = &baikals_drv;
+-        tmp->deven          = DEV_ENABLED;
++        cgpu_deven_store(tmp, DEV_ENABLED);
+         tmp->threads        = 1;
+         tmp->miner_id       = index;
+ 
+@@ -681,7 +681,7 @@ static void baikal_detect(void)
+ 
+     baikal = calloc(1, sizeof(*baikal));
+     baikal->drv     = &baikals_drv;
+-    baikal->deven   = DEV_ENABLED;
++    cgpu_deven_store(baikal, DEV_ENABLED);
+     baikal->threads = 1;
+ 
+     baikal->mutex   = calloc(1, sizeof(*(baikal->mutex)));
+diff --git a/driver-baikalu.c b/driver-baikalu.c
+index 3f9a966..fce5e6d 100644
+--- a/driver-baikalu.c
++++ b/driver-baikalu.c
+@@ -430,6 +430,20 @@ static void baikal_seed_pool_state(struct cgpu_info *cgpu)
+ 
+ static void baikal_diag_note_route(struct cgpu_info *cgpu);
+ 
++static void baikal_request_board_work_update(struct cgpu_info *cgpu)
++{
++    struct baikal_info *info;
++
++    if (!cgpu || !cgpu->device_data || !baikal_pin_index_valid(cgpu->miner_id))
++        return;
++    info = cgpu->device_data;
++    if (cgpu->miner_id >= info->miner_count)
++        return;
++    pthread_mutex_lock(&info->diag_lock);
++    info->miners[cgpu->miner_id].work_update_pending = true;
++    pthread_mutex_unlock(&info->diag_lock);
++}
++
+ void baikal_pin_pool(struct cgpu_info *cgpu, int pool_no)
+ {
+     if (!cgpu || !baikal_pin_index_valid(cgpu->miner_id))
+@@ -444,6 +458,7 @@ void baikal_pin_pool(struct cgpu_info *cgpu, int pool_no)
+ 
+     baikal_sync_pool_state(cgpu, pool_no, pool_no, false);
+     baikal_diag_note_route(cgpu);
++    baikal_request_board_work_update(cgpu);
+ }
+ 
+ void baikal_clear_pool_pin(struct cgpu_info *cgpu)
+@@ -465,6 +480,7 @@ void baikal_clear_pool_pin(struct cgpu_info *cgpu)
+     baikal_sync_pool_state(cgpu, BAIKAL_POOL_UNSET, BAIKAL_POOL_UNSET, false);
+     cgpu->failover_pool_no = BAIKAL_POOL_UNSET;
+     baikal_diag_note_route(cgpu);
++    baikal_request_board_work_update(cgpu);
+ }
+ 
+ void baikal_pin_failover(struct cgpu_info *cgpu, int pool_no)
+@@ -999,7 +1015,7 @@ static void baikal_diag_observe_all(struct cgpu_info *baikal)
+         enable_epoch = miner->diag_activity.enable_epoch;
+         generation = baikal_diag_generation(info, i);
+         pthread_mutex_unlock(&info->diag_lock);
+-        enabled = cg->deven != DEV_DISABLED;
++        enabled = cgpu_deven_load(cg) != DEV_DISABLED;
+         pool_no = baikal_effective_pool(cg);
+         if (pool_no >= 0 && pool_no < total_pools && pools)
+             pool = pools[pool_no];
+@@ -1210,7 +1226,7 @@ static void baikal_cleanup(struct cgpu_info *baikal)
+         if (thr) {
+             tmp = thr->cgpu;
+             tmp->shutdown = true;
+-            tmp->deven = DEV_DISABLED;
++            cgpu_deven_store(tmp, DEV_DISABLED);
+             usb_nodev(tmp);
+         }
+     }
+@@ -1246,6 +1262,7 @@ static bool baikal_finalize(struct cgpu_info *baikal)
+         pthread_mutex_destroy(&info->diag_lock);
+         pthread_mutex_destroy(&info->diag_sample_lock);
+         pthread_mutex_destroy(&info->clock_lock);
++        pthread_mutex_destroy(&info->poll_lock);
+         free(baikal->device_data);
+         baikal->device_data = NULL;
+     }
+@@ -1309,6 +1326,88 @@ static bool baikal_reset(struct cgpu_info *baikal)
+ }
+ 
+ 
++static struct cgpu_info *baikal_board_cgpu(struct cgpu_info *baikal,
++                                           struct baikal_info *info,
++                                           int miner_id)
++{
++    if (info && miner_id >= 0 && miner_id < info->miner_count && mining_thr) {
++        int tid = info->miners[miner_id].thr_id;
++        if (tid >= 0 && tid < mining_threads && mining_thr[tid] && mining_thr[tid]->cgpu)
++            return mining_thr[tid]->cgpu;
++    }
++    return baikal;
++}
++
++static uint8_t baikal_board_wire_algo(struct cgpu_info *baikal, int miner_id)
++{
++    struct baikal_info *info = baikal ? baikal->device_data : NULL;
++    struct cgpu_info *board = baikal_board_cgpu(baikal, info, miner_id);
++    if (!board)
++        return 0;
++    return to_baikal_algorithm(board->algorithm.type);
++}
++
++static const char *baikal_v2_dev_diag_reason(uint8_t code)
++{
++    if (code == 0xE0)
++        return "invalid_host";
++    if (code == 0xE1)
++        return "invalid_dest";
++    if (code == 0xE2)
++        return "invalid_clock_index";
++    if (code >= 0xA0 && code <= 0xA2)
++        return "host_state_gate_failed";
++    if (code >= 0xB0 && code <= 0xBB)
++        return "unit_readiness_failed";
++    if (code >= 0xD1 && code <= 0xD7)
++        return "spi_board_sender_failed";
++    return "unknown";
++}
++
++static void baikal_refresh_bridge_caps_locked(struct baikal_info *info,
++                                              bool *logged_change,
++                                              bool *out_multi,
++                                              bool *out_dev,
++                                              uint8_t *out_fw)
++{
++    int i;
++    int valid_count = 0;
++    bool all_v2 = true;
++    bool any_dev = false;
++    uint8_t min_fw = 0;
++    bool prev_multi = info->bridge_multi_algo;
++    bool prev_dev = info->bridge_dev_firmware;
++    uint8_t prev_fw = info->bridge_fw_ver;
++
++    for (i = 0; i < info->miner_count; i++) {
++        if (!info->miners[i].diag.info_valid)
++            continue;
++        valid_count++;
++        if (valid_count == 1 || info->miners[i].fw_ver < min_fw)
++            min_fw = info->miners[i].fw_ver;
++        if (info->miners[i].fw_ver < BAIKAL_FW_V2_MIN)
++            all_v2 = false;
++        if (info->miners[i].fw_ver == BAIKAL_FW_V2_DEV)
++            any_dev = true;
++    }
++
++    info->bridge_multi_algo = (valid_count > 0 && all_v2);
++    info->bridge_dev_firmware = (info->bridge_multi_algo && any_dev);
++    info->bridge_fw_ver = min_fw;
++
++    if (logged_change)
++        *logged_change = (valid_count > 0) &&
++            (prev_multi != info->bridge_multi_algo ||
++             prev_dev != info->bridge_dev_firmware ||
++             prev_fw != info->bridge_fw_ver);
++    if (out_multi)
++        *out_multi = info->bridge_multi_algo;
++    if (out_dev)
++        *out_dev = info->bridge_dev_firmware;
++    if (out_fw)
++        *out_fw = info->bridge_fw_ver;
++}
++
+ static bool baikal_getinfo_for_miner_locked(struct cgpu_info *baikal, int miner_id)
+ {
+     int amount;
+@@ -1361,6 +1460,8 @@ static bool baikal_getinfo_for_miner_locked(struct cgpu_info *baikal, int miner_
+ 
+     {
+         uint8_t fw, hw, bbg, clock_code, asic_count, asic_count_r, asic_ver;
++        bool cap_changed = false, cap_multi = false, cap_dev = false;
++        uint8_t cap_fw = 0;
+ 
+         if (!baikal_diag_getinfo_fields(msg.data, (int)msg.len, &fw, &hw, &bbg,
+                                         &clock_code, &asic_count, &asic_count_r,
+@@ -1380,8 +1481,16 @@ static bool baikal_getinfo_for_miner_locked(struct cgpu_info *baikal, int miner_
+         miner->asic_ver = asic_ver;
+         miner->diag.info_valid = 1;
+         miner->diag.last_info_ok = 1;
++        baikal_refresh_bridge_caps_locked(info, &cap_changed, &cap_multi, &cap_dev, &cap_fw);
+         pthread_mutex_unlock(&info->diag_lock);
+         baikal_record_clock(miner, info, miner_id, clock_code);
++        if (cap_changed) {
++            applog(LOG_NOTICE,
++                   "BK-B bridge capabilities updated: fw_ver=%u multi_algo=%s dev_mode=%s",
++                   (unsigned int)cap_fw,
++                   cap_multi ? "enabled" : "disabled",
++                   cap_dev ? "enabled" : "disabled");
++        }
+     }
+     applog(LOG_NOTICE,
+            "BK-B GET_INFO decoded ASC %d requested=%d bridge_status_code=%d bridge_status_echo=%dMHz fw=%d hw=%d asics=%d",
+@@ -1477,12 +1586,31 @@ static bool baikal_setoption_for_miner_locked(struct cgpu_info *baikal, int mine
+ 
+     if (msg.miner_id != miner_id || msg.cmd != BAIKAL_SET_OPTION ||
+             msg.param != 1 || msg.dest != 1) {
+-        applog(LOG_WARNING,
+-               "BK-B SET_OPTION ACK mismatch ASC %d reply_miner_id=%d cmd=0x%02x param=0x%02x status=0x%02x",
+-               miner_id, msg.miner_id, msg.cmd, msg.param, msg.dest);
++        bool dev_fw = false;
++        pthread_mutex_lock(&info->diag_lock);
++        dev_fw = info->bridge_dev_firmware;
++        if (msg.cmd == BAIKAL_SET_OPTION && msg.dest == 0 && dev_fw) {
++            info->last_set_option_diag_code = msg.param;
++            info->miners[miner_id].last_set_option_diag_code = msg.param;
++        }
++        pthread_mutex_unlock(&info->diag_lock);
++        if (msg.cmd == BAIKAL_SET_OPTION && msg.dest == 0 && dev_fw) {
++            applog(LOG_WARNING,
++                   "BK-B V2-dev SET_OPTION NACK ASC %d diag=0x%02x (%s) status=0x%02x",
++                   miner_id, msg.param, baikal_v2_dev_diag_reason(msg.param), msg.dest);
++        } else {
++            applog(LOG_WARNING,
++                   "BK-B SET_OPTION ACK mismatch ASC %d reply_miner_id=%d cmd=0x%02x param=0x%02x status=0x%02x",
++                   miner_id, msg.miner_id, msg.cmd, msg.param, msg.dest);
++        }
+         return (false);
+     }
+ 
++    pthread_mutex_lock(&info->diag_lock);
++    info->last_set_option_diag_code = 0;
++    info->miners[miner_id].last_set_option_diag_code = 0;
++    pthread_mutex_unlock(&info->diag_lock);
++
+     if (log_protocol) {
+         applog(LOG_NOTICE,
+                "BK-B SET_OPTION request ASC %d requested=%dMHz sent_code=%d mode=%u cutoff=%u fan=%u",
+@@ -1563,12 +1691,33 @@ static bool baikal_setoption_global_locked(struct cgpu_info *baikal,
+ 
+     if (msg.miner_id != 0 || msg.cmd != BAIKAL_SET_OPTION ||
+             msg.param != 1 || msg.dest != 1) {
+-        applog(LOG_WARNING,
+-               "BK-B bridge-global SET_OPTION ACK mismatch reply_miner_id=%d cmd=0x%02x param=0x%02x status=0x%02x",
+-               msg.miner_id, msg.cmd, msg.param, msg.dest);
++        bool dev_fw = false;
++        pthread_mutex_lock(&info->diag_lock);
++        dev_fw = info->bridge_dev_firmware;
++        if (msg.cmd == BAIKAL_SET_OPTION && msg.dest == 0 && dev_fw) {
++            info->last_set_option_diag_code = msg.param;
++            for (i = 0; i < info->miner_count; i++)
++                info->miners[i].last_set_option_diag_code = msg.param;
++        }
++        pthread_mutex_unlock(&info->diag_lock);
++        if (msg.cmd == BAIKAL_SET_OPTION && msg.dest == 0 && dev_fw) {
++            applog(LOG_WARNING,
++                   "BK-B V2-dev bridge-global SET_OPTION NACK diag=0x%02x (%s) status=0x%02x",
++                   msg.param, baikal_v2_dev_diag_reason(msg.param), msg.dest);
++        } else {
++            applog(LOG_WARNING,
++                   "BK-B bridge-global SET_OPTION ACK mismatch reply_miner_id=%d cmd=0x%02x param=0x%02x status=0x%02x",
++                   msg.miner_id, msg.cmd, msg.param, msg.dest);
++        }
+         return false;
+     }
+ 
++    pthread_mutex_lock(&info->diag_lock);
++    info->last_set_option_diag_code = 0;
++    for (i = 0; i < info->miner_count; i++)
++        info->miners[i].last_set_option_diag_code = 0;
++    pthread_mutex_unlock(&info->diag_lock);
++
+     baikal_log_protocol_msg("SET_OPTION bridge-global", clk, &msg);
+     if (clk != 0) {
+         for (i = 0; i < info->miner_count; i++)
+@@ -1636,7 +1785,7 @@ static void baikal_apply_clock_retry(struct cgpu_info *baikal, int miner_id)
+            (unsigned int)info->fanspeed);
+ 
+     host_ack = baikal_setoption_for_miner(baikal, miner_id, retry_clock,
+-                                         to_baikal_algorithm(baikal->algorithm.type),
++                                         baikal_board_wire_algo(baikal, miner_id),
+                                          info->cutofftemp, info->fanspeed);
+     applog(host_ack ? LOG_NOTICE : LOG_WARNING,
+            "BK-B post-mining SET_OPTION ASC %d requested=%dMHz clock_index=%d host_ack=%s",
+@@ -1721,7 +1870,7 @@ static void baikal_apply_pending_clock_reapply(struct cgpu_info *baikal, int min
+     clock_code = baikal_command_clock_index(info, miner_id, (uint16_t)requested_clock);
+     host_ack = baikal_setoption_for_miner(
+         baikal, miner_id, (uint16_t)requested_clock,
+-        to_baikal_algorithm(baikal->algorithm.type),
++        baikal_board_wire_algo(baikal, miner_id),
+         info->cutofftemp, info->fanspeed);
+     expected_clock = baikal_bridge_echo_from_command_code(clock_code);
+     if (host_ack) {
+@@ -1764,7 +1913,7 @@ static bool baikal_clock_miner_active(struct baikal_info *info, int miner_id)
+         return false;
+     miner = &info->miners[miner_id];
+     thr = mining_thr[miner->thr_id];
+-    if (!thr || !thr->cgpu || thr->cgpu->deven == DEV_DISABLED)
++    if (!thr || !thr->cgpu || cgpu_deven_load(thr->cgpu) == DEV_DISABLED)
+         return false;
+     if (baikal_routed_miner_has_no_work_target(thr))
+         return false;
+@@ -1858,7 +2007,7 @@ static void baikal_apply_global_clock_generation(struct cgpu_info *baikal)
+     if (bridge_global) {
+         global_ack = baikal_setoption_global_locked(
+             baikal, (uint16_t)info->clock,
+-            to_baikal_algorithm(baikal->algorithm.type),
++            baikal_board_wire_algo(baikal, 0),
+             info->cutofftemp, info->fanspeed);
+         if (!global_ack)
+             success = false;
+@@ -1870,7 +2019,7 @@ static void baikal_apply_global_clock_generation(struct cgpu_info *baikal)
+                 continue;
+             ack[i] = baikal_setoption_for_miner_locked(
+                 baikal, i, (uint16_t)info->clock,
+-                to_baikal_algorithm(baikal->algorithm.type),
++                baikal_board_wire_algo(baikal, i),
+                 info->cutofftemp, info->fanspeed);
+             if (!ack[i])
+                 success = false;
+@@ -2004,7 +2153,7 @@ static void baikal_apply_pending_fan(struct cgpu_info *baikal)
+         return;
+ 
+     if (baikal_setoption(baikal, 0,
+-                         to_baikal_algorithm(baikal->algorithm.type),
++                         baikal_board_wire_algo(baikal, baikal->miner_id),
+                          info->cutofftemp, fan) != true) {
+         baikal_pending_fan_failed(info);
+         applog(LOG_WARNING, "BK-B queued fan apply failed at %u%% on ASC %d",
+@@ -2171,7 +2320,7 @@ static bool baikal_detect_remains(struct cgpu_info *baikal)
+         if (baikal_setoption(tmp,
+                              info->clock_mode_global ? 0 :
+                              baikal_configured_clock_for_miner(info, tmp->miner_id),
+-                             to_baikal_algorithm(baikal->algorithm.type),
++                             baikal_board_wire_algo(baikal, tmp->miner_id),
+                              info->cutofftemp, info->fanspeed) != true) {
+             tmp = usb_free_cgpu(tmp);
+             continue;
+@@ -2277,6 +2426,7 @@ static struct cgpu_info* baikal_detect_one(struct libusb_device *dev, struct usb
+     mutex_init(baikal->mutex);
+ 
+     info = (struct baikal_info *)calloc(1, sizeof(struct baikal_info));
++    pthread_mutex_init(&info->poll_lock, NULL);
+     pthread_mutex_init(&info->clock_lock, NULL);
+     pthread_mutex_init(&info->diag_lock, NULL);
+     pthread_mutex_init(&info->diag_sample_lock, NULL);
+@@ -2481,12 +2631,36 @@ static struct api_data* baikal_api_stats(struct cgpu_info *cgpu)
+     root = api_add_uint8(root, "FanPercent", &fan_percent, true);
+     root = api_add_bool(root, "FanPending", &fan_pending, true);
+     root = api_add_uint8(root, "PendingFanPercent", &pending_fan_percent, true);
+-    root = api_add_int(root, "HWV", (int *)&miner->hw_ver, false);
+-    root = api_add_int(root, "FWV", (int *)&miner->fw_ver, false);
+-    root = api_add_string(root, "Algo", (char *)algorithm_type_str[thr->cgpu->algorithm.type], false);
+-    root = api_add_int(root, "Primary Pool", &primary_pool_no, true);
+-    root = api_add_int(root, "Effective Pool", &effective_pool_no, true);
+-    root = api_add_bool(root, "Failover Active", &failover_active, true);
++    {
++        int hw_ver_val, fw_ver_val, bridge_multi, bridge_dev, board_algo_code, set_opt_diag;
++        uint32_t algo_switches_val, mixed_blocked_val;
++        algorithm_type_t algo_type_val;
++
++        pthread_mutex_lock(&info->diag_lock);
++        hw_ver_val = miner->hw_ver;
++        fw_ver_val = miner->fw_ver;
++        bridge_multi = info->bridge_multi_algo ? 1 : 0;
++        bridge_dev = info->bridge_dev_firmware ? 1 : 0;
++        board_algo_code = miner->board_algo;
++        algo_switches_val = miner->algo_switches;
++        mixed_blocked_val = miner->mixed_algo_blocked;
++        set_opt_diag = miner->last_set_option_diag_code;
++        algo_type_val = thr->cgpu->algorithm.type;
++        pthread_mutex_unlock(&info->diag_lock);
++
++        root = api_add_int(root, "HWV", &hw_ver_val, true);
++        root = api_add_int(root, "FWV", &fw_ver_val, true);
++        root = api_add_string(root, "Algo", (char *)algorithm_type_str[algo_type_val], true);
++        root = api_add_int(root, "Primary Pool", &primary_pool_no, true);
++        root = api_add_int(root, "Effective Pool", &effective_pool_no, true);
++        root = api_add_bool(root, "Failover Active", &failover_active, true);
++        root = api_add_int(root, "BridgeMultiAlgo", &bridge_multi, true);
++        root = api_add_int(root, "BridgeDevMode", &bridge_dev, true);
++        root = api_add_int(root, "BoardAlgoCode", &board_algo_code, true);
++        root = api_add_uint32(root, "AlgoSwitches", &algo_switches_val, true);
++        root = api_add_uint32(root, "MixedAlgoBlocked", &mixed_blocked_val, true);
++        root = api_add_int(root, "BridgeSetOptionDiagCode", &set_opt_diag, true);
++    }
+ 
+     /* Stats formatting stays outside diag_lock and trace.lock. The fixed
+      * 8192-byte stats buffer is not bounds-checked, so these grids stay
+@@ -2739,12 +2913,20 @@ static void baikal_checknonce(struct cgpu_info *baikal, baikal_msg *msg)
+         in.chip_id = chip;
+         in.work_idx = work_idx;
+         if (work_idx < BAIKAL_WORK_FIFO) {
++            struct cgpu_info *board_cgpu = baikal_board_cgpu(baikal, info, msg->miner_id);
++            algorithm_type_t board_algo_type;
++
++            pthread_mutex_lock(&info->diag_lock);
++            board_algo_type = board_cgpu ? board_cgpu->algorithm.type : baikal->algorithm.type;
++            pthread_mutex_unlock(&info->diag_lock);
++
+             work = miner->works[work_idx];
+             in.work_present = work != NULL;
+             /* A null pool is not a valid share. Classify it as an algorithm
+-             * mismatch instead of indexing a null pool. */
++             * mismatch instead of indexing a null pool. Compare against THIS
++             * board's own algorithm (not poll-master baikal->algorithm). */
+             in.algo_match = work && work->pool &&
+-                work->pool->algorithm.type == baikal->algorithm.type;
++                work->pool->algorithm.type == board_algo_type;
+ #if BAIKAL_CHECK_STALE
+             if (work && work->devflag == false)
+                 in.work_present = 0;
+@@ -2792,11 +2974,13 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+     struct miner_info *miner = &info->miners[miner_id];
+ 
+     struct thr_info *thr = mining_thr[miner->thr_id];
+-    struct work *work;
++    struct work *work = NULL;
+     uint32_t target;
+     baikal_msg msg;
+     uint8_t algo;
+     int next_idx = 0;
++    bool need_fetch = false;
++    bool owns_new_work = false;
+ 
+     /* Do not send */
+     if (miner->overheated == true) {
+@@ -2806,50 +2990,155 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+         return (true);
+     }
+ 
+-	mutex_lock(baikal->mutex);
++    if (thr && thr->cgpu && cgpu_deven_load(thr->cgpu) == DEV_DISABLED) {
++        mutex_lock(baikal->mutex);
++        baikal_discard_miner_work(miner);
++        pthread_mutex_lock(&info->diag_lock);
++        miner->board_algo = 0;
++        pthread_mutex_unlock(&info->diag_lock);
++        mutex_unlock(baikal->mutex);
++        return (true);
++    }
++
++    mutex_lock(baikal->mutex);
+ 
+     if (baikal_routed_miner_has_no_work_target(thr)) {
++        baikal_discard_miner_work(miner);
+         pthread_mutex_lock(&info->diag_lock);
+         miner->diag.skip_no_target++;
++        miner->board_algo = 0;
+         pthread_mutex_unlock(&info->diag_lock);
+-        baikal_discard_miner_work(miner);
+         mutex_unlock(baikal->mutex);
+-        cgsleep_ms(50);
+         return (true);
+     }
+ 
+-    if (miner->works[miner->work_idx] == NULL) {        
++    work = miner->works[miner->work_idx];
++    if (work != NULL) {
++        if (!baikal_base_work_matches_route(thr, work) ||
++            (work->pool && work->work_block != work->pool->pool_work_block)) {
++            /* Keep existing slot intact until the replacement is ACKed by USB. */
++            work = NULL;
++        }
++    }
++
++    if (work == NULL) {
+         if ((miner_id != 0) && (miner->asic_ver == 0x51)) {
+             struct miner_info *miner_base = &info->miners[0];
+-            int idx = (miner_base->work_idx - 1) % BAIKAL_WORK_FIFO;
++            int idx = (miner_base->work_idx - 1 + BAIKAL_WORK_FIFO) % BAIKAL_WORK_FIFO;
+             struct work *base_work = miner_base->works[idx];
+ 
+             if (baikal_base_work_matches_route(thr, base_work)) {
+                 work = copy_work(base_work);
+                 work->thr_id = miner->thr_id;
++                owns_new_work = true;
+             } else {
+-                work = baikal_diag_get_work(info, miner, thr);
++                need_fetch = true;
+             }
++        } else {
++            need_fetch = true;
+         }
+-        else {
+-            work = baikal_diag_get_work(info, miner, thr);
++    }
++
++    if (need_fetch) {
++        /* Never hold the shared USB mutex across get_work(): if this board
++         * is unpinned, disabled, or waiting on a slow/dead pool, holding
++         * baikal->mutex would deadlock every other board on the bridge. */
++        mutex_unlock(baikal->mutex);
++        work = baikal_diag_get_work(info, miner, thr);
++        mutex_lock(baikal->mutex);
++
++        if (work == NULL) {
++            pthread_mutex_lock(&info->diag_lock);
++            miner->diag.skip_empty++;
++            pthread_mutex_unlock(&info->diag_lock);
++            mutex_unlock(baikal->mutex);
++            return (true);
+         }
+-        miner->works[miner->work_idx] = work;
+-        work->devflag = true;
++
++        if ((thr && thr->cgpu && cgpu_deven_load(thr->cgpu) == DEV_DISABLED) ||
++            baikal_routed_miner_has_no_work_target(thr) ||
++            !baikal_base_work_matches_route(thr, work)) {
++            bool is_dis = (thr && thr->cgpu && cgpu_deven_load(thr->cgpu) == DEV_DISABLED);
++            free_work(work);
++            if (is_dis || baikal_routed_miner_has_no_work_target(thr)) {
++                baikal_discard_miner_work(miner);
++                pthread_mutex_lock(&info->diag_lock);
++                if (!is_dis)
++                    miner->diag.skip_no_target++;
++                miner->board_algo = 0;
++                pthread_mutex_unlock(&info->diag_lock);
++            }
++            mutex_unlock(baikal->mutex);
++            return (true);
++        }
++
++        owns_new_work = true;
+     }
+-    work = miner->works[miner->work_idx];
++
+     if (work == NULL) {
+         pthread_mutex_lock(&info->diag_lock);
+         miner->diag.skip_empty++;
+         pthread_mutex_unlock(&info->diag_lock);
+         mutex_unlock(baikal->mutex);
+-        cgsleep_ms(50);
+         return (true);
+     }
+ 
+-    if (work->pool->algorithm.type != thr->cgpu->algorithm.type ||
+-        strcmp(work->pool->algorithm.name, thr->cgpu->algorithm.name) != 0) {
+-        thr->cgpu->algorithm = work->pool->algorithm;
++    /* Compute the exact STM32 wire algorithm byte and enforce the hardware
++     * fail-closed V1 gate: if the connected bridge reports FWV < 0x20 (Stock
++     * or Custom V1), refuse to dispatch an algorithm that conflicts with any
++     * other enabled board's active wire algorithm. */
++    algo = to_baikal_algorithm(work->pool->algorithm.type);
++    if ((work->pool->algorithm.type == ALGO_BLAKECOIN ||
++         work->pool->algorithm.type == ALGO_VANILLA ||
++         work->pool->algorithm.type == ALGO_DECRED) &&
++        work->pool->algorithm.calc_midstate) {
++        algo += 1;
++    }
++
++    {
++        bool multi_ok = false;
++        bool blocked = false;
++        uint8_t conflict_algo = 0;
++        int conflict_board = -1;
++        int j;
++
++        pthread_mutex_lock(&info->diag_lock);
++        multi_ok = info->bridge_multi_algo;
++        if (!multi_ok && algo != 0) {
++            for (j = 0; j < info->miner_count; j++) {
++                if (j == miner_id)
++                    continue;
++                if (info->miners[j].board_algo != 0 &&
++                    info->miners[j].board_algo != algo) {
++                    blocked = true;
++                    conflict_board = j;
++                    conflict_algo = info->miners[j].board_algo;
++                    miner->mixed_algo_blocked++;
++                    break;
++                }
++            }
++        }
++        pthread_mutex_unlock(&info->diag_lock);
++
++        if (blocked) {
++            if ((miner->mixed_algo_blocked % 64) == 1) {
++                applog(LOG_ERR,
++                       "BK-B refusing mixed algorithm 0x%02x (%s) on ASC %d while ASC %d runs 0x%02x: bridge FWV=%u requires Custom V2 (>=32)",
++                       (unsigned int)algo, work->pool->algorithm.name,
++                       miner_id, conflict_board, (unsigned int)conflict_algo,
++                       (unsigned int)info->bridge_fw_ver);
++            }
++            /* Free the blocked work (and clear slot if reused) so correcting
++             * the board route immediately fetches matching work. */
++            if (owns_new_work) {
++                free_work(work);
++            } else if (miner->works[miner->work_idx] == work) {
++                free_work(work);
++                miner->works[miner->work_idx] = NULL;
++            }
++            mutex_unlock(baikal->mutex);
++            return (true);
++        }
+     }
+ 
+     work->device_diff = MAX(miner->working_diff, work->work_difficulty);
+@@ -2981,6 +3270,8 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+         send_amount = baikal_sendmsg(baikal, &msg);
+         if (send_amount < 0) {
+             applog(LOG_ERR, "baikal_send_work : sendmsg error[%d]", miner_id);
++            if (owns_new_work)
++                free_work(work);
+             mutex_unlock(baikal->mutex);
+             return (false);
+         }
+@@ -2992,25 +3283,85 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+                                      miner->work_idx, BAIKAL_WORK_FIFO,
+                                      &next_idx) != 1) {
+             applog(LOG_ERR, "baikal_send_work : readmsg error[%d]", miner_id);
++            if (owns_new_work)
++                free_work(work);
+             mutex_unlock(baikal->mutex);
+             return (false);
+         }
+ 
+-        pthread_mutex_lock(&info->diag_lock);
+-        if (done_us >= send_us) {
+-            baikal_diag_note_duration(&miner->diag.ack_latency_us_sum,
+-                                      &miner->diag.ack_latency_us_max,
+-                                      &miner->diag.ack_latency_count,
+-                                      done_us - send_us);
+-        }
+-        if (miner->diag_open_request_us != 0 &&
+-                done_us >= miner->diag_open_request_us) {
+-            baikal_diag_note_duration(&miner->diag.request_to_ack_us_sum,
+-                                      &miner->diag.request_to_ack_us_max,
+-                                      &miner->diag.request_to_ack_count,
+-                                      done_us - miner->diag_open_request_us);
++        if (owns_new_work) {
++            if (miner->works[miner->work_idx] != NULL)
++                free_work(miner->works[miner->work_idx]);
++            miner->works[miner->work_idx] = work;
++        }
++        work->devflag = true;
++
++        {
++            uint8_t prev_board_algo = 0;
++            uint32_t switches_now = 0;
++            bool dev_fw = false;
++            bool algo_switched = false;
++            int k;
++
++            pthread_mutex_lock(&info->diag_lock);
++            dev_fw = info->bridge_dev_firmware;
++            prev_board_algo = miner->board_algo;
++            if (work->pool->algorithm.type != thr->cgpu->algorithm.type ||
++                strcmp(work->pool->algorithm.name, thr->cgpu->algorithm.name) != 0) {
++                thr->cgpu->algorithm = work->pool->algorithm;
++                algo_switched = (prev_board_algo != 0);
++            }
++            if (prev_board_algo != 0 && prev_board_algo != algo) {
++                miner->algo_switches++;
++                algo_switched = true;
++            }
++            miner->board_algo = algo;
++            switches_now = miner->algo_switches;
++            if (done_us >= send_us) {
++                baikal_diag_note_duration(&miner->diag.ack_latency_us_sum,
++                                          &miner->diag.ack_latency_us_max,
++                                          &miner->diag.ack_latency_count,
++                                          done_us - send_us);
++            }
++            if (miner->diag_open_request_us != 0 &&
++                    done_us >= miner->diag_open_request_us) {
++                baikal_diag_note_duration(&miner->diag.request_to_ack_us_sum,
++                                          &miner->diag.request_to_ack_us_max,
++                                          &miner->diag.request_to_ack_count,
++                                          done_us - miner->diag_open_request_us);
++            }
++            pthread_mutex_unlock(&info->diag_lock);
++
++            if (algo_switched) {
++                for (k = 0; k < BAIKAL_WORK_FIFO; k++) {
++                    if (k != (int)miner->work_idx && miner->works[k] != NULL) {
++                        free_work(miner->works[k]);
++                        miner->works[k] = NULL;
++                    }
++                }
++            } else {
++                for (k = 0; k < BAIKAL_WORK_FIFO; k++) {
++                    struct work *other;
++                    if (k == (int)miner->work_idx || miner->works[k] == NULL)
++                        continue;
++                    other = miner->works[k];
++                    if (!baikal_base_work_matches_route(thr, other) ||
++                        (other->pool && other->pool == work->pool &&
++                         other->work_block != work->work_block)) {
++                        free_work(other);
++                        miner->works[k] = NULL;
++                    }
++                }
++            }
++            if (dev_fw && prev_board_algo != algo) {
++                applog(LOG_NOTICE,
++                       "BK-B V2-dev ASC %d algo 0x%02x -> 0x%02x (%s) pool=%d switches=%u",
++                       miner_id, (unsigned int)prev_board_algo, (unsigned int)algo,
++                       work->pool->algorithm.name,
++                       work->pool ? work->pool->pool_no : -1,
++                       (unsigned int)switches_now);
++            }
+         }
+-        pthread_mutex_unlock(&info->diag_lock);
+     }
+ 
+     /* A full matching frame keeps the existing clock assignment.
+@@ -3019,7 +3370,7 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+     miner->clock = miner->applied_clock_valid
+         ? miner->applied_clock
+         : baikal_configured_clock_for_miner(info, miner_id);
+-    miner->work_idx = (uint8_t)next_idx;
++    __atomic_store_n(&miner->work_idx, (uint8_t)next_idx, __ATOMIC_RELEASE);
+ 
+     if (miner->works[miner->work_idx] != NULL) {
+         free_work(miner->works[miner->work_idx]);
+@@ -3034,6 +3385,8 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+ }
+ 
+ 
++static void baikal_update_single_board(struct cgpu_info *baikal, int miner_id);
++
+ static bool baikal_process_result(struct cgpu_info *baikal)
+ {
+     struct baikal_info *info = baikal->device_data;
+@@ -3109,7 +3462,7 @@ static bool baikal_process_result(struct cgpu_info *baikal)
+ 
+                 if (baikal_diag_result_fields(msg.data, (int)msg.len,
+                                               NULL, NULL, &temp_b, NULL, NULL))
+-                    miner->temp = temp_b;
++                    __atomic_store_n(&miner->temp, temp_b, __ATOMIC_RELEASE);
+                 pthread_mutex_lock(&info->diag_lock);
+                 miner->diag.last_result_ok = 1;
+                 pthread_mutex_unlock(&info->diag_lock);
+@@ -3118,32 +3471,60 @@ static bool baikal_process_result(struct cgpu_info *baikal)
+             }
+ 
+             board_requested_work = ((msg.param & 0x02) != 0);
+-            t = mining_thr[miner->thr_id];
+-            board_refill_allowed = (!t || !t->cgpu || t->cgpu->deven != DEV_DISABLED);
+-            board_retry_allowed = (t && t->cgpu && t->cgpu->deven != DEV_DISABLED);
+-
+-            if (board_requested_work) {
+-                miner->clock_ready = board_retry_allowed;
+-                /* PATCH 5: skip auto-refill for administratively disabled
+-                 * miners. Patch 1 only covered baikal_update_work; this is
+-                 * the OTHER work-push path. Without this skip, the firmware
+-                 * keeps requesting more work via the result-poll bit and
+-                 * the disabled board hashes forever. With this skip the
+-                 * FIFO drains naturally and the board goes truly idle. */
+-                if (board_refill_allowed) {
+-                    pthread_mutex_lock(&info->diag_lock);
+-                    miner->diag.work_requests++;
+-                    miner->diag_open_request_us = baikal_diag_mono_us();
+-                    pthread_mutex_unlock(&info->diag_lock);
+-                    baikal_send_work(baikal, i);
+-                    pthread_mutex_lock(&info->diag_lock);
+-                    miner->diag_open_request_us = 0;
+-                    pthread_mutex_unlock(&info->diag_lock);
+-                } else {
++            t = (mining_thr && miner->thr_id >= 0 && miner->thr_id < mining_threads)
++                ? mining_thr[miner->thr_id] : NULL;
++            board_refill_allowed = (!t || !t->cgpu ||
++                cgpu_deven_load(t->cgpu) != DEV_DISABLED);
++            board_retry_allowed = (t && t->cgpu &&
++                cgpu_deven_load(t->cgpu) != DEV_DISABLED);
++
++            {
++                bool pending_update = false;
++                bool did_update = false;
++                bool need_disabled_clear = false;
++                pthread_mutex_lock(&info->diag_lock);
++                if (miner->work_update_pending) {
++                    miner->work_update_pending = false;
++                    pending_update = true;
++                }
++                if (!board_refill_allowed && miner->board_algo != 0)
++                    need_disabled_clear = true;
++                pthread_mutex_unlock(&info->diag_lock);
++
++                if (!board_refill_allowed && (pending_update || need_disabled_clear)) {
++                    mutex_lock(baikal->mutex);
++                    baikal_discard_miner_work(miner);
+                     pthread_mutex_lock(&info->diag_lock);
+-                    miner->diag.work_requests++;
+-                    miner->diag.skip_disabled++;
++                    miner->board_algo = 0;
+                     pthread_mutex_unlock(&info->diag_lock);
++                    mutex_unlock(baikal->mutex);
++                } else if (pending_update && board_refill_allowed) {
++                    baikal_update_single_board(baikal, i);
++                    did_update = true;
++                }
++
++                if (board_requested_work) {
++                    miner->clock_ready = board_retry_allowed;
++                    /* PATCH 5: skip auto-refill for administratively disabled
++                     * miners. Without this skip, the firmware keeps requesting
++                     * more work via the result-poll bit and the disabled board
++                     * hashes forever. With this skip the FIFO drains naturally
++                     * and the board goes truly idle. */
++                    if (board_refill_allowed && !did_update) {
++                        pthread_mutex_lock(&info->diag_lock);
++                        miner->diag.work_requests++;
++                        miner->diag_open_request_us = baikal_diag_mono_us();
++                        pthread_mutex_unlock(&info->diag_lock);
++                        baikal_send_work(baikal, i);
++                        pthread_mutex_lock(&info->diag_lock);
++                        miner->diag_open_request_us = 0;
++                        pthread_mutex_unlock(&info->diag_lock);
++                    } else if (!board_refill_allowed) {
++                        pthread_mutex_lock(&info->diag_lock);
++                        miner->diag.work_requests++;
++                        miner->diag.skip_disabled++;
++                        pthread_mutex_unlock(&info->diag_lock);
++                    }
+                 }
+             }
+ 
+@@ -3245,6 +3626,23 @@ static int64_t baikal_hash_done(struct cgpu_info *baikal, struct miner_info *min
+ }
+ 
+ 
++static int baikal_select_poll_master(const struct baikal_info *info)
++{
++    int pm = 0, i;
++
++    if (!info || !mining_thr)
++        return 0;
++    for (i = 0; i < info->miner_count; i++) {
++        int tid = info->miners[i].thr_id;
++        struct thr_info *t = (tid >= 0 && tid < mining_threads) ? mining_thr[tid] : NULL;
++        if (t && t->cgpu && cgpu_deven_load(t->cgpu) != DEV_DISABLED) {
++            pm = i;
++            break;
++        }
++    }
++    return pm;
++}
++
+ static int64_t baikal_scanhash(struct thr_info *thr)
+ {
+     struct cgpu_info *baikal = thr->cgpu;
+@@ -3257,37 +3655,40 @@ static int64_t baikal_scanhash(struct thr_info *thr)
+         return (-1);
+     }
+ 
+-    /* PATCH 4: Determine which miner_id should poll USB results.
+-     * Originally hardcoded to 0, but if miner 0 is administratively
+-     * disabled (ascdisable), sgminer suspends its thread, which would
+-     * stop USB polling for everyone. Instead, the LOWEST currently-
+-     * enabled miner_id polls. Also: do NOT cleanup the device on a
+-     * transient process_result failure -- that nukes ALL miners. */
++    /* PATCH 4 + v2.4 serialization: Determine which miner_id should poll USB
++     * results (lowest enabled miner_id) and serialize handoffs at bridge level
++     * with info->poll_lock so an outgoing poll-master finishes baikal_checknonce()
++     * before a new poll-master can touch USB or discard miner->works[]. */
+     {
+-        int _pm = 0, _i;
+-        for (_i = 0; _i < info->miner_count; _i++) {
+-            struct thr_info *_t = mining_thr[info->miners[_i].thr_id];
+-            if (_t && _t->cgpu && _t->cgpu->deven != DEV_DISABLED) {
+-                _pm = _i;
+-                break;
++        bool polled = false;
++        bool poll_failed = false;
++
++        if (baikal->miner_id == baikal_select_poll_master(info)) {
++            pthread_mutex_lock(&info->poll_lock);
++            if (baikal->miner_id == baikal_select_poll_master(info)) {
++                polled = true;
++                if (baikal_process_result(baikal) != true) {
++                    poll_failed = true;
++                } else {
++                    baikal_apply_pending_fan(baikal);
++                }
+             }
++            pthread_mutex_unlock(&info->poll_lock);
+         }
+-        if (baikal->miner_id == _pm) {
+-            if (baikal_process_result(baikal) != true) {
+-                applog(LOG_WARNING,
+-                    "baikal_process_result transient failure miner %d, skipping (was: full cleanup)",
+-                    baikal->miner_id);
+-                return 0;
+-            }
+-            baikal_apply_pending_fan(baikal);
+-        } else {
++        if (poll_failed) {
++            applog(LOG_WARNING,
++                "baikal_process_result transient failure miner %d, skipping (was: full cleanup)",
++                baikal->miner_id);
++            return 0;
++        }
++        if (!polled) {
+             cgsleep_ms(50);
+         }
+     }
+ 
+-    baikal->temp = miner->temp;
++    baikal->temp = __atomic_load_n(&miner->temp, __ATOMIC_ACQUIRE);
+ 
+-    if (miner->work_idx == 0) {
++    if (__atomic_load_n(&miner->work_idx, __ATOMIC_ACQUIRE) == 0) {
+         return 0;
+     }
+ 
+@@ -3299,59 +3700,103 @@ static int64_t baikal_scanhash(struct thr_info *thr)
+ }
+ 
+ 
+-static void baikal_update_work(struct cgpu_info *baikal)
++static void baikal_update_single_board(struct cgpu_info *baikal, int miner_id)
+ {
+-    int i, j, count;
+-    struct timeval now;
+     struct baikal_info *info = baikal->device_data;
+     struct miner_info *miner;
++    struct cgpu_info *board_cgpu;
++    struct thr_info *thr;
++    algorithm_type_t board_algo_type;
++    int j, count;
+ 
+-    if (baikal->miner_id == 0) {
+-        switch(baikal->algorithm.type) {
+-        case ALGO_CRYPTONIGHT:
+-        case ALGO_CRYPTONIGHT_LITE:
+-            count = 1;
+-            break;
+-        case ALGO_SIA:
+-        case ALGO_DECRED:
+-        default:
+-            count = 4;
+-            break;
+-        }
++    if (!info || miner_id < 0 || miner_id >= info->miner_count ||
++            miner_id >= BAIKAL_MAXMINERS)
++        return;
+ 
+-        for (i = 0; i < info->miner_count; i++) {
+-            miner = &info->miners[i];
++    miner = &info->miners[miner_id];
++    board_cgpu = baikal_board_cgpu(baikal, info, miner_id);
++    if (board_cgpu && cgpu_deven_load(board_cgpu) == DEV_DISABLED)
++        return;
+ 
+-            /* Skip miners that have been administratively disabled (e.g.
+-             * via the API ascdisable command). Pushing new work to them
+-             * fills their FIFO and eventually causes baikal_send_work to
+-             * fail, which the existing recovery path treats as a fatal
+-             * device error - shutting down ALL miners on the device. */
+-            {
+-                struct thr_info *t = mining_thr[miner->thr_id];
+-                if (t && t->cgpu && t->cgpu->deven == DEV_DISABLED)
+-                    continue;
+-            }
++    thr = (mining_thr && miner->thr_id >= 0 && miner->thr_id < mining_threads)
++        ? mining_thr[miner->thr_id] : NULL;
++    if (baikal_routed_miner_has_no_work_target(thr)) {
++        mutex_lock(baikal->mutex);
++        baikal_discard_miner_work(miner);
++        mutex_unlock(baikal->mutex);
++        return;
++    }
++
++    pthread_mutex_lock(&info->diag_lock);
++    board_algo_type = board_cgpu ? board_cgpu->algorithm.type : baikal->algorithm.type;
++    pthread_mutex_unlock(&info->diag_lock);
++
++    switch (board_algo_type) {
++    case ALGO_CRYPTONIGHT:
++    case ALGO_CRYPTONIGHT_LITE:
++        count = 1;
++        break;
++    case ALGO_SIA:
++    case ALGO_DECRED:
++    default:
++        count = 4;
++        break;
++    }
+ #if BAIKAL_CHECK_STALE
+-            /* set work stale */
+-            mutex_lock(baikal->mutex);
+-            for (j = 0; j < BAIKAL_WORK_FIFO; j++) {
+-                if (miner->works[j] != NULL) {
+-                    miner->works[j]->devflag = false;
+-                }
+-            }
+-            mutex_unlock(baikal->mutex);
++    /* set work stale */
++    mutex_lock(baikal->mutex);
++    for (j = 0; j < BAIKAL_WORK_FIFO; j++) {
++        if (miner->works[j] != NULL) {
++            miner->works[j]->devflag = false;
++        }
++    }
++    mutex_unlock(baikal->mutex);
+ #endif
+ 
+-            for (j = 0; j < count; j++) {
+-                if (baikal_send_work(baikal, i) != true) {
+-                    applog(LOG_WARNING,
+-                           "baikal_send_work failed for miner %d, skipping this round (was: full device cleanup)",
+-                           i);
+-                    break;  /* skip remaining sends to this miner this round, don't nuke other miners */
+-                }
+-            }
++    for (j = 0; j < count; j++) {
++        uint8_t idx_before = miner->work_idx;
++        if (baikal_send_work(baikal, miner_id) != true) {
++            applog(LOG_WARNING,
++                   "baikal_send_work failed for miner %d, skipping this round (was: full device cleanup)",
++                   miner_id);
++            break;  /* skip remaining sends to this miner this round, don't nuke other miners */
+         }
++        if (miner->work_idx == idx_before)
++            break;
++    }
++}
++
++static void baikal_flush_work(struct cgpu_info *baikal)
++{
++    baikal_request_board_work_update(baikal);
++}
++
++static void baikal_update_work(struct cgpu_info *baikal)
++{
++    struct baikal_info *info = baikal->device_data;
++    bool updated = false;
++
++    if (!info || !baikal_pin_index_valid(baikal->miner_id) ||
++            baikal->miner_id >= info->miner_count)
++        return;
++
++    /* Update ONLY this board (never flush unrelated boards mining other
++     * algorithms). Serialize poll-master handoffs with info->poll_lock so
++     * miner->works[] cannot be discarded while another poll-master thread is
++     * still inspecting work in baikal_checknonce(). */
++    if (baikal->miner_id == baikal_select_poll_master(info)) {
++        pthread_mutex_lock(&info->poll_lock);
++        if (baikal->miner_id == baikal_select_poll_master(info)) {
++            pthread_mutex_lock(&info->diag_lock);
++            info->miners[baikal->miner_id].work_update_pending = false;
++            pthread_mutex_unlock(&info->diag_lock);
++            baikal_update_single_board(baikal, baikal->miner_id);
++            updated = true;
++        }
++        pthread_mutex_unlock(&info->poll_lock);
++    }
++    if (!updated) {
++        baikal_request_board_work_update(baikal);
+     }
+ }
+ 
+@@ -3417,7 +3862,7 @@ static void baikal_zero_stats(struct cgpu_info *cgpu)
+ static void baikal_thread_enable(struct thr_info *thr)
+ {
+     if (thr && thr->cgpu)
+-        baikal_diag_note_enable(thr->cgpu, thr->cgpu->deven != DEV_DISABLED);
++        baikal_diag_note_enable(thr->cgpu, cgpu_deven_load(thr->cgpu) != DEV_DISABLED);
+ }
+ 
+ struct device_drv baikalu_drv = {
+@@ -3433,7 +3878,7 @@ struct device_drv baikalu_drv = {
+     .thread_init			= baikal_init,
+     .hash_work              = hash_driver_work,
+     .update_work            = baikal_update_work,
+-    //.flush_work             = baikal_update_work,
++    .flush_work             = baikal_flush_work,
+     .scanwork				= baikal_scanhash,
+     .thread_shutdown        = baikal_shutdown,
+     .thread_enable          = baikal_thread_enable,
+diff --git a/miner.h b/miner.h
+index 4f7f0aa..2997c2f 100644
+--- a/miner.h
++++ b/miner.h
+@@ -1412,6 +1412,8 @@ struct stratum_work {
+ #define RBUFSIZE 8192
+ #define RECVSIZE (RBUFSIZE - 4)
+ 
++struct block;
++
+ struct pool {
+   int pool_no;
+   char *name;
+@@ -1568,9 +1570,19 @@ struct pool {
+   double next_diff;
+   int merkle_offset;
+ 
++  /* Per-pool block/difficulty state for simultaneous multi-algo boards */
++  unsigned int pool_work_block;
++  double pool_current_diff;
++  unsigned char pool_current_block[32];
++  struct block *pool_blocks;
++  bool pool_has_block;
++  bool pool_work_update;
++
+   struct timeval tv_lastwork;    
+ };
+ 
++extern bool pool_is_baikal_pinned(struct pool *pool);
++
+ #define GETWORK_MODE_TESTPOOL 'T'
+ #define GETWORK_MODE_POOL 'P'
+ #define GETWORK_MODE_LP 'L'
+@@ -1776,4 +1788,15 @@ extern struct api_data *api_add_diff(struct api_data *root, char *name, double *
+ extern struct api_data *api_add_percent(struct api_data *root, char *name, double *data, bool copy_data);
+ extern struct api_data *api_add_avg(struct api_data *root, char *name, float *data, bool copy_data);
+ 
++
++static inline enum dev_enable cgpu_deven_load(const struct cgpu_info *cgpu)
++{
++  return __atomic_load_n(&cgpu->deven, __ATOMIC_ACQUIRE);
++}
++
++static inline void cgpu_deven_store(struct cgpu_info *cgpu, enum dev_enable val)
++{
++  __atomic_store_n(&cgpu->deven, val, __ATOMIC_RELEASE);
++}
++
+ #endif /* MINER_H */
+diff --git a/sgminer.c b/sgminer.c
+index bfb1337..fadec79 100644
+--- a/sgminer.c
++++ b/sgminer.c
+@@ -2303,8 +2303,9 @@ static void update_gbt(struct pool *pool)
+         if (rc) {
+             applog(LOG_DEBUG, "Successfully retrieved and updated GBT from %s", get_pool_name(pool));
+             cgtime(&pool->tv_idle);
+-            if (pool == current_pool())
+-                opt_work_update = true;
++            __atomic_store_n(&pool->pool_work_update, true, __ATOMIC_RELEASE);
++            if (pool == current_pool() || pool_is_baikal_pinned(pool))
++                __atomic_store_n(&opt_work_update, true, __ATOMIC_RELEASE);
+         }
+         else {
+             applog(LOG_DEBUG, "Successfully retrieved but FAILED to decipher GBT from %s", get_pool_name(pool));
+@@ -2423,7 +2424,7 @@ static void gen_gbt_work(struct pool *pool, struct work *work)
+     work->id = total_work++;
+     work->longpoll = false;
+     work->getwork_mode = GETWORK_MODE_GBT;
+-    work->work_block = work_block;
++    work->work_block = pool->pool_work_block;
+     /* Nominally allow a driver to ntime roll 60 seconds */
+     work->drv_rolllimit = 60;
+     calc_diff(work, 0);
+@@ -2952,9 +2953,9 @@ static void curses_print_devstatus(struct cgpu_info *cgpu, int count)
+         cg_wprintw(statuswin, "DEAD  ");
+     else if (cgpu->status == LIFE_SICK)
+         cg_wprintw(statuswin, "SICK  ");
+-    else if (cgpu->deven == DEV_DISABLED)
++    else if (cgpu_deven_load(cgpu) == DEV_DISABLED)
+         cg_wprintw(statuswin, "OFF   ");
+-    else if (cgpu->deven == DEV_RECOVER)
++    else if (cgpu_deven_load(cgpu) == DEV_RECOVER)
+         cg_wprintw(statuswin, "REST  ");
+     else
+         cg_wprintw(statuswin, "%6s", displayed_rolling);
+@@ -3122,6 +3123,7 @@ void logwin_update(void)
+ }
+ #endif
+ 
++static void restart_threads_for_pool(struct pool *pool);
+ static void restart_threads(void);
+ 
+ /* Theoretically threads could race when modifying accepted and
+@@ -3188,7 +3190,7 @@ static void share_result(json_t *val, json_t *res, json_t *err, const struct wor
+         /* If we know we found the block we know better than anyone
+          * that new work is needed. */
+         if (unlikely(work->block))
+-            restart_threads();
++            restart_threads_for_pool(pool);
+     }
+     else {
+         mutex_lock(&stats_lock);
+@@ -4349,7 +4351,7 @@ static bool stale_work(struct work *work, bool share)
+ 
+     if((pool->algorithm.type != ALGO_CRYPTONIGHT) &&
+       (pool->algorithm.type != ALGO_CRYPTONIGHT_LITE)) {
+-        if (work->work_block != work_block) {
++        if (work->work_block != pool->pool_work_block) {
+             applog(LOG_DEBUG, "Work stale due to block mismatch");
+             return (true);
+         }
+@@ -4399,6 +4401,7 @@ static bool stale_work(struct work *work, bool share)
+     }
+ 
+     if (opt_fail_only && !share && pool != current_pool() && !work->mandatory &&
++        !pool_is_baikal_pinned(pool) &&
+         pool_strategy != POOL_LOADBALANCE && pool_strategy != POOL_BALANCE) {
+         applog(LOG_DEBUG, "Work stale due to fail only pool mismatch");
+         return (true);
+@@ -4551,7 +4554,7 @@ void __switch_pools(struct pool *selected, bool saveprio)
+         //if the gpus have been initialized or first pool during startup, it's ok to switch...
+         if (gpu_initialized || startup) {
+             applog(LOG_WARNING, "Switching to %s", get_pool_name(pool));
+-            if (pool_localgen(pool) || opt_fail_only) {
++            if ((pool_localgen(pool) || opt_fail_only) && !pool_is_baikal_pinned(last_pool)) {
+                 clear_pool_work(last_pool);
+             }
+         }
+@@ -4603,13 +4606,15 @@ static void wake_gws(void)
+     mutex_unlock(stgd_lock);
+ }
+ 
+-static void discard_stale(void)
++static void discard_stale_for_pool(struct pool *target_pool)
+ {
+     struct work *work, *tmp;
+     int stale = 0;
+ 
+     mutex_lock(stgd_lock);
+     HASH_ITER(hh, staged_work, work, tmp) {
++        if (target_pool && work->pool != target_pool)
++            continue;
+         if (stale_work(work, false)) {
+             HASH_DEL(staged_work, work);
+             discard_work(work);
+@@ -4623,20 +4628,33 @@ static void discard_stale(void)
+         applog(LOG_DEBUG, "Discarded %d stales that didn't match current hash", stale);
+ }
+ 
+-static void* restart_thread(void __maybe_unused *arg)
++static void discard_stale(void)
+ {
+-    struct pool *cp = current_pool();
++    discard_stale_for_pool(NULL);
++}
++
++static void* restart_thread(void *arg)
++{
++    struct pool *target_pool = (struct pool *)arg;
++    struct pool *cp = target_pool ? target_pool : current_pool();
+     struct cgpu_info *cgpu;
+     int i;
+ 
+     pthread_detach(pthread_self());
+ 
++    /* Consume any pending pool_work_update BEFORE discarding stale work and
++     * signalling threads so a newer mining.notify arriving while this detached
++     * thread runs is never erased at thread exit. */
++    if (target_pool)
++        __atomic_exchange_n(&target_pool->pool_work_update, false, __ATOMIC_ACQ_REL);
++
+     /* Artificially set the lagging flag to avoid pool not providing work
+-     * fast enough  messages after every long poll */
+-    pool_tset(cp, &cp->lagging);
++     * fast enough messages after every long poll */
++    if (cp)
++        pool_tset(cp, &cp->lagging);
+ 
+-    /* Discard staged work that is now stale */
+-    discard_stale();
++    /* Discard staged work that is now stale (scoped to target_pool when set) */
++    discard_stale_for_pool(target_pool);
+ 
+     if (mining_thr) {
+         rd_lock(&mining_thr_lock);
+@@ -4644,10 +4662,21 @@ static void* restart_thread(void __maybe_unused *arg)
+             cgpu = mining_thr[i]->cgpu;
+             if (unlikely(!cgpu))
+                 continue;
+-            if (cgpu->deven != DEV_ENABLED)
++            if (cgpu_deven_load(cgpu) != DEV_ENABLED)
+                 continue;
+-            mining_thr[i]->work_restart = true;    
+-            cgpu->drv->flush_work(cgpu);            
++            if (target_pool && baikal_pool_routing_active(cgpu)) {
++                struct pool *eff = baikal_effective_pool_for_cgpu(cgpu);
++                if (eff) {
++                    if (eff != target_pool)
++                        continue;
++                } else if (cgpu->primary_pool_no != target_pool->pool_no &&
++                           cgpu->failover_pool_no != target_pool->pool_no) {
++                    continue;
++                }
++            }
++            mining_thr[i]->work_restart = true;
++            if (cgpu->drv && cgpu->drv->flush_work)
++                cgpu->drv->flush_work(cgpu);
+         }
+         rd_unlock(&mining_thr_lock);
+     }
+@@ -4667,24 +4696,69 @@ static void* restart_thread(void __maybe_unused *arg)
+ 
+ /* In order to prevent a deadlock via the various drv->flush_work
+  * implementations we send the restart messages via a separate thread. */
+-static void restart_threads(void)
++static void restart_threads_for_pool(struct pool *pool)
+ {
+     pthread_t rthread;
+ 
+-    if (unlikely(pthread_create(&rthread, NULL, restart_thread, NULL)))
++    if (unlikely(pthread_create(&rthread, NULL, restart_thread, pool)))
+         quit(1, "Failed to create restart thread");
+ }
+ 
++static void restart_threads(void)
++{
++    restart_threads_for_pool(NULL);
++}
++
+ static void signal_work_update(void)
+ {
+     int i;
++    int npools = total_pools;
++    bool *claimed = NULL;
++    bool rearm = false;
+ 
+     applog(LOG_INFO, "Work update message received");
+ 
++    if (npools > 0 && pools) {
++        claimed = (bool *)calloc((size_t)npools, sizeof(bool));
++        if (claimed) {
++            for (i = 0; i < npools; i++) {
++                if (pools[i])
++                    claimed[i] = __atomic_exchange_n(&pools[i]->pool_work_update, false, __ATOMIC_ACQ_REL);
++            }
++        }
++    }
++
+     rd_lock(&mining_thr_lock);
+-    for (i = 0; i < mining_threads; i++)
++    for (i = 0; i < mining_threads; i++) {
++        struct cgpu_info *cgpu = mining_thr[i] ? mining_thr[i]->cgpu : NULL;
++        if (cgpu && baikal_pool_routing_active(cgpu)) {
++            struct pool *eff = baikal_effective_pool_for_cgpu(cgpu);
++            bool pool_flagged = false;
++            if (eff) {
++                if (claimed && eff->pool_no >= 0 && eff->pool_no < npools)
++                    pool_flagged = claimed[eff->pool_no];
++                else
++                    pool_flagged = __atomic_exchange_n(&eff->pool_work_update, false, __ATOMIC_ACQ_REL);
++            }
++            if (!pool_flagged)
++                continue;
++        }
+         mining_thr[i]->work_update = true;
++    }
+     rd_unlock(&mining_thr_lock);
++
++    free(claimed);
++
++    if (pools) {
++        for (i = 0; i < total_pools; i++) {
++            if (pools[i] && __atomic_load_n(&pools[i]->pool_work_update, __ATOMIC_ACQUIRE)) {
++                rearm = true;
++                break;
++            }
++        }
++    }
++    if (rearm)
++        __atomic_store_n(&opt_work_update, true, __ATOMIC_RELEASE);
+ }
+ 
+ static void set_curblock(char *hexstr, unsigned char *bedata)
+@@ -4708,13 +4782,13 @@ static void set_curblock(char *hexstr, unsigned char *bedata)
+     applog(LOG_INFO, "New block: %s... diff %s", current_hash, block_diff);
+ }
+ 
+-/* Search to see if this string is from a block that has been seen before */
+-static bool block_exists(char *hexstr)
++/* Search to see if this string is from a block that has been seen before on this pool */
++static bool block_exists_in_pool(struct pool *pool, char *hexstr)
+ {
+     struct block *s;
+ 
+     rd_lock(&blk_lock);
+-    HASH_FIND_STR(blocks, hexstr, s);
++    HASH_FIND_STR(pool->pool_blocks, hexstr, s);
+     rd_unlock(&blk_lock);
+ 
+     if (s)
+@@ -4731,6 +4805,10 @@ static int block_sort(struct block *blocka, struct block *blockb)
+ static void set_blockdiff(const struct work *work)
+ {
+     double ddiff = get_work_blockdiff(work);
++    struct pool *pool = work->pool;
++
++    if (pool)
++        pool->pool_current_diff = ddiff;
+ 
+     if (unlikely(current_diff != ddiff)) {
+         suffix_string(ddiff, block_diff, sizeof(block_diff), 0);
+@@ -4766,9 +4844,9 @@ static bool test_work_current(struct work *work)
+     swap256(bedata, work->data + 4);
+     __bin2hex(hexstr, bedata, 32);
+ 
+-    /* Search to see if this block exists yet and if not, consider it a
+-     * new block and set the current block details to this one */
+-    if (!block_exists(hexstr)) {
++    /* Search to see if this block exists yet on this pool and if not, consider
++     * it a new block and update this pool's independent block/diff state. */
++    if (!block_exists_in_pool(pool, hexstr)) {
+         struct block *s = (struct block *)calloc(sizeof(struct block), 1);
+         int deleted_block = 0;
+ 
+@@ -4778,34 +4856,34 @@ static bool test_work_current(struct work *work)
+         s->block_no = new_blocks++;
+ 
+         wr_lock(&blk_lock);
+-        /* Only keep the last hour's worth of blocks in memory since
+-         * work from blocks before this is virtually impossible and we
+-         * want to prevent memory usage from continually rising */
+-        if (HASH_COUNT(blocks) > 6) {
++        /* Keep up to 6 recent blocks per pool so a fast-block coin never evicts
++         * a slower coin's active block hash during multi-algo mining. */
++        if (HASH_COUNT(pool->pool_blocks) > 6) {
+             struct block *oldblock;
+ 
+-            HASH_SORT(blocks, block_sort);
+-            oldblock = blocks;
++            HASH_SORT(pool->pool_blocks, block_sort);
++            oldblock = pool->pool_blocks;
+             deleted_block = oldblock->block_no;
+-            HASH_DEL(blocks, oldblock);
++            HASH_DEL(pool->pool_blocks, oldblock);
+             free(oldblock);
+         }
+-        HASH_ADD_STR(blocks, hash, s);
++        HASH_ADD_STR(pool->pool_blocks, hash, s);
+         set_blockdiff(work);
+         wr_unlock(&blk_lock);
+ 
+         if (deleted_block)
+             applog(LOG_DEBUG, "Deleted block %d from database", deleted_block);
+         set_curblock(hexstr, bedata);
+-        /* Copy the information to this pool's prev_block since it
+-         * knows the new block exists. */
++        memcpy(pool->pool_current_block, bedata, 32);
+         memcpy(pool->prev_block, bedata, 32);
+-        if (unlikely(new_blocks == 1)) {
++        if (unlikely(!pool->pool_has_block)) {
++            pool->pool_has_block = true;
+             ret = false;
+             goto out;
+         }
+ 
+-        work->work_block = ++work_block;
++        work->work_block = ++pool->pool_work_block;
++        ++work_block;
+         if (opt_morenotices) {
+             if (work->longpoll) {
+                 if (work->stratum) {
+@@ -4821,43 +4899,30 @@ static bool test_work_current(struct work *work)
+             else
+                 applog(LOG_NOTICE, "New block detected on network");
+         }
+-        restart_threads();
++        restart_threads_for_pool(pool);
+     }
+     else {
+         if (memcmp(pool->prev_block, bedata, 32)) {
+-            /* Work doesn't match what this pool has stored as
+-             * prev_block. Let's see if the work is from an old
+-             * block or the pool is just learning about a new
+-             * block. */
+-            if (memcmp(bedata, current_block, 32)) {
+-                /* Doesn't match current block. It's stale */
++            if (memcmp(bedata, pool->pool_current_block, 32)) {
+                 applog(LOG_DEBUG, "Stale data from %s", get_pool_name(pool));
+                 ret = false;
+             }
+             else {
+-                /* Work is from new block and pool is up now
+-                 * current. */
+                 applog(LOG_INFO, "%s now up to date", get_pool_name(pool));
+                 memcpy(pool->prev_block, bedata, 32);
+             }
+         }
+-#if 0
+-        /* This isn't ideal, this pool is still on an old block but
+-         * accepting shares from it. To maintain fair work distribution
+-         * we work on it anyway. */
+-        if (memcmp(bedata, current_block, 32))
+-        applog(LOG_DEBUG, "%s still on old block", get_pool_name(pool));
+-#endif
+         if (work->longpoll) {
+-            work->work_block = ++work_block;
+-            if (shared_strategy() || work->pool == current_pool()) {
++            work->work_block = ++pool->pool_work_block;
++            ++work_block;
++            if (shared_strategy() || work->pool == current_pool() || pool_is_baikal_pinned(pool)) {
+                 if (opt_morenotices) {
+                     if (work->stratum)
+                         applog(LOG_NOTICE, "Stratum from %s requested work restart", get_pool_name(pool));
+                     else
+                         applog(LOG_NOTICE, "%sLONGPOLL from %s requested work restart", work->gbt ? "GBT " : "", get_pool_name(pool));
+                 }
+-                restart_threads();
++                restart_threads_for_pool(pool);
+             }
+         }
+     }
+@@ -4899,7 +4964,7 @@ static bool hash_push(struct work *work)
+ static void stage_work(struct work *work)
+ {
+     applog(LOG_DEBUG, "[THR%d] Pushing work from %s to hash queue", work->thr_id, get_pool_name(work->pool));
+-    work->work_block = work_block;
++    work->work_block = work->pool ? work->pool->pool_work_block : work_block;
+     test_work_current(work);
+     work->pool->works++;
+     hash_push(work);
+@@ -5494,7 +5559,7 @@ retry:
+             continue;
+         if (cgpu->usbinfo.nodev)
+             zombie++;
+-        else if  (cgpu->deven == DEV_DISABLED)
++        else if  (cgpu_deven_load(cgpu) == DEV_DISABLED)
+             disabled++;
+         else
+             enabled++;
+@@ -5531,7 +5596,7 @@ retry:
+         wlogprint("Device %03u:%03u\n", cgpu->usbinfo.bus_number, cgpu->usbinfo.device_address);
+         wlogprint("Name %s\n", cgpu->drv->name);
+         wlogprint("ID %d\n", cgpu->device_id);
+-        wlogprint("Enabled: %s\n", cgpu->deven != DEV_DISABLED ? "Yes" : "No");
++        wlogprint("Enabled: %s\n", cgpu_deven_load(cgpu) != DEV_DISABLED ? "Yes" : "No");
+         wlogprint("Temperature %.1f\n", cgpu->temp);
+         wlogprint("MHS av %.0f\n", cgpu->total_mhashes / cgpu_runtime(cgpu));
+         wlogprint("Accepted %d\n", cgpu->accepted);
+@@ -5567,7 +5632,7 @@ retry:
+             goto retry;
+         }
+         thr = mining_thr[selected];
+-        cgpu->deven = DEV_ENABLED;
++        cgpu_deven_store(cgpu, DEV_ENABLED);
+ #ifdef USE_BAIKAL
+         baikal_diag_note_enable(cgpu, 1);
+ #endif
+@@ -5581,7 +5646,7 @@ retry:
+             goto retry;
+         }
+         cgpu = mining_thr[selected]->cgpu;
+-        cgpu->deven = DEV_DISABLED;
++        cgpu_deven_store(cgpu, DEV_DISABLED);
+ #ifdef USE_BAIKAL
+         baikal_diag_note_enable(cgpu, 0);
+ #endif
+@@ -6190,6 +6255,11 @@ static bool cnx_needed(struct pool *pool)
+     if (pool_strategy == POOL_LOADBALANCE)
+         return (true);
+ 
++    /* Any pool pinned as a primary or failover target for a Baikal board
++     * must stay connected even when pool_strategy is not load-balance. */
++    if (pool_is_baikal_pinned(pool))
++        return (true);
++
+     /* Idle stratum pool needs something to kick it alive again */
+     if (pool->has_stratum && pool->idle)
+         return (true);
+@@ -6331,8 +6401,8 @@ static void* stratum_rthread(void *userdata)
+             if (!supports_resume(pool) || opt_lowmem)
+                 clear_stratum_shares(pool);
+             clear_pool_work(pool);
+-            if (pool == current_pool())
+-                restart_threads();
++            if (pool == current_pool() || pool_is_baikal_pinned(pool))
++                restart_threads_for_pool(pool);
+ 
+             if (restart_stratum(pool))
+                 continue;
+@@ -6859,6 +6929,10 @@ static struct pool *pool_with_routed_deficit_locked(int *out_deficit)
+         demand = routed_pool_demand(p);
+         if (demand <= 0)
+             continue;
++        /* Skip stratum pools that have not yet received their first notify so
++         * the generator never stalls for 5s blocking other ready boards. */
++        if (p->has_stratum && (!p->stratum_active || !p->stratum_notify))
++            continue;
+ 
+         have = staged_for_pool_locked(p);
+         deficit = demand - have;
+@@ -6899,6 +6973,8 @@ static struct pool *pool_with_routed_deficit(int *out_deficit)
+ static struct work *hash_pop_pool(struct pool *target_pool, bool blocking)
+ {
+     struct work *work = NULL, *tmp, *first_match = NULL, *first_unrollable_match = NULL;
++    struct timespec routed_deadline = {0, 0};
++    bool routed_deadline_set = false;
+     int total, total_match;
+ 
+     mutex_lock(stgd_lock);
+@@ -6942,15 +7018,33 @@ static struct work *hash_pop_pool(struct pool *target_pool, bool blocking)
+             struct timeval now;
+             int rc;
+ 
+-            cgtime(&now);
+-            then.tv_sec = now.tv_sec + 10;
+-            then.tv_nsec = now.tv_usec * 1000;
+-            pthread_cond_signal(&gws_cond);
+-            rc = pthread_cond_timedwait(&getq->cond, stgd_lock, &then);
+-            if (rc && !no_work) {
+-                no_work = true;
+-                applog(LOG_WARNING, "Waiting for work to be available from pools.");
+-                event_notify("idle");
++            if (target_pool) {
++                if (!routed_deadline_set) {
++                    long nsec;
++                    cgtime(&now);
++                    nsec = (long)now.tv_usec * 1000L + 50L * 1000L * 1000L;
++                    routed_deadline.tv_sec = now.tv_sec + (nsec / 1000000000L);
++                    routed_deadline.tv_nsec = nsec % 1000000000L;
++                    routed_deadline_set = true;
++                }
++                then = routed_deadline;
++                pthread_cond_signal(&gws_cond);
++                rc = pthread_cond_timedwait(&getq->cond, stgd_lock, &then);
++                if (rc == ETIMEDOUT) {
++                    work = NULL;
++                    goto out_unlock;
++                }
++            } else {
++                cgtime(&now);
++                then.tv_sec = now.tv_sec + 10;
++                then.tv_nsec = now.tv_usec * 1000;
++                pthread_cond_signal(&gws_cond);
++                rc = pthread_cond_timedwait(&getq->cond, stgd_lock, &then);
++                if (rc && !no_work) {
++                    no_work = true;
++                    applog(LOG_WARNING, "Waiting for work to be available from pools.");
++                    event_notify("idle");
++                }
+             }
+         }
+         /* Fall through to retry the scan with whatever is now staged. */
+@@ -7320,7 +7414,7 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
+   work->id = total_work++;
+   work->longpoll = false;
+   work->getwork_mode = GETWORK_MODE_STRATUM;
+-  work->work_block = work_block;
++  work->work_block = pool->pool_work_block;
+   /* Nominally allow a driver to ntime roll 60 seconds */
+   work->drv_rolllimit = 60;
+   calc_diff(work, work->sdiff);
+@@ -7341,7 +7435,7 @@ static void enable_devices(void)
+                 enable_device(i);
+             else {
+                 //mark as disabled
+-                devices[i]->deven = DEV_DISABLED;
++                cgpu_deven_store(devices[i], DEV_DISABLED);
+             }
+         }
+     }
+@@ -7876,7 +7970,7 @@ static void get_work_prepare_thread(struct thr_info *mythr, struct work *work)
+         struct cgpu_info *cgpu = mining_thr[i]->cgpu;
+ 
+         //dont count dead/sick GPU threads or we may wait for ever also...
+-        if (cgpu->deven != DEV_DISABLED && cgpu->status != LIFE_SICK && cgpu->status != LIFE_DEAD)
++        if (cgpu_deven_load(cgpu) != DEV_DISABLED && cgpu->status != LIFE_SICK && cgpu->status != LIFE_DEAD)
+             active_threads++;
+     }
+     rd_unlock(&mining_thr_lock);
+@@ -8233,7 +8327,7 @@ static int routed_pool_demand(struct pool *pool)
+     rd_lock(&devices_lock);
+     for (i = 0; i < total_devices; i++) {
+         cgpu = devices[i];
+-        if (!cgpu || cgpu->deven == DEV_DISABLED)
++        if (!cgpu || cgpu_deven_load(cgpu) == DEV_DISABLED)
+             continue;
+         if (!baikal_pool_routing_active(cgpu))
+             continue;
+@@ -8244,6 +8338,33 @@ static int routed_pool_demand(struct pool *pool)
+     return (count);
+ }
+ 
++bool pool_is_baikal_pinned(struct pool *pool)
++{
++    struct cgpu_info *cgpu;
++    bool pinned = false;
++    int i;
++
++    if (!pool || !devices)
++        return (false);
++
++    rd_lock(&devices_lock);
++    for (i = 0; i < total_devices; i++) {
++        cgpu = devices[i];
++        if (!cgpu || cgpu_deven_load(cgpu) == DEV_DISABLED)
++            continue;
++        if (!baikal_pool_routing_active(cgpu))
++            continue;
++        if (cgpu->primary_pool_no == pool->pool_no ||
++            cgpu->failover_pool_no == pool->pool_no ||
++            cgpu->effective_pool_no == pool->pool_no) {
++            pinned = true;
++            break;
++        }
++    }
++    rd_unlock(&devices_lock);
++    return (pinned);
++}
++
+ static int total_routed_pool_demand(void)
+ {
+     struct cgpu_info *cgpu;
+@@ -8253,7 +8374,7 @@ static int total_routed_pool_demand(void)
+     rd_lock(&devices_lock);
+     for (i = 0; i < total_devices; i++) {
+         cgpu = devices[i];
+-        if (!cgpu || cgpu->deven == DEV_DISABLED)
++        if (!cgpu || cgpu_deven_load(cgpu) == DEV_DISABLED)
+             continue;
+         if (!baikal_pool_routing_active(cgpu))
+             continue;
+@@ -8268,6 +8389,8 @@ struct work* get_work(struct thr_info *thr, const int thr_id)
+ {
+     struct work *work = NULL;
+     struct pool *target_pool = NULL;
++    bool is_baikalu = (thr && thr->cgpu && thr->cgpu->drv &&
++                       thr->cgpu->drv->drv_id == DRIVER_baikalu);
+     time_t diff_t;
+ 
+     thread_reportout(thr);
+@@ -8277,19 +8400,27 @@ struct work* get_work(struct thr_info *thr, const int thr_id)
+         /* v2 Path B: resolve the cgpu's effective pool. For a Baikal thread
+          * with a primary pin, this is either the primary pool (if usable)
+          * or the explicit failover pool (if configured and usable). A BKLU
+-         * thread with no effective pool must wait. Do not fall through to the
+-         * unfiltered hash_pop path, or startup can briefly mine the first
+-         * global pool before apply-board-assignments has pinned the board. */
++         * thread that is disabled or has no effective pool must return NULL
++         * immediately rather than looping forever and stalling USB polling
++         * for other boards. */
++        if (is_baikalu && (cgpu_deven_load(thr->cgpu) == DEV_DISABLED || thr->cgpu->shutdown)) {
++            thread_reportin(thr);
++            return (NULL);
++        }
+         target_pool = baikal_effective_pool_for_cgpu(thr->cgpu);
+-        if (thr->cgpu && thr->cgpu->drv->drv_id == DRIVER_baikalu && !target_pool) {
+-            /* Either not pinned yet, or routed but neither primary nor the
+-             * explicit failover is usable. Sleep briefly and retry; the
+-             * assignment applier or pool recovery may make a pool available. */
+-            cgsleep_ms(250);
+-            continue;
++        if (is_baikalu && !target_pool) {
++            thread_reportin(thr);
++            return (NULL);
+         }
+ 
+         work = target_pool ? hash_pop_pool(target_pool, true) : hash_pop(true);
++        if (!work) {
++            if (is_baikalu) {
++                thread_reportin(thr);
++                return (NULL);
++            }
++            continue;
++        }
+         if (stale_work(work, false)) {
+             applog(LOG_DEBUG, "[THR%d] Work is stale, discarding", thr_id);
+             discard_work(work);
+@@ -8475,7 +8606,10 @@ bool test_nonce(struct work *work, uint32_t nonce)
+ 
+ static void update_work_stats(struct thr_info *thr, struct work *work)
+ {
+-  double test_diff = current_diff;
++  double test_diff;
++  rd_lock(&blk_lock);
++  test_diff = work->pool ? work->pool->pool_current_diff : current_diff;
++  rd_unlock(&blk_lock);
+ 
+ 
+   work->share_diff = share_diff(work);
+@@ -8686,7 +8820,7 @@ static void hash_sole_work(struct thr_info *mythr)
+ 
+             if (unlikely(hashes == -1)) {
+                 applog(LOG_ERR, "%s %d failure, disabling!", drv->name, cgpu->device_id);
+-                cgpu->deven = DEV_DISABLED;
++                cgpu_deven_store(cgpu, DEV_DISABLED);
+                 dev_error(cgpu, REASON_THREAD_ZERO_HASH);
+                 event_notify("idle");
+                 cgpu->shutdown = true;
+@@ -8749,7 +8883,7 @@ static void hash_sole_work(struct thr_info *mythr)
+                 break;
+             }
+ 
+-            if (unlikely(mythr->pause || cgpu->deven != DEV_ENABLED))
++            if (unlikely(mythr->pause || cgpu_deven_load(cgpu) != DEV_ENABLED))
+                 mt_disable(mythr, thr_id, drv);
+ 
+             sdiff.tv_sec = sdiff.tv_usec = 0;
+@@ -8757,7 +8891,7 @@ static void hash_sole_work(struct thr_info *mythr)
+         while (!abandon_work(work, &wdiff, cgpu->max_hashes));
+         free_work(work);
+     }
+-    cgpu->deven = DEV_DISABLED;
++    cgpu_deven_store(cgpu, DEV_DISABLED);
+ }
+ 
+ 
+@@ -8791,7 +8925,7 @@ void hash_driver_work(struct thr_info *mythr)
+ 
+         if (unlikely(hashes == -1)) {
+             applog(LOG_ERR, "%s %d failure, disabling!", drv->name, cgpu->device_id);            
+-            cgpu->deven = DEV_DISABLED;
++            cgpu_deven_store(cgpu, DEV_DISABLED);
+ #ifdef USE_BAIKAL
+             baikal_diag_note_enable(cgpu, 0);
+ #endif
+@@ -8812,7 +8946,7 @@ void hash_driver_work(struct thr_info *mythr)
+             copy_time(&tv_start, &tv_end);
+         }
+ 
+-        if (unlikely(mythr->pause || cgpu->deven != DEV_ENABLED))
++        if (unlikely(mythr->pause || cgpu_deven_load(cgpu) != DEV_ENABLED))
+             mt_disable(mythr, thr_id, drv);
+ 
+         if (mythr->work_update) {            
+@@ -8820,7 +8954,7 @@ void hash_driver_work(struct thr_info *mythr)
+             mythr->work_update = false;
+         }
+     }
+-    cgpu->deven = DEV_DISABLED;
++    cgpu_deven_store(cgpu, DEV_DISABLED);
+ }
+ void* miner_thread(void *userdata)
+ {
+@@ -9264,7 +9398,7 @@ static void* watchdog_thread(void __maybe_unused *userdata)
+                 for (i = 0; i < total_devices; i++) {
+                     cgpu = get_devices(i);
+ #ifndef USE_USBUTILS
+-                    if (cgpu && (!opt_removedisabled || cgpu->deven != DEV_DISABLED || devices_enabled[i]))
++                    if (cgpu && (!opt_removedisabled || cgpu_deven_load(cgpu) != DEV_DISABLED || devices_enabled[i]))
+ #else
+                     if (cgpu && !cgpu->usbinfo.nodev)
+ #endif
+@@ -9328,7 +9462,7 @@ static void* watchdog_thread(void __maybe_unused *userdata)
+             thr = mining_thr[i];
+ 
+             /* Don't touch disabled devices */
+-            if (thr->cgpu->deven == DEV_DISABLED)
++            if (cgpu_deven_load(thr->cgpu) == DEV_DISABLED)
+                 continue;
+             thr->pause = false;
+             applog(LOG_DEBUG, "Pushing sem post to thread %d", thr->id);
+@@ -9366,7 +9500,8 @@ static void* watchdog_thread(void __maybe_unused *userdata)
+ #endif
+ 
+         /* Thread is disabled or waiting on getwork */
+-        if (*denable == DEV_DISABLED || thr->getwork)
++        (void)denable;
++        if (cgpu_deven_load(cgpu) == DEV_DISABLED || thr->getwork)
+             continue;
+ 
+         if (cgpu->status != LIFE_WELL && (now.tv_sec - thr->last.tv_sec < WATCHDOG_SICK_TIME)) {
+@@ -9943,7 +10078,7 @@ void fill_device_drv(struct device_drv *drv)
+ static int sgminer_id_count = 0;
+ void enable_device(struct cgpu_info *cgpu)
+ {
+-    cgpu->deven = DEV_ENABLED;
++    cgpu_deven_store(cgpu, DEV_ENABLED);
+ 
+     wr_lock(&devices_lock);
+     devices[cgpu->sgminer_id = sgminer_id_count++] = cgpu;
+@@ -9961,7 +10096,7 @@ void enable_device(struct cgpu_info *cgpu)
+ void enable_device(int i)
+ {
+     rd_lock(&devices_lock);
+-    devices[i]->deven = DEV_ENABLED;
++    cgpu_deven_store(devices[i], DEV_ENABLED);
+     rd_unlock(&devices_lock);
+ }
+ #endif
+@@ -10086,7 +10221,7 @@ static void hotplug_process(void)
+ 
+             if (!cgpu->drv->thread_prepare(thr)) {
+                 fill_device_drv(cgpu->drv);
+-                cgpu->deven = DEV_DISABLED;
++                cgpu_deven_store(cgpu, DEV_DISABLED);
+                 continue;
+             }
+ 
+@@ -10097,7 +10232,7 @@ static void hotplug_process(void)
+ 
+             /* Enable threads for devices set not to mine but disable
+              * their queue in case we wish to enable them later */
+-            if (cgpu->deven != DEV_DISABLED) {
++            if (cgpu_deven_load(cgpu) != DEV_DISABLED) {
+                 applog(LOG_DEBUG, "Pushing sem post to thread %d", thr->id);
+                 cgsem_post(&thr->sem);
+             }
+@@ -10296,7 +10431,7 @@ static void restart_mining_threads(unsigned int new_n_threads)
+         cgpu->rolling = cgpu->total_mhashes = 0;
+         //cgmtime(&(cgpu->dev_start_tv));
+ 
+-        if (cgpu->deven == DEV_DISABLED && opt_removedisabled) {
++        if (cgpu_deven_load(cgpu) == DEV_DISABLED && opt_removedisabled) {
+             cgpu->threads = 0;
+             continue;
+         }
+@@ -10335,7 +10470,7 @@ static void restart_mining_threads(unsigned int new_n_threads)
+ 
+             /* Enable threads for devices set not to mine but disable
+              * their queue in case we wish to enable them later */
+-            if (cgpu->deven != DEV_DISABLED) {
++            if (cgpu_deven_load(cgpu) != DEV_DISABLED) {
+                 applog(LOG_DEBUG, "Pushing sem post to thread %d", thr->id);
+                 cgsem_post(&thr->sem);
+             }
+@@ -10614,7 +10749,7 @@ int main(int argc, char *argv[] )
+                 most_devices++;
+             }
+             else if (i < total_devices) {
+-                devices[i]->deven = DEV_DISABLED;
++                cgpu_deven_store(devices[i], DEV_DISABLED);
+                 if (!opt_removedisabled)
+                     mining_threads += devices[i]->threads;
+             }
+@@ -10725,7 +10860,7 @@ int main(int argc, char *argv[] )
+ 
+             /* Enable threads for devices set not to mine but disable
+              * their queue in case we wish to enable them later */
+-            if (cgpu->deven != DEV_DISABLED) {
++            if (cgpu_deven_load(cgpu) != DEV_DISABLED) {
+                 applog(LOG_DEBUG, "Pushing sem post to thread %d", thr->id);
+                 cgsem_post(&thr->sem);
+             }
+@@ -10905,15 +11040,19 @@ int main(int argc, char *argv[] )
+         struct timeval now;
+         struct work *work;
+ 
+-        if (opt_work_update)
++        if (__atomic_exchange_n(&opt_work_update, false, __ATOMIC_ACQ_REL))
+             signal_work_update();
+-        opt_work_update = false;
+         cp = current_pool();
+ 
+         /* If the primary pool is a getwork pool and cannot roll work,
+          * try to stage one extra work per mining thread */
+         if (!pool_localgen(cp) && !staged_rollable)
+             max_staged += mining_threads;
++        {
++            int routed_demand = total_routed_pool_demand();
++            if (routed_demand + 1 > max_staged)
++                max_staged = routed_demand + 1;
++        }
+ 
+         cgtime(&now);
+         then.tv_sec = now.tv_sec + 2;
+diff --git a/usbutils.c b/usbutils.c
+index eb7d697..f5f81f4 100644
+--- a/usbutils.c
++++ b/usbutils.c
+@@ -1283,7 +1283,7 @@ struct cgpu_info *usb_copy_cgpu(struct cgpu_info *orig)
+ 
+ 	copy->name = orig->name;
+ 	copy->drv = copy_drv(orig->drv);
+-	copy->deven = orig->deven;
++	cgpu_deven_store(copy, cgpu_deven_load(orig));
+ 	copy->threads = orig->threads;
+ 
+ 	copy->usbdev = orig->usbdev;
+@@ -1303,7 +1303,7 @@ struct cgpu_info *usb_alloc_cgpu(struct device_drv *drv, int threads)
+ 	struct cgpu_info *cgpu = cgcalloc(1, sizeof(*cgpu));
+ 
+ 	cgpu->drv = drv;
+-	cgpu->deven = DEV_ENABLED;
++	cgpu_deven_store(cgpu, DEV_ENABLED);
+ 	cgpu->threads = threads;
+ 
+ 	cgpu->usbinfo.nodev = true;
+diff --git a/util.c b/util.c
+index 0537969..cd1c3bc 100644
+--- a/util.c
++++ b/util.c
+@@ -1833,8 +1833,9 @@ static bool parse_notify(struct pool *pool, json_t *val)
+   pool->getwork_requested++;
+   total_getworks++;
+   ret = true;
+-  if (pool == current_pool())
+-    opt_work_update = true;
++  __atomic_store_n(&pool->pool_work_update, true, __ATOMIC_RELEASE);
++  if (pool == current_pool() || pool_is_baikal_pinned(pool))
++    __atomic_store_n(&opt_work_update, true, __ATOMIC_RELEASE);
+ out:
+   return ret;
+ }
+@@ -1908,8 +1909,9 @@ bool parse_notify_cn(struct pool *pool, json_t *val)
+ 
+   /* A notify message is the closest stratum gets to a getwork */
+   total_getworks++;
+-  if (pool == current_pool())
+-    opt_work_update = true;
++  __atomic_store_n(&pool->pool_work_update, true, __ATOMIC_RELEASE);
++  if (pool == current_pool() || pool_is_baikal_pinned(pool))
++    __atomic_store_n(&opt_work_update, true, __ATOMIC_RELEASE);
+ out:
+   return ret;
+ }

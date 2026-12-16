@@ -31,6 +31,11 @@ scope.devFirmware = {status: {custom_active: false, last_identity: {identity: 'S
 assert.equal(scope.bsClockControlsEnabled(), false, 'stock hides clocks even with a stale enabled setting');
 scope.devFirmware.status.custom_active = true;
 assert.equal(scope.bsClockControlsEnabled(), true);
+scope.devFirmware.status = {custom_active: false, clocks_supported: true, is_dev: true, last_identity: {identity: 'CUSTOM V2 (development)'}};
+assert.equal(scope.bsClockControlsEnabled(), true, 'V2 dev enables clocks via clocks_supported');
+scope.devFirmware.status = {custom_active: false, clocks_supported: false, last_identity: {identity: 'STOCK'}};
+assert.equal(scope.bsClockControlsEnabled(), false, 'stock with clocks_supported false hides clocks');
+scope.devFirmware.status = {custom_active: true, clocks_supported: true};
 scope.settings.userAdjustableClocks = false;
 assert.equal(scope.bsClockControlsEnabled(), false, 'V1 with clocks disabled is Fan only');
 assert.equal(scope.bsMinerTab, 'pools');
@@ -225,3 +230,56 @@ for (const model of ['bsClock.recover', 'bsClock.cutoff']) {
   assert(valid.test('40') && valid.test('55') && !valid.test('100'));
 }
 console.log('PASS fan defaults, blur-only normalization, temperature floors and two-digit protection fields');
+const css = read('overlay/var/www/css/blakestream-dark.css');
+assert(html.includes('bs-miner-page') && html.includes('bs-glass-page'), 'Miner tab wrapped in shared glass page container');
+assert(html.includes('bs-miner-tabs'), 'Miner tab bar uses refined underline tab class');
+for (const cls of ['bs-pools-card', 'bs-pool-editor-card', 'bs-sgminer-card', 'bs-clock-lower-grid', 'bs-clock-profile-edit', 'bs-clock-profile-btns', 'bs-clock-temp-inputs']) {
+  assert(html.includes(cls), 'Miner markup retains ' + cls);
+}
+assert(html.includes('class="bs-clock-form bs-clock-settings-form bs-ui-card"'), 'Clock Control uses card container');
+assert(html.includes('class="bs-clock-form bs-fan-curve-form bs-ui-card"'), 'Auto Fan Curve uses card container');
+assert(html.includes('class="bs-clock-form bs-manual-fan-form bs-ui-card"'), 'Manual Fan uses card container');
+assert(css.includes(':root {') && css.includes('--bs-surface:') && css.includes('body.bs-dark {'), 'shared light and dark theme tokens exist');
+assert(css.includes('.bs-clock-lower-grid > :only-child'), 'V1 Clock Profiles card expands cleanly when Clock Rules is hidden');
+const uiCardRule = css.match(/\.bs-ui-card\s*\{([^}]+)\}/);
+assert(uiCardRule && !/overflow\s*:\s*hidden/.test(uiCardRule[1]), 'UI cards do not clip tooltips or dropdown overlays');
+const shellBodyRule = css.match(/body\.layout-top-nav\s*\{([^}]+)\}/);
+assert(shellBodyRule && /padding-bottom:\s*0;/.test(shellBodyRule[1]) && /overflow-x:\s*clip;/.test(shellBodyRule[1]) && /overflow-y:\s*visible;/.test(shellBodyRule[1]), 'app shell uses flex column with clip/visible overflow and zero bottom scroll gap');
+const stickyFooterRule = css.match(/body\.layout-top-nav\s*>\s*footer\s*\{([^}]+)\}/);
+assert(stickyFooterRule && /position:\s*sticky;/.test(stickyFooterRule[1]) && /bottom:\s*0;/.test(stickyFooterRule[1]), 'footer stays pinned at viewport bottom without scrolling past');
+assert(directivesJs.includes("querySelector('footer')"), 'Saved Pools height measures actual footer height dynamically');
+assert(directivesJs.includes("querySelector('header.main-header')"), 'Saved Pools height observes header changes too');
+assert(html.includes('<h3 class="sr-only">Miner</h3>'), 'Miner heading stays screen-reader accessible without repeating navbar title');
+assert(css.includes('body:not(.bs-dark) .bs-miner-page .bs-miner-tabs > li.active > a'), 'Light active Miner tab overrides legacy cyan inset underline');
+const reducedTrans = css.match(/@media \(prefers-reduced-transparency: reduce\)\s*\{([\s\S]*?)\n\}/);
+assert(reducedTrans && /\.bs-ui-card,\s*body\.bs-dark\.layout-top-nav > \.main-header,\s*body\.layout-top-nav > footer\s*\{[^}]*backdrop-filter:\s*none;[^}]*background:\s*var\(--bs-surface\)\s*!important;/.test(reducedTrans[1]), 'reduced transparency clears blur and forces opaque surfaces cleanly');
+assert(html.includes('bs-sgminer-cols') && html.includes('bs-sgminer-val') && !html.slice(html.indexOf('name="optionForm"')).includes('input-group'), 'SGMINER rows use dedicated grid with rounded inputs');
+assert(css.includes('.bs-sgminer-val') && css.includes('minmax(360px, 3.2fr)'), 'SGMINER value column provides wide room for long options like api-groups');
+const pageHeadRule = css.match(/\.bs-page-head\s*\{([^}]+)\}/);
+assert(pageHeadRule && /position:\s*sticky;/.test(pageHeadRule[1]) && /top:\s*var\(--bs-header-h,\s*50px\);/.test(pageHeadRule[1]), 'Submenu page heads stay sticky below main header');
+assert(html.includes('bs-pool-form-actions-wrap') && html.includes('bsConfirmPoolAction()') && html.includes('bsCancelPoolActionConfirm()'), 'Pool editor Delete and Discard changes flip inline in the action bar');
+assert(html.includes('bs-sgminer-opt-flip') && html.includes('bs-sgminer-opt-fields') && html.includes('bsConfirmOptionRemove()') && html.includes('bsCancelOptionRemove()'), 'SGMINER option Remove flips value/description/Remove inline for confirmation');
+assert(html.indexOf('class="form-control bs-sgminer-key"') < html.indexOf('bs-sgminer-opt-flip'), 'SGMINER option name column stays static outside the flip region');
+const optStart = code.indexOf('  $scope.bsSgminerRemoveConfirm =');
+const optEnd = code.indexOf('  $scope.filterOption =', optStart);
+assert(optStart > 0 && optEnd > optStart, 'SGMINER option remove flip handlers found');
+let optDirty = 0;
+const optScope = {
+  options: [{key: 'scan-time', value: '20'}, {key: 'no-submit-stale', value: 'true'}],
+  optionForm: {$setDirty: () => { optDirty++; }, $setPristine: () => {}},
+  sync: () => {}
+};
+vm.runInNewContext(code.slice(optStart, optEnd), {$scope: optScope, angular: {isArray: Array.isArray}});
+optScope.optionRemove(0);
+assert.strictEqual(optScope.options.length, 2, 'Remove does not splice option before confirmation');
+assert.strictEqual(optScope.bsSgminerRemoveConfirm.option.key, 'scan-time');
+optScope.bsCancelOptionRemove();
+assert.strictEqual(optScope.bsSgminerRemoveConfirm.option, null);
+assert.strictEqual(optScope.options.length, 2);
+optScope.optionRemove(0);
+optScope.bsConfirmOptionRemove();
+assert.strictEqual(optScope.bsSgminerRemoveConfirm.option, null);
+assert.strictEqual(optScope.options.length, 1, 'Option removed only after inline confirmation');
+assert.strictEqual(optScope.options[0].key, 'no-submit-stale');
+assert.strictEqual(optDirty, 1);
+console.log('PASS Miner modern card structure, shared theme tokens, sticky footer shell, wide SGMINER values, and non-clipping surfaces');

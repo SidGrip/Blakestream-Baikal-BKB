@@ -168,9 +168,12 @@ def describe_event(tag, message):
         match = re.match(r'auto=(True|False) status=(\S+) fan=(\d+)%\s*(.*)', message)
         if match:
             automatic, status, fan, reason = match.groups()
-            message = ('Automatic' if automatic == 'True' else 'Manual') + ' fan: ' + fan + '%'
-            labels = {'error': 'update failed', 'queued': 'waiting for miner', 'emergency': 'emergency cooling', 'disabled': 'automatic control off'}
-            if status in labels:
+            if status == 'idle':
+                message = ('Automatic' if automatic == 'True' else 'Manual') + ' fan: idle'
+            else:
+                message = ('Automatic' if automatic == 'True' else 'Manual') + ' fan: ' + fan + '%'
+            labels = {'error': 'update failed', 'queued': 'waiting for miner', 'emergency': 'emergency cooling', 'disabled': 'automatic control off', 'idle': 'all boards idle'}
+            if status in labels and (status != 'idle' or not reason):
                 message += '; ' + labels[status]
             if reason:
                 curve = re.match(r'curve ([0-9.]+) C between ', reason)

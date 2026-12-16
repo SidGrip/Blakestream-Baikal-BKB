@@ -16,7 +16,8 @@ fault = json.load(open(ROOT + '/control.json')).get('fault', '')
 digest = hashlib.md5(open(ROOT + '/flash.bin', 'rb').read()).hexdigest()
 if fault == 'restart-failure' or digest not in (
         'd5f844be2952fd713717a71a67e2be61', '0e8467eddabf589ad94549a8d572c759',
-        '18babe0c4c67d9146e230f9dc423f2f2'):
+        '18babe0c4c67d9146e230f9dc423f2f2', 'f3970aba479665c8677b75135eb2698b',
+        'baaa6c44cafaa87ebbf0ebc34804fb2b'):
     sys.exit(1)
 with open(ROOT + '/miner.json', 'w') as handle:
     json.dump({'pid': os.getpid(), 'uid': os.geteuid()}, handle)
@@ -42,7 +43,7 @@ while True:
             ok = parameter in enabled
         elif cmd in ('ascpool', 'ascfailover'):
             parts = parameter.split(',')
-            ok = len(parts) == 2 and parts[0] in enabled and parts[1] in ('0', '-1')
+            ok = len(parts) == 2 and parts[0] in enabled and parts[1] in ('-1', '0', '1', '2', '3', '4', '5')
             cleared = ok and parts[1] == '-1'
             if cmd == 'ascpool':
                 message = 'cleared pool pin' if cleared else 'pinned to pool fixture'

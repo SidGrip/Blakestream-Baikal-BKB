@@ -29,3 +29,5 @@ qa-output/
 *.orig
 firmware-custom/build/*.o
 firmware-custom/build/*.elf
+firmware-custom/build/*-dev.bin
+overlay/opt/scripta/firmware/custom-v2-dev.bin

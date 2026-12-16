@@ -31,36 +31,115 @@ prepare_sealed_dir() {
     if [ ! -d "$dir" ]; then
         mkdir -m 0700 "$dir"
     fi
+    current_owner="$(stat -c '%U:%G' "$dir" 2>/dev/null || echo unsafe)"
     current_mode="$(stat -c '%a' "$dir" 2>/dev/null || echo unsafe)"
+    expected_mode="${final_mode#0}"
     case "$current_mode" in *[!0-7]*|'') echo "ERROR: unreadable privileged runtime mode: $dir" >&2; exit 1;; esac
-    # The parent of every path in this function is root-owned. Seal the
-    # directory inode before inspecting any child, even when an older image
-    # left it group/world writable; child hard links are rejected below.
-    chown root:root "$dir"
-    chmod 0700 "$dir"
-    chown "$owner" "$dir"
-    chmod "$final_mode" "$dir"
+    # The parent of every path in this function is root-owned. When the
+    # directory already has the exact sealed owner and mode (never
+    # group/world writable), leave it in place so concurrent www-data readers
+    # do not hit a transient EACCES window; otherwise seal to root:root 0700
+    # before inspecting any child (child hard links are rejected below).
+    if [ "$current_owner" != "$owner" ] || [ "$current_mode" != "$expected_mode" ]; then
+        chown root:root "$dir"
+        chmod 0700 "$dir"
+        chown "$owner" "$dir"
+        chmod "$final_mode" "$dir"
+    fi
+}
+
+inspect_runtime_entry() {
+    # Single atomic lstat(2) via GNU stat (without -L):
+    # Sets ENTRY_STATE (missing | reg | unsafe_nonreg), ENTRY_UID, ENTRY_NLINK.
+    # Aborts on any non-ENOENT stat failure, malformed output, or unsafe directory
+    # so transient metadata failures can never unlink or split an active lock inode.
+    path="$1"
+    ENTRY_STATE=""
+    ENTRY_UID=""
+    ENTRY_NLINK=""
+    if l_meta="$(LC_ALL=C stat -c '%F|%u|%h' "$path" 2>&1)"; then
+        case "$l_meta" in
+            *'|'*'|'*'|'*) echo "ERROR: unreadable runtime metadata: $path" >&2; exit 1;;
+            *'|'*'|'*) ;;
+            *) echo "ERROR: unreadable runtime metadata: $path" >&2; exit 1;;
+        esac
+        l_type="${l_meta%%|*}"
+        l_rest="${l_meta#*|}"
+        l_uid="${l_rest%%|*}"
+        l_nlink="${l_rest#*|}"
+        case "$l_uid" in ''|*[!0-9]*) echo "ERROR: unreadable runtime metadata: $path" >&2; exit 1;; esac
+        case "$l_nlink" in ''|*[!0-9]*) echo "ERROR: unreadable runtime metadata: $path" >&2; exit 1;; esac
+        case "$l_type" in
+            "regular file"|"regular empty file")
+                ENTRY_STATE=reg
+                ENTRY_UID="$l_uid"
+                ENTRY_NLINK="$l_nlink"
+                ;;
+            "symbolic link"|"fifo"|"socket"|"character special file"|"block special file")
+                ENTRY_STATE=unsafe_nonreg
+                ;;
+            *)
+                echo "ERROR: unsafe runtime path type ($l_type): $path" >&2
+                exit 1
+                ;;
+        esac
+    else
+        case "$l_meta" in
+            *'No such file or directory'*)
+                ENTRY_STATE=missing
+                ;;
+            *)
+                echo "ERROR: unreadable runtime metadata: $path" >&2
+                exit 1
+                ;;
+        esac
+    fi
 }
 
 sanitize_root_file() {
     path="$1"
     owner="$2"
     mode="$3"
-    if [ -L "$path" ] || { [ -e "$path" ] && [ ! -f "$path" ]; }; then
-        rm -f -- "$path"
-        return
+    inspect_runtime_entry "$path"
+    if [ "$ENTRY_STATE" = missing ]; then
+        return 0
     fi
-    [ -f "$path" ] || return 0
+    if [ "$ENTRY_STATE" = unsafe_nonreg ]; then
+        rm -f -- "$path"
+        return 0
+    fi
     # A root-owned hard link planted before this directory was sealed would
     # make the metadata repair affect an inode outside the runtime tree.
     # Remove the runtime name instead of touching any multiply-linked inode.
-    if [ "$(stat -c '%h' "$path" 2>/dev/null || echo unsafe)" != 1 ]; then
+    if [ "$ENTRY_NLINK" != 1 ] || [ "$ENTRY_UID" != 0 ]; then
         rm -f -- "$path"
-        return
+        return 0
     fi
-    if [ "$(stat -c '%u' "$path" 2>/dev/null || echo unsafe)" != 0 ]; then
+    chown "$owner" "$path"
+    chmod "$mode" "$path"
+}
+
+sanitize_shared_lock_file() {
+    # Shared root/www-data lock files (e.g. combined-history.lock, pool-settings.lock):
+    # keep the existing inode intact when it is already a regular single-link file owned
+    # by root or www-data so active flocks cannot be split across two inodes.
+    path="$1"
+    owner="$2"
+    mode="$3"
+    www_uid="$(id -u www-data 2>/dev/null || echo 33)"
+    inspect_runtime_entry "$path"
+    need_create=0
+    if [ "$ENTRY_STATE" = missing ]; then
+        need_create=1
+    elif [ "$ENTRY_STATE" = unsafe_nonreg ]; then
         rm -f -- "$path"
-        return
+        need_create=1
+    elif [ "${ENTRY_UID}:${ENTRY_NLINK}" != "0:1" ] && [ "${ENTRY_UID}:${ENTRY_NLINK}" != "${www_uid}:1" ]; then
+        rm -f -- "$path"
+        need_create=1
+    fi
+    if [ "$need_create" -eq 1 ]; then
+        : > "$path"
     fi
     chown "$owner" "$path"
     chmod "$mode" "$path"
@@ -85,6 +164,51 @@ validate_critical_root_file() {
     fi
     chown root:root "$path"
     chmod "$mode" "$path"
+}
+
+sanitize_firstboot_result() {
+    path="$1"
+    if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+        return 0
+    fi
+    if [ ! -L "$path" ] && [ -f "$path" ] && \
+       [ "$(stat -c '%u:%h' "$path" 2>/dev/null || echo unsafe)" = "0:1" ]; then
+        chown root:www-data "$path"
+        chmod 0640 "$path"
+        return 0
+    fi
+    # Never unlink an invalid result.json before its replacement exists:
+    # prepare a 0-byte root-owned regular file in the same directory, fsync it,
+    # atomically rename it over the invalid entry, and fsync the directory.
+    # Preserve the original entry and fail closed on any error.
+    if [ -d "$path" ] && [ ! -L "$path" ]; then
+        echo "ERROR: unsafe directory at firstboot result path: $path" >&2
+        exit 1
+    fi
+    res_dir="$(dirname "$path")"
+    res_tmp="$(mktemp "$res_dir/.result.sanitize.XXXXXX")" || exit 1
+    if ! chown root:www-data "$res_tmp" || ! chmod 0640 "$res_tmp"; then
+        rm -f -- "$res_tmp"
+        exit 1
+    fi
+    if ! /usr/bin/python3 -c '
+import os, sys
+tmp, dst, parent = sys.argv[1], sys.argv[2], sys.argv[3]
+fd = os.open(tmp, os.O_RDONLY)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+os.replace(tmp, dst)
+dfd = os.open(parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+try:
+    os.fsync(dfd)
+finally:
+    os.close(dfd)
+' "$res_tmp" "$path" "$res_dir"; then
+        rm -f -- "$res_tmp"
+        exit 1
+    fi
 }
 
 mkdir -p "$runtime_dir"
@@ -121,15 +245,23 @@ for protected_path in \
     "$firmware_runtime_dir/bkb-firmware-phase" \
     "$firmware_runtime_dir/bkb-firmware-abort" \
     "$firmware_runtime_dir/bkb-firmware-verify-cleanup" \
+    "$firmware_runtime_dir/bkb-boot-check.json" \
+    "$firmware_runtime_dir/bkb-boot-check.done" \
     "$security_log_dir/ssh.log" \
-    "$firstboot_state_dir/result.json" \
     "$firstboot_log_dir/firmware-firstboot.log"
 do
     sanitize_root_file "$protected_path" root:www-data 0640
 done
+sanitize_firstboot_result "$firstboot_state_dir/result.json"
 sanitize_root_file "$miner_runtime_dir/sgminer.log" root:www-data 0660
 sanitize_root_file "$miner_log_dir/sgminer.log" root:www-data 0660
 sanitize_root_file "$firmware_runtime_dir/bkb-firmware-result-applied" root:www-data 0660
+sanitize_root_file "$firmware_runtime_dir/bkb-firmware-apply.lock" root:www-data 0660
+if [ ! -f "$firmware_runtime_dir/bkb-firmware-apply.lock" ]; then
+    : > "$firmware_runtime_dir/bkb-firmware-apply.lock"
+    chown root:www-data "$firmware_runtime_dir/bkb-firmware-apply.lock"
+    chmod 0660 "$firmware_runtime_dir/bkb-firmware-apply.lock"
+fi
 sanitize_root_file "$firmware_runtime_dir/bkb-firmware-start.lock" root:root 0600
 sanitize_root_file "$miner_runtime_dir/sgminer.log.lock" root:root 0600
 sanitize_root_file "$miner_log_dir/sgminer.log.lock" root:root 0600
@@ -137,10 +269,13 @@ sanitize_root_file "$control_runtime_dir/fan-controller.lock" root:root 0600
 sanitize_root_file "$security_runtime_dir/sshd-journal.cursor" root:root 0600
 sanitize_root_file "$security_log_dir/ssh.log.lock" root:root 0600
 sanitize_root_file "$firstboot_state_dir/firmware-firstboot.pending" root:root 0644
+validate_critical_root_file "$firstboot_state_dir/hardware-swap.pending" 0600
 validate_critical_root_file "$firstboot_state_dir/firmware-recovery-required" 0600
 sanitize_root_file "$identity_state_dir/entropy-provisioned" root:root 0600
 sanitize_root_file "$backup_runtime_dir/backup-export.zip" root:www-data 0640
 sanitize_root_file "$backup_runtime_dir/backup-settings.lock" root:root 0600
+sanitize_shared_lock_file "$runtime_dir/combined-history.lock" root:www-data 0660
+sanitize_shared_lock_file "$runtime_dir/pool-settings.lock" root:www-data 0660
 
 # If a recorder is killed during an atomic JSON write, its temporary file can
 # remain in tmpfs and slowly consume the controller's limited RAM.
@@ -153,6 +288,7 @@ find "$security_runtime_dir" -maxdepth 1 -type f -name '.sshd-*' -mmin +10 -exec
 # a malicious symlink itself and never follows it to its target.
 for legacy_path in \
     /tmp/scripta-runtime-miner.conf \
+    /tmp/blakestream-combined-history.lock \
     /tmp/scripta-runtime-poolmap.json \
     /tmp/scripta-runtime-miner.conf.tmp \
     /tmp/scripta-runtime-poolmap.json.tmp \

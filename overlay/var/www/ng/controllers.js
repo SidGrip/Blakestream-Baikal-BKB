@@ -10,6 +10,226 @@ var BS_POOL_ALGORITHMS = [
   {value: 'pascal', label: 'Pascal (pascal)', shortLabel: 'Pascal', detail: 'pascal'}
 ];
 
+// 10 maximally distinct default category colors tuned for readability in both
+// dark-glass panels/dropdowns and light mode surfaces.
+var BS_CATEGORY_COLORS = [
+  '#2589e8', // Sky Blue
+  '#109b6c', // Emerald
+  '#c87d0a', // Amber Gold
+  '#e5484d', // Coral Red
+  '#9263f2', // Violet
+  '#0c96aa', // Teal Cyan
+  '#dd4b8d', // Rose Pink
+  '#659614', // Olive Lime
+  '#e3641e', // Tangerine
+  '#c054d8'  // Orchid
+];
+
+function bsNormalizeCategoryColor(val) {
+  if (typeof val !== 'string') return '';
+  var s = val.trim().toLowerCase();
+  return /^#[0-9a-f]{6}$/.test(s) ? s : '';
+}
+
+function bsIsDarkTheme() {
+  if (typeof document !== 'undefined' && document.body && document.body.classList) {
+    return document.body.classList.contains('bs-dark');
+  }
+  return true;
+}
+
+function bsHexToRgb(hex) {
+  var norm = bsNormalizeCategoryColor(hex);
+  if (!norm) return null;
+  return [
+    parseInt(norm.slice(1, 3), 16),
+    parseInt(norm.slice(3, 5), 16),
+    parseInt(norm.slice(5, 7), 16)
+  ];
+}
+
+function bsRgbToHex(r, g, b) {
+  var clamp = function(v) {
+    var n = Math.round(v);
+    if (n < 0) n = 0;
+    if (n > 255) n = 255;
+    return (n < 16 ? '0' : '') + n.toString(16);
+  };
+  return '#' + clamp(r) + clamp(g) + clamp(b);
+}
+
+function bsRelativeLuminance(r, g, b) {
+  var lin = function(ch) {
+    var s = ch / 255;
+    return s <= 0.03928 ? (s / 12.92) : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+
+function bsContrastRatio(l1, l2) {
+  var hi = l1 > l2 ? l1 : l2;
+  var lo = l1 > l2 ? l2 : l1;
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function bsRgbToHsl(r, g, b) {
+  var rn = r / 255, gn = g / 255, bn = b / 255;
+  var max = Math.max(rn, gn, bn), min = Math.min(rn, gn, bn);
+  var h = 0, s = 0, l = (max + min) / 2;
+  if (max !== min) {
+    var d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+    if (max === rn) h = (gn - bn) / d + (gn < bn ? 6 : 0);
+    else if (max === gn) h = (bn - rn) / d + 2;
+    else h = (rn - gn) / d + 4;
+    h /= 6;
+  }
+  return [h, s, l];
+}
+
+function bsHslToRgb(h, s, l) {
+  if (s === 0) {
+    var v = l * 255;
+    return [v, v, v];
+  }
+  var hue2rgb = function(p, q, t) {
+    if (t < 0) t += 1;
+    if (t > 1) t -= 1;
+    if (t < 1 / 6) return p + (q - p) * 6 * t;
+    if (t < 1 / 2) return q;
+    if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+    return p;
+  };
+  var q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  var p = 2 * l - q;
+  return [
+    hue2rgb(p, q, h + 1 / 3) * 255,
+    hue2rgb(p, q, h) * 255,
+    hue2rgb(p, q, h - 1 / 3) * 255
+  ];
+}
+
+// Keep the user's chosen category hue while guaranteeing WCAG AA text contrast
+// on both dark-glass panels (#1b2533) and light card/dropdown surfaces (#edf2f8/#fff).
+var _bsAccessibleColorCache = {};
+var _bsAccessibleColorCacheSize = 0;
+function bsAccessibleCategoryColor(hex, isDark) {
+  var norm = bsNormalizeCategoryColor(hex);
+  if (!norm) return '';
+  var dark = (isDark === undefined) ? bsIsDarkTheme() : !!isDark;
+  var cacheKey = norm + (dark ? '|d' : '|l');
+  if (Object.prototype.hasOwnProperty.call(_bsAccessibleColorCache, cacheKey)) {
+    return _bsAccessibleColorCache[cacheKey];
+  }
+  var rgb = bsHexToRgb(norm);
+  if (!rgb) return norm;
+  var bgLum = dark ? bsRelativeLuminance(27, 37, 51) : bsRelativeLuminance(237, 242, 248);
+  var target = dark ? 5.0 : 4.8;
+  var fgLum = bsRelativeLuminance(rgb[0], rgb[1], rgb[2]);
+  var out = norm;
+  if (!(bsContrastRatio(fgLum, bgLum) >= target && (dark ? fgLum > bgLum : fgLum < bgLum))) {
+    var hsl = bsRgbToHsl(rgb[0], rgb[1], rgb[2]);
+    var h = hsl[0], s = hsl[1];
+    if (dark) {
+      var lo = Math.max(hsl[2], 0.30), hi = 0.96, best = hi;
+      for (var i = 0; i < 20; i++) {
+        var mid = (lo + hi) / 2;
+        var cand = bsHslToRgb(h, s, mid);
+        var lum = bsRelativeLuminance(cand[0], cand[1], cand[2]);
+        if (bsContrastRatio(lum, bgLum) >= target && lum > bgLum) {
+          best = mid;
+          hi = mid;
+        } else {
+          lo = mid;
+        }
+      }
+      var darkRgb = bsHslToRgb(h, s, best);
+      out = bsRgbToHex(darkRgb[0], darkRgb[1], darkRgb[2]);
+    } else {
+      var lLo = 0.04, lHi = Math.min(hsl[2], 0.65), lBest = lLo;
+      for (var j = 0; j < 20; j++) {
+        var lMid = (lLo + lHi) / 2;
+        var lCand = bsHslToRgb(h, s, lMid);
+        var lLum = bsRelativeLuminance(lCand[0], lCand[1], lCand[2]);
+        if (bsContrastRatio(lLum, bgLum) >= target && lLum < bgLum) {
+          lBest = lMid;
+          lLo = lMid;
+        } else {
+          lHi = lMid;
+        }
+      }
+      var lightRgb = bsHslToRgb(h, s, lBest);
+      out = bsRgbToHex(lightRgb[0], lightRgb[1], lightRgb[2]);
+    }
+  }
+  if (_bsAccessibleColorCacheSize >= 256) {
+    _bsAccessibleColorCache = {};
+    _bsAccessibleColorCacheSize = 0;
+  }
+  _bsAccessibleColorCache[cacheKey] = out;
+  _bsAccessibleColorCacheSize++;
+  return out;
+}
+
+function bsStampCategoryColors(catalog) {
+  var cats = (catalog && Array.isArray(catalog.categories)) ? catalog.categories : [];
+  for (var i = 0; i < cats.length; i++) {
+    if (cats[i] && !bsNormalizeCategoryColor(cats[i].color)) {
+      cats[i].color = bsCategoryColor(cats[i], i);
+    }
+  }
+  return catalog;
+}
+
+if (typeof window !== 'undefined') {
+  window.bsAccessibleCategoryColor = bsAccessibleCategoryColor;
+  window.bsIsDarkTheme = bsIsDarkTheme;
+}
+
+function bsCategoryColor(category, fallbackIndex) {
+  var explicit = bsNormalizeCategoryColor(category && category.color);
+  if (explicit) return explicit;
+  var idx = (typeof fallbackIndex === 'number' && isFinite(fallbackIndex) && fallbackIndex >= 0)
+    ? Math.floor(fallbackIndex) : 0;
+  return BS_CATEGORY_COLORS[idx % BS_CATEGORY_COLORS.length];
+}
+
+function bsCategoryColorInCatalog(catId, catalog) {
+  var cats = (catalog && catalog.categories) || [];
+  for (var i = 0; i < cats.length; i++) {
+    if (cats[i] && cats[i].id === catId) {
+      return bsCategoryColor(cats[i], i);
+    }
+  }
+  return '';
+}
+
+function bsNextRotatingCategoryColor(categories) {
+  var cats = Array.isArray(categories) ? categories : [];
+  var n = BS_CATEGORY_COLORS.length;
+  var counts = [];
+  for (var k = 0; k < n; k++) counts[k] = 0;
+  var lastIdx = -1;
+  for (var i = 0; i < cats.length; i++) {
+    var col = bsCategoryColor(cats[i], i);
+    var pIdx = BS_CATEGORY_COLORS.indexOf(col);
+    if (pIdx >= 0) {
+      counts[pIdx]++;
+      lastIdx = pIdx;
+    }
+  }
+  var minCount = counts[0];
+  for (var m = 1; m < n; m++) {
+    if (counts[m] < minCount) minCount = counts[m];
+  }
+  var start = (lastIdx + 1) % n;
+  for (var step = 0; step < n; step++) {
+    var cand = (start + step) % n;
+    if (counts[cand] === minCount) return BS_CATEGORY_COLORS[cand];
+  }
+  return BS_CATEGORY_COLORS[cats.length % n];
+}
+
 function bsSavedCategoryAlgorithm(category) {
   if (category && typeof category.algo === 'string' && category.algo.trim()) {
     return category.algo.trim().toLowerCase();
@@ -44,7 +264,8 @@ function bsPoolAlgorithmFullLabel(algo) {
   return key;
 }
 
-function bsPoolAlgorithmConflict(assignments, catalog, edits) {
+function bsPoolAlgorithmConflictSets(assignments, catalog, edits, options) {
+  var allowMixedPrimary = !!(options && options.allowMixedPrimary);
   var pools = Object.create(null);
   var categoriesById = Object.create(null);
   ((catalog && catalog.categories) || []).forEach(function(category) {
@@ -63,30 +284,65 @@ function bsPoolAlgorithmConflict(assignments, catalog, edits) {
     }
     return bsSavedPoolAlgorithm(entry.pool, entry.category);
   };
-  var primaries = Object.create(null);
+  var primariesByAlgo = Object.create(null);
+  var primariesByBoard = Object.create(null);
   var failovers = [];
+  var failoversByBoard = Object.create(null);
   ['0', '1', '2'].forEach(function(board) {
     var slot = assignments && assignments[board];
     var primary = typeof slot === 'string' ? slot : slot && slot.primary;
     if (!primary || !pools[primary]) return;
     var algo = effectiveAlgo(primary);
-    (primaries[algo] || (primaries[algo] = [])).push(board);
+    primariesByBoard[board] = algo;
+    (primariesByAlgo[algo] || (primariesByAlgo[algo] = [])).push(board);
     var backup = slot && slot.failover;
     if (backup && pools[backup]) {
       var failoverAlgo = effectiveAlgo(backup);
       if (failoverAlgo !== algo) {
+        failoversByBoard[board] = algo + '->' + failoverAlgo;
         failovers.push('Board ' + board + ' (' + bsPoolAlgorithmLabel(algo) + ' main, ' + bsPoolAlgorithmLabel(failoverAlgo) + ' failover)');
       }
     }
   });
-  var algorithms = Object.keys(primaries);
-  if (algorithms.length > 1) {
-    return 'All assigned boards must mine the same algorithm. ' + algorithms.map(function(algo) {
-      var boards = primaries[algo];
-      return (boards.length === 1 ? 'Board ' : 'Boards ') + boards.join(', ') + ': ' + bsPoolAlgorithmLabel(algo);
-    }).join('. ') + '.' + (failovers.length ? ' Incompatible failover: ' + failovers.join('. ') + '.' : '');
+  var algorithms = Object.keys(primariesByAlgo);
+  var mixed = !allowMixedPrimary && algorithms.length > 1;
+  return {
+    primariesByAlgo: primariesByAlgo,
+    primariesByBoard: primariesByBoard,
+    algorithms: algorithms,
+    mixed: mixed,
+    failovers: failovers,
+    failoversByBoard: failoversByBoard
+  };
+}
+
+function bsPoolConflictSetsAreSubset(candidate, existing) {
+  var b;
+  for (b in candidate.failoversByBoard) {
+    if (existing.failoversByBoard[b] !== candidate.failoversByBoard[b]) return false;
   }
-  return failovers.length ? 'Failover must use the same algorithm as its main pool. ' + failovers.join('. ') + '.' : '';
+  if (candidate.mixed) {
+    if (!existing.mixed) return false;
+    for (b in candidate.primariesByBoard) {
+      var algo = candidate.primariesByBoard[b];
+      var sameAsExisting = existing.primariesByBoard[b] === algo;
+      var repairedIntoExisting = existing.algorithms.indexOf(algo) >= 0 &&
+        candidate.algorithms.length <= existing.algorithms.length;
+      if (!sameAsExisting && !repairedIntoExisting) return false;
+    }
+  }
+  return true;
+}
+
+function bsPoolAlgorithmConflict(assignments, catalog, edits, options) {
+  var sets = bsPoolAlgorithmConflictSets(assignments, catalog, edits, options);
+  if (sets.mixed) {
+    return 'All assigned boards must mine the same algorithm. ' + sets.algorithms.map(function(algo) {
+      var boards = sets.primariesByAlgo[algo];
+      return (boards.length === 1 ? 'Board ' : 'Boards ') + boards.join(', ') + ': ' + bsPoolAlgorithmLabel(algo);
+    }).join('. ') + '.' + (sets.failovers.length ? ' Incompatible failover: ' + sets.failovers.join('. ') + '.' : '');
+  }
+  return sets.failovers.length ? 'Failover must use the same algorithm as its main pool. ' + sets.failovers.join('. ') + '.' : '';
 }
 
 angular.module('Scripta.controllers', [])
@@ -135,12 +391,14 @@ angular.module('Scripta.controllers', [])
   $scope.settingsMaster=null;
   // Feature checkboxes stay drafts until the server confirms a settings save.
   $scope.settingsFeatures={userAdjustableClocks:false, userAutoFan:false, userDev:false};
+  $scope.bsFeatureConfirm={clocksOpen:false, clocksAck:false, clocksAckMixed:false, autoFanOpen:false, autoFanAck:false};
   $scope.userSettingsSaving=false;
   // Pools
   $scope.pools={};
   $scope.options=[];
   // Status
   $scope.status={};
+  $scope.bsRestartUi={clock:false, statusProfile:false};
   $scope.status.extra=true; // Request extra data
   $scope.title="Miner interface initialization";
   // Refresh
@@ -173,7 +431,7 @@ angular.module('Scripta.controllers', [])
       : $http.post('f_settings.php', encodeURIComponent(action) + '=' + encodeURIComponent(angular.toJson(data)), {
           headers: {'Content-Type': 'application/x-www-form-urlencoded'}
         });
-    return request.success(function(d){
+    request.success(function(d){
       if(d && d.info){
         angular.forEach(d.info, function(v,k) {Alertify.log.create(v.type, v.text);});
       }
@@ -241,13 +499,42 @@ angular.module('Scripta.controllers', [])
         $scope.pools=d['data'];
       }
       else if(action=='options'){
-        $scope.options=d['data'] || [];
-        $scope.$broadcast('bsOptionsLoaded');
+        var optionsSaveFailed = !loading && d && angular.isArray(d.info) &&
+          d.info.some(function(v) { return v && v.type === 'error'; });
+        if (d && angular.isArray(d.data)) {
+          $scope.options = d['data'];
+        } else if (!optionsSaveFailed) {
+          $scope.options = [];
+        }
+        if (!optionsSaveFailed) {
+          $scope.$broadcast('bsOptionsLoaded');
+        }
       }
       else if(action=='timezone'){
         $scope.settings.date=d.data.date;
       }
     });
+    if (request && typeof request.error === 'function') {
+      request.error(function(d, status) {
+        if (status === 401) {
+          $window.location.href = 'login.php';
+          return;
+        }
+        if (action == 'options' && !loading && d && angular.isArray(d.data)) {
+          $scope.options = d['data'];
+        }
+        if (d && angular.isArray(d.info) && d.info.length) {
+          angular.forEach(d.info, function(v) {
+            if (v && v.text) Alertify.log.create(v.type || 'error', v.text);
+          });
+        } else if (d && d.error) {
+          Alertify.log.create('error', d.error);
+        } else if (!loading) {
+          Alertify.log.create('error', 'Failed to save ' + action + (status ? ' (HTTP ' + status + ')' : ''));
+        }
+      });
+    }
+    return request;
   }
   $scope.syncDelay = function(ms,action,data,alert) {
     action = action || 'settings';
@@ -295,7 +582,15 @@ angular.module('Scripta.controllers', [])
       userAdjustableClocks: bsUserSettingsBool(settings.userAdjustableClocks),
       userAutoFan: bsUserSettingsBool(settings.userAutoFan),
       userDev: bsUserSettingsBool(settings.userDev),
-      userDevLogTarget: settings.userDevLogTarget || 'RAM'
+      userDevLogTarget: settings.userDevLogTarget || 'RAM',
+      userNetworkLogTarget: settings.userNetworkLogTarget || 'RAM',
+      userSystemLogTarget: settings.userSystemLogTarget || 'RAM',
+      userCoolingLogTarget: settings.userCoolingLogTarget || 'RAM',
+      userWebErrorLogTarget: settings.userWebErrorLogTarget || 'RAM',
+      userChartsSaveTo: settings.userChartsSaveTo || 'RAM',
+      userPersistPoolHistory: bsUserSettingsBool(settings.userPersistPoolHistory),
+      userPersistFailoverHistory: bsUserSettingsBool(settings.userPersistFailoverHistory),
+      userPersistClockHistory: bsUserSettingsBool(settings.userPersistClockHistory)
     };
   }
 
@@ -316,19 +611,34 @@ angular.module('Scripta.controllers', [])
     angular.forEach($scope.settingsFeatures, function(value, key) {
       $scope.settingsFeatures[key] = $scope.settingsMaster[key];
     });
+    if ($scope.bsFeatureConfirm) {
+      $scope.bsFeatureConfirm.clocksOpen = false;
+      $scope.bsFeatureConfirm.clocksAck = false;
+      $scope.bsFeatureConfirm.clocksAckMixed = false;
+      $scope.bsFeatureConfirm.autoFanOpen = false;
+      $scope.bsFeatureConfirm.autoFanAck = false;
+    }
   }
 
   function bsSaveUserSettingsBaselineField(field) {
     var snap = bsUserSettingsSnapshot($scope.settings);
     if (!$scope.settingsMaster) {
       $scope.settingsMaster = angular.copy(snap);
-      return;
-    }
-    if (snap.hasOwnProperty(field)) {
+    } else if (snap.hasOwnProperty(field)) {
       $scope.settingsMaster[field] = snap[field];
     }
-    if ($scope.settingsFeatures.hasOwnProperty(field)) {
+    if ($scope.settingsFeatures && $scope.settingsFeatures.hasOwnProperty(field)) {
       $scope.settingsFeatures[field] = snap[field];
+    }
+    if ($scope.bsFeatureConfirm) {
+      if (field === 'userAdjustableClocks') {
+        $scope.bsFeatureConfirm.clocksOpen = false;
+        $scope.bsFeatureConfirm.clocksAck = false;
+        $scope.bsFeatureConfirm.clocksAckMixed = false;
+      } else if (field === 'userAutoFan') {
+        $scope.bsFeatureConfirm.autoFanOpen = false;
+        $scope.bsFeatureConfirm.autoFanAck = false;
+      }
     }
   }
 
@@ -350,31 +660,81 @@ angular.module('Scripta.controllers', [])
     }, 50);
   }
 
-  $scope.adjustableClocksToggleChanged = function() {
-    if (!$scope.settings) return;
-    if (!$scope.settingsFeatures.userAdjustableClocks) {
-      return;
-    }
-    $scope.bsConfirm(
-      '<p style="text-align:center">Normal uses <b>Index 30</b>, unchanged from the former 400 preset.<br>Nominal MHz follows the firmware display table, not a measured frequency.</p>' +
-      '<p style="text-align:center">Clocks above factory speed can increase heat, errors, rejects, instability, or board wear.</p>' +
-      '<p class="bs-clock-warn-note" style="text-align:center">First save may flash the STM32F407 bridge chip if stock firmware is detected.<br>Only the application area is written; stock firmware can be restored from Dev Tools.</p>',
-      function() {},
-      {
-        title: 'Adjustable Clock Warning',
-        boxClass: 'bs-modal-warn',
-        lockBackdrop: true,
-        yesLabel: 'Continue at your own risk',
-        noLabel: 'Keep disabled',
-        onNo: function() {
-          $scope.settingsFeatures.userAdjustableClocks = false;
-        }
-      }
-    );
+  $scope.bsFeatureConfirmPending = function() {
+    return !!($scope.bsFeatureConfirm && ($scope.bsFeatureConfirm.clocksOpen || $scope.bsFeatureConfirm.autoFanOpen));
   };
 
-  $scope.settingsFirmware = {checking: false, message: '', error: '', overlay: false, phaseTitle: ''};
-  $scope.devFirmware = {status: null, verifying: false, reverting: false, flashingCustom: false, jobRunning: false, flashRuntimeLabel: '~164s'};
+  $scope.adjustableClocksToggleChanged = function() {
+    if (!$scope.settings) return;
+    var enabled = !!$scope.settings.userAdjustableClocks;
+    var requested = $scope.settingsFeatures.userAdjustableClocks;
+    $scope.bsFeatureConfirm.clocksAck = false;
+    $scope.bsFeatureConfirm.clocksAckMixed = false;
+    $scope.bsFeatureConfirm.clocksOpen = requested !== enabled &&
+      (requested || $scope.bsSettingsCurrentFirmwareLabel() !== 'Stock');
+  };
+
+  $scope.confirmAdjustableClocksToggle = function() {
+    if (!$scope.bsFeatureConfirm.clocksOpen || !$scope.bsFeatureConfirm.clocksAck) return;
+    $scope.bsFeatureConfirm.clocksAckMixed = $scope.bsSettingsMixedAssignmentsActive();
+    $scope.bsFeatureConfirm.clocksOpen = false;
+  };
+
+  $scope.cancelAdjustableClocksToggle = function() {
+    if ($scope.bsFeatureConfirm) {
+      $scope.bsFeatureConfirm.clocksOpen = false;
+      $scope.bsFeatureConfirm.clocksAck = false;
+      $scope.bsFeatureConfirm.clocksAckMixed = false;
+    }
+    $scope.settingsFeatures.userAdjustableClocks = !!$scope.settings.userAdjustableClocks;
+  };
+
+  $scope.settingsFirmware = {checking: false, message: '', error: '', overlay: false, phaseTitle: '', selectedVariant: 'v2'};
+  $scope.devFirmware = {status: null, verifying: false, reverting: false, flashingCustom: false, jobRunning: false, flashRuntimeLabel: '~164s', selectedVariant: ''};
+  $scope.bsMixedAlgorithmsAllowed = function() {
+    var fw = $scope.devFirmware && $scope.devFirmware.status;
+    if (fw && typeof fw.mixed_algorithms_supported === 'boolean') return fw.mixed_algorithms_supported;
+    if ($scope.status && typeof $scope.status.mixedAlgorithmsAllowed === 'boolean') return $scope.status.mixedAlgorithmsAllowed;
+    if ($scope.savedPools && typeof $scope.savedPools.mixed_algorithms_allowed === 'boolean') return $scope.savedPools.mixed_algorithms_allowed;
+    return false;
+  };
+  $scope.bsSettingsCurrentFirmwareLabel = function() {
+    var devFw = $scope.devFirmware && $scope.devFirmware.status;
+    var stFw = $scope.status && $scope.status.firmware;
+    var variant = devFw ? devFw.active_variant : stFw && stFw.variant;
+    var identity = devFw ? devFw.last_identity && devFw.last_identity.identity : stFw && stFw.identity;
+    var isDev = devFw ? devFw.is_dev : stFw && stFw.is_dev;
+    if (variant === 'unknown') return 'Unverified';
+    if (variant === 'v2-dev' || isDev) return 'V2 (dev)';
+    if (variant === 'v2' || (!variant && identity === 'CUSTOM V2')) return 'V2';
+    if (variant === 'v1' || (!variant && identity === 'CUSTOM V1')) return 'V1';
+    if (variant === 'stock' || (!variant && identity === 'STOCK')) return 'Stock';
+    return 'Unverified';
+  };
+  $scope.bsSettingsFirmwareCustomActive = function() {
+    var devFw = $scope.devFirmware && $scope.devFirmware.status;
+    if (devFw && typeof devFw.clocks_supported === 'boolean') return devFw.clocks_supported;
+    var stFw = $scope.status && $scope.status.firmware;
+    if (stFw && typeof stFw.clocks_supported === 'boolean') return stFw.clocks_supported;
+    return false;
+  };
+  $scope.bsSettingsMixedAssignmentsActive = function() {
+    var devFw = $scope.devFirmware && $scope.devFirmware.status;
+    if (devFw && typeof devFw.mixed_assignments_active === 'boolean') return devFw.mixed_assignments_active;
+    var stFw = $scope.status && $scope.status.firmware;
+    if (stFw && typeof stFw.mixed_assignments_active === 'boolean') return stFw.mixed_assignments_active;
+    return false;
+  };
+  function bsFirmwareOpForVariant(variant) {
+    if (variant === 'v2') return 'flash-custom-v2';
+    return 'flash-custom';
+  }
+  function bsFirmwareVariantLabel(variant) {
+    if (variant === 'v2') return 'Custom V2 (Adjustable Clocks + Per Board Algo)';
+    return 'Custom V1 (Adjustable Clocks)';
+  }
+  $scope.bsFirmwareOpForVariant = bsFirmwareOpForVariant;
+  $scope.bsFirmwareVariantLabel = bsFirmwareVariantLabel;
   $scope.bsSaveUserSettingsBaselineField = bsSaveUserSettingsBaselineField;
   $scope.devFirmwareRuntime = function(op) {
     var f = $scope.devFirmware || {}, p = $scope.devFwProgress || {};
@@ -402,6 +762,11 @@ angular.module('Scripta.controllers', [])
   var bsFirmwareScrollTimer = null;
   var bsFirmwareJobDone = null;
   var bsFirmwareJobFail = null;
+  var bsFirmwareJobId = '';
+  var bsFirmwareJobOp = '';
+  var bsFirmwarePollGen = 0;
+  var bsFirmwareMissingPolls = 0;
+  var bsFirmwareApplyPendingPolls = 0;
   $scope.devFwDfuBusy = function () {
     var f = $scope.devFirmware || {};
     return !!(f.verifying || f.reverting || f.flashingCustom || f.jobRunning);
@@ -427,7 +792,9 @@ angular.module('Scripta.controllers', [])
     return !!($scope.bsFirmwareResultActions &&
       $scope.bsFirmwareResultActions.reload &&
       result && result.ok &&
-      (result.op === 'revert' || result.op === 'flash-custom'));
+      !result.clocks_enable_failed &&
+      (result.op === 'revert' || result.op === 'flash-custom' ||
+       result.op === 'flash-custom-v2'));
   };
   $scope.settingsFirmwareBusy = function() {
     var sf = $scope.settingsFirmware || {};
@@ -445,10 +812,82 @@ angular.module('Scripta.controllers', [])
     if (f.reverting) return 'DFU flash in progress';
     return 'Firmware operation in progress';
   };
+  function bsFormatFirmwareProgress(raw) {
+    if (typeof raw !== 'string' || !raw) return raw || '';
+    var lines = raw.split(/\r?\n/);
+    var out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var trimmed = line.trim();
+      if (!trimmed) {
+        if (out.length && out[out.length - 1] !== '') out.push('');
+        continue;
+      }
+      if (/^Miner restart deferred to the guarded firmware wrapper\.?$/i.test(trimmed)) {
+        continue;
+      }
+      var flashOk = /^FLASH OK \+ VERIFIED:\s*flash contents match the target \(md5 ([0-9a-f]+)\)\.?$/i.exec(trimmed);
+      if (flashOk) {
+        out.push('Firmware verified (MD5 ' + flashOk[1] + ').');
+        continue;
+      }
+      var verifyOk = /^VERIFY READ OK:\s*chip md5 ([0-9a-f]+)$/i.exec(trimmed);
+      if (verifyOk) {
+        out.push('Chip read verified (MD5 ' + verifyOk[1] + ').');
+        continue;
+      }
+      if (/^Normal mode:\s*True$/i.test(trimmed)) {
+        out.push('  Normal mode ready.');
+        continue;
+      }
+      if (/^Normal mode:\s*False$/i.test(trimmed)) {
+        out.push('  Waiting for normal mode...');
+        continue;
+      }
+      if (/^explicit restart requested(?:\s*\(locked\))?$/i.test(trimmed)) {
+        out.push('Restarting miner...');
+        continue;
+      }
+      var startMatch = /^starting sgminer with runtime config:\s*(\{.*\})$/i.exec(trimmed);
+      if (startMatch) {
+        var summary = '  Starting sgminer...';
+        try {
+          var cfg = JSON.parse(startMatch[1]);
+          var assigned = Number(cfg.boards_assigned) || 0;
+          var idle = Number(cfg.boards_idle) || 0;
+          var pools = Number(cfg.runtime_pool_count || cfg.unique_pools) || 0;
+          var parts = [];
+          if (assigned > 0) parts.push(assigned + ' active ' + (assigned === 1 ? 'board' : 'boards'));
+          if (idle > 0) parts.push(idle + ' idle');
+          if (pools > 0) parts.push(pools + ' ' + (pools === 1 ? 'pool' : 'pools'));
+          if (parts.length) summary = '  Starting sgminer (' + parts.join(', ') + ')...';
+        } catch (e) {}
+        out.push(summary);
+        continue;
+      }
+      if (/^no boards assigned to any pool/i.test(trimmed)) {
+        out.push('  All boards are idle — miner left stopped.');
+        continue;
+      }
+      var apiOk = /^sgminer started OK \(api ready on port \d+ after (\d+s)\)$/i.exec(trimmed);
+      if (apiOk) {
+        out.push('  Miner is running (ready in ' + apiOk[1] + ').');
+        continue;
+      }
+      if (/^sgminer started OK/i.test(trimmed)) {
+        out.push('  Miner is running.');
+        continue;
+      }
+      out.push(line);
+    }
+    return out.join('\n');
+  }
+  $scope.bsFormatFirmwareProgress = bsFormatFirmwareProgress;
+  $scope.bsFwOverlay = {title: '', elapsed: 0, timing: '', abortText: '', text: ''};
   $scope.settingsFirmwareProgressText = function() {
     var p = $scope.devFwProgress || {};
     var sf = $scope.settingsFirmware || {};
-    return p.text || sf.message || 'starting...';
+    return bsFormatFirmwareProgress(p.text || sf.message || 'starting...');
   };
   function bsHtmlEscape(text) {
     return String(text || '').replace(/[&<>"']/g, function(c) {
@@ -460,7 +899,8 @@ angular.module('Scripta.controllers', [])
     if (bsFirmwareScrollTimer) $timeout.cancel(bsFirmwareScrollTimer);
     bsFirmwareScrollTimer = $timeout(function() {
       bsFirmwareScrollTimer = null;
-      var el = document.querySelector('.bs-modal-overlay .bs-fw-terminal-body');
+      var el = document.querySelector('.bs-modal-overlay .bs-fw-terminal-live .bs-fw-terminal-body') ||
+        document.querySelector('.bs-modal-overlay .bs-fw-terminal-body');
       if (el) el.scrollTop = el.scrollHeight;
     }, 0, false);
   }
@@ -473,6 +913,11 @@ angular.module('Scripta.controllers', [])
     var progress = $scope.devFwProgress || {};
     var abortText = progress.abortError || (progress.abortRequested || progress.abortPending
       ? 'Canceling read. Waiting for the bridge and miner to recover.' : '');
+    $scope.bsFwOverlay.title = title;
+    $scope.bsFwOverlay.elapsed = elapsed;
+    $scope.bsFwOverlay.timing = $scope.devFirmwareTimingText();
+    $scope.bsFwOverlay.abortText = abortText;
+    $scope.bsFwOverlay.text = text;
     $scope.bsConfirmTitle = title;
     $scope.bsConfirmBoxClass = 'bs-modal-warn bs-modal-firmware-progress';
     $scope.bsConfirmTitleClass = '';
@@ -485,7 +930,7 @@ angular.module('Scripta.controllers', [])
     $scope.bsConfirmNoLabel = canAbort ? 'Abort Read' : 'Cancel';
     $scope.bsConfirmMsg =
       '<div class="bs-fw-terminal">' +
-      '<div class="bs-fw-terminal-head"><i class="fa fa-spinner fa-spin"></i> ' +
+      '<div class="bs-fw-terminal-head"><span class="bs-fw-spinner" aria-hidden="true"></span> ' +
       bsHtmlEscape(title) + ' — ' + elapsed + 's elapsed · mining may pause, do not power off</div>' +
       ($scope.devFirmwareTimingText() ? '<div class="bs-fw-terminal-timing">' + bsHtmlEscape($scope.devFirmwareTimingText()) + '</div>' : '') +
       (abortText ? '<div class="bs-fw-terminal-timing" role="status">' + bsHtmlEscape(abortText) + '</div>' : '') +
@@ -524,6 +969,13 @@ angular.module('Scripta.controllers', [])
       $scope.settingsFirmware.checking = false;
       $scope.settingsFirmware.phaseTitle = '';
     }
+    if ($scope.bsFwOverlay) {
+      $scope.bsFwOverlay.title = '';
+      $scope.bsFwOverlay.elapsed = 0;
+      $scope.bsFwOverlay.timing = '';
+      $scope.bsFwOverlay.abortText = '';
+      $scope.bsFwOverlay.text = '';
+    }
     $scope.bsConfirmShow = false;
     $scope.bsConfirmLockBackdrop = false;
     $scope.bsConfirmBoxClass = '';
@@ -547,28 +999,29 @@ angular.module('Scripta.controllers', [])
   function bsSettingsFirmwareStop() {
     if ($scope.settingsFirmware) $scope.settingsFirmware.checking = false;
   }
-  function bsSettingsFirmwareFail(message) {
-    bsSettingsFirmwareStop();
-    if ($scope.devFirmware) {
-      $scope.devFirmware.verifying = false;
-      $scope.devFirmware.flashingCustom = false;
-    }
-    $scope.settingsFeatures.userAdjustableClocks = false;
+  function bsSettingsFirmwareError(message, title) {
     $scope.settingsFirmware.error = message || 'Firmware check failed';
-    $scope.settingsFirmware.phaseTitle = '';
     bsSettingsFirmwareOverlayClose();
     $scope.bsAlert('<p>' + bsHtmlEscape($scope.settingsFirmware.error) + '</p>', {
-      title: 'Adjustable Clocks Not Enabled',
+      title: title,
       boxClass: 'bs-modal-warn',
       yesLabel: 'OK'
     });
     Alertify.log.create('error', $scope.settingsFirmware.error);
+  }
+  function bsSettingsFirmwareFail(message) {
+    $scope.devFirmware.verifying = false;
+    $scope.devFirmware.flashingCustom = false;
+    $scope.settingsFeatures.userAdjustableClocks = false;
+    bsSettingsFirmwareError(message, 'Adjustable Clocks Not Enabled');
   }
   function bsSettingsFirmwareUpdateStatus(d) {
     if (!$scope.devFirmware) $scope.devFirmware = {};
     if (d && d.ok) {
       $scope.devFirmware.status = d;
       $scope.devFirmware.flashRuntimeLabel = d.flash_runtime_label || $scope.devFirmware.flashRuntimeLabel || '~164s';
+      $scope.devFirmware.statusError = d.apply_pending
+        ? 'Host settings finalization is still busy; refresh Firmware status shortly.' : '';
     }
   }
   function bsSaveAdjustableClockSettingOn(message) {
@@ -604,7 +1057,7 @@ angular.module('Scripta.controllers', [])
     }
     $http.get('f_dev.php?action=firmware_status').success(function(d) {
       bsSettingsFirmwareUpdateStatus(d);
-      if (d && d.ok && d.custom_active) {
+      if (d && d.ok && (d.clocks_supported === true || d.custom_active === true)) {
         bsSaveAdjustableClockSettingOn(message);
         return;
       }
@@ -642,7 +1095,10 @@ angular.module('Scripta.controllers', [])
     if (phase === 'restart') return 'Restarting Miner';
     if (op === 'verify') return 'Reading Bridge Chip';
     if (op === 'flash-custom') {
-      return phase === 'starting' ? 'Starting Firmware Flash' : 'Flashing Firmware';
+      return phase === 'starting' ? 'Starting Custom V1 Flash' : 'Flashing Custom V1 Firmware';
+    }
+    if (op === 'flash-custom-v2') {
+      return phase === 'starting' ? 'Starting Custom V2 Flash' : 'Flashing Custom V2 Firmware';
     }
     if (op === 'revert') {
       return phase === 'starting' ? 'Starting Stock Firmware Flash' : 'Flashing Stock Firmware';
@@ -654,13 +1110,24 @@ angular.module('Scripta.controllers', [])
     $scope.devFirmware.jobRunning = !!running;
     $scope.devFirmware.jobOp = running ? op : '';
     $scope.devFirmware.verifying = !!(running && op === 'verify');
-    $scope.devFirmware.flashingCustom = !!(running && op === 'flash-custom');
+    $scope.devFirmware.flashingCustom = !!(running && (op === 'flash-custom' || op === 'flash-custom-v2'));
     $scope.devFirmware.reverting = !!(running && op === 'revert');
   }
   function bsFirmwareFinishJob(d) {
     var result = d && d.result ? d.result : null;
-    var cb = (result && result.ok) ? bsFirmwareJobDone : bsFirmwareJobFail;
-    var reloadAfterResult = $scope.bsFirmwareShouldReloadAfterResult(result);
+    var expectedJobId = bsFirmwareJobId;
+    var expectedOp = bsFirmwareJobOp;
+    var matchesJob = true;
+    if (expectedJobId && result && result.job_id && result.job_id !== expectedJobId) {
+      matchesJob = false;
+    } else if (expectedOp && result && result.op && result.op !== expectedOp) {
+      matchesJob = false;
+    }
+    var cb = matchesJob ? ((result && result.ok) ? bsFirmwareJobDone : bsFirmwareJobFail) : null;
+    var reloadAfterResult = matchesJob && $scope.bsFirmwareShouldReloadAfterResult(result);
+    bsFirmwarePollGen += 1;
+    bsFirmwareMissingPolls = 0;
+    bsFirmwareApplyPendingPolls = 0;
     if (bsFirmwarePollTimer) {
       $timeout.cancel(bsFirmwarePollTimer);
       bsFirmwarePollTimer = null;
@@ -676,14 +1143,51 @@ angular.module('Scripta.controllers', [])
     bsSettingsFirmwareOverlayClose();
     bsFirmwareJobDone = null;
     bsFirmwareJobFail = null;
+    bsFirmwareJobId = '';
+    bsFirmwareJobOp = '';
     bsFirmwareSetBusy((result && result.op) || (d && d.op) || '', false);
     try {
       if (cb) {
         cb(d);
       } else if (result) {
         bsSettingsFirmwareOverlayClose();
-        if (result.ok && typeof $scope.devFirmwareStatus === 'function') $scope.devFirmwareStatus();
-        if (!result.ok) Alertify.log.create('error', result.message || 'firmware operation failed');
+        var passiveOp = result.op || (d && d.op) || '';
+        var isCustomFlashOp = (passiveOp === 'flash-custom' || passiveOp === 'flash-custom-v2');
+        var isNonCustomVerify = (passiveOp === 'verify' && result.identity &&
+            ((result.identity + '').toUpperCase().indexOf('CUSTOM') === -1));
+        if (result.ok && result.clocks_enable_failed) {
+          var warnMsg = result.message || 'Firmware installed, but Adjustable Clocks could not be enabled automatically and remains OFF.';
+          if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+          if ($scope.settingsFeatures) $scope.settingsFeatures.userAdjustableClocks = false;
+          bsSaveUserSettingsBaselineField('userAdjustableClocks');
+          if ($scope.devFirmware) $scope.devFirmware.enableError = warnMsg;
+          if (typeof $scope.devFirmwareStatus === 'function') $scope.devFirmwareStatus();
+          else $http.get('f_dev.php?action=firmware_status').success(bsSettingsFirmwareUpdateStatus);
+          if (typeof Alertify !== 'undefined' && Alertify.log && typeof Alertify.log.create === 'function') {
+            Alertify.log.create('warning', warnMsg);
+          }
+        } else {
+          if (result.ok && (result.clocks_enabled || isCustomFlashOp)) {
+            if ($scope.settings) $scope.settings.userAdjustableClocks = true;
+            if ($scope.settingsFeatures) $scope.settingsFeatures.userAdjustableClocks = true;
+            bsSaveUserSettingsBaselineField('userAdjustableClocks');
+          } else if (result.ok && (result.clocks_disabled || passiveOp === 'revert' || isNonCustomVerify)) {
+            if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+            if ($scope.settingsFeatures) $scope.settingsFeatures.userAdjustableClocks = false;
+            bsSaveUserSettingsBaselineField('userAdjustableClocks');
+          } else if (!result.ok && !result.apply_pending && !result.no_state_change && (result.cap_cleared || result.cap_clear_failed ||
+              passiveOp === 'revert' || isCustomFlashOp ||
+              (passiveOp === 'verify' && result.cap_synced && isNonCustomVerify))) {
+            if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+            if ($scope.settingsFeatures) $scope.settingsFeatures.userAdjustableClocks = false;
+            bsSaveUserSettingsBaselineField('userAdjustableClocks');
+          }
+          if (typeof $scope.devFirmwareStatus === 'function') $scope.devFirmwareStatus();
+          else $http.get('f_dev.php?action=firmware_status').success(bsSettingsFirmwareUpdateStatus);
+          if (!result.ok && typeof Alertify !== 'undefined' && Alertify.log && typeof Alertify.log.create === 'function') {
+            Alertify.log.create('error', result.message || 'firmware operation failed');
+          }
+        }
       }
     } finally {
       if (reloadAfterResult) {
@@ -696,50 +1200,114 @@ angular.module('Scripta.controllers', [])
       }
     }
   }
-  function bsFirmwarePollJob() {
+  function bsFirmwarePollJob(gen) {
+    if (gen === undefined) gen = bsFirmwarePollGen;
     $http.get('f_dev.php?action=firmware_progress').success(function(d) {
+      if (gen !== bsFirmwarePollGen) return;
       if (!(d && d.ok)) {
-        bsFirmwarePollTimer = $timeout(bsFirmwarePollJob, 1500);
+        bsFirmwarePollTimer = $timeout(function() { bsFirmwarePollJob(gen); }, 1500);
         return;
       }
       if (!$scope.devFwProgress) $scope.devFwProgress = {};
-      $scope.devFwProgress.text = (typeof d.progress === 'string') ? d.progress : ($scope.devFwProgress.text || '');
+      if (!d.running && !d.result) {
+        bsFirmwareMissingPolls += 1;
+        if (bsFirmwareMissingPolls < 5) {
+          bsFirmwarePollTimer = $timeout(function() { bsFirmwarePollJob(gen); }, 1500);
+          return;
+        }
+        var lostOp = $scope.devFwProgress.op || ($scope.devFirmware && $scope.devFirmware.jobOp) || '';
+        bsSettingsFirmwareOverlayClose();
+        bsFirmwareFinishJob({
+          op: lostOp,
+          progress: $scope.devFwProgress.text || '',
+          result: {
+            ok: false,
+            op: lostOp,
+            message: 'Firmware job status unavailable; check Firmware status before retrying.'
+          }
+        });
+        return;
+      }
+      bsFirmwareMissingPolls = 0;
+      if (typeof d.progress === 'string' && d.progress.length > 0) {
+        $scope.devFwProgress.text = d.progress;
+      } else if (typeof $scope.devFwProgress.text !== 'string') {
+        $scope.devFwProgress.text = '';
+      }
       $scope.devFwProgress.cancelable = !!d.cancelable;
       $scope.devFwProgress.abortRequested = !!d.abort_requested;
       if (d.abort_requested) $scope.devFwProgress.abortError = '';
-      $scope.devFwProgress.phase = d.phase || '';
-      $scope.devFwProgress.op = d.op || '';
-      $scope.devFwProgress.runtime = d.runtime || null;
-      $scope.devFwProgress.phaseTitle = bsFirmwareTitleFor(d.op || '', d.phase || '');
-      if (typeof d.elapsed === 'number') $scope.devFwProgress.startMs = Date.now() - Math.max(0, d.elapsed) * 1000;
-      else if (d.started_at) $scope.devFwProgress.startMs = d.started_at * 1000;
+      if (d.phase) $scope.devFwProgress.phase = d.phase;
+      if (d.op) $scope.devFwProgress.op = d.op;
+      if (d.runtime) $scope.devFwProgress.runtime = d.runtime;
+      $scope.devFwProgress.phaseTitle = bsFirmwareTitleFor($scope.devFwProgress.op || d.op || '', d.phase || '');
+      if (typeof d.elapsed === 'number' && (d.started_at > 0 || d.elapsed > 0)) {
+        $scope.devFwProgress.startMs = Date.now() - Math.max(0, d.elapsed) * 1000;
+      } else if (d.started_at > 0) {
+        $scope.devFwProgress.startMs = d.started_at * 1000;
+      }
       $scope.devFwProgress.elapsed = Math.round((Date.now() - ($scope.devFwProgress.startMs || Date.now())) / 1000);
       if (d.running) {
-        bsFirmwareSetBusy(d.op || '', true);
+        bsFirmwareSetBusy($scope.devFwProgress.op || d.op || '', true);
         $scope.settingsFirmware.overlay = true;
         $scope.settingsFirmware.checking = false;
         $scope.settingsFirmware.phaseTitle = $scope.devFwProgress.phaseTitle;
         bsSettingsFirmwareOverlayUpdate();
-        bsFirmwarePollTimer = $timeout(bsFirmwarePollJob, 1500);
+        bsFirmwarePollTimer = $timeout(function() { bsFirmwarePollJob(gen); }, 1500);
         return;
       }
       if (d.result) {
+        if (d.apply_pending || d.result.apply_pending) {
+          bsFirmwareApplyPendingPolls += 1;
+          if (bsFirmwareApplyPendingPolls < 15) {
+            $scope.settingsFirmware.overlay = true;
+            $scope.settingsFirmware.checking = false;
+            $scope.settingsFirmware.phaseTitle = 'Finalizing Settings';
+            $scope.devFwProgress.phaseTitle = 'Finalizing Settings';
+            bsSettingsFirmwareOverlayUpdate();
+            bsFirmwarePollTimer = $timeout(function() { bsFirmwarePollJob(gen); }, 1000);
+            return;
+          }
+          var pendingRes = angular.copy(d.result);
+          pendingRes.ok = false;
+          pendingRes.apply_pending = true;
+          pendingRes.message = 'Firmware finished, but host settings reconciliation is still busy; refresh Firmware status before making changes.';
+          bsSettingsFirmwareOverlayClose();
+          bsFirmwareFinishJob({
+            op: d.op || pendingRes.op || '',
+            progress: (typeof d.progress === 'string' && d.progress.length > 0) ? d.progress : ($scope.devFwProgress.text || ''),
+            result: pendingRes
+          });
+          return;
+        }
+        bsFirmwareApplyPendingPolls = 0;
         $scope.devFwProgress.cancelable = false;
-        $scope.devFwProgress.text = (typeof d.progress === 'string') ? d.progress : $scope.devFwProgress.text;
+        if (typeof d.progress === 'string' && d.progress.length > 0) {
+          $scope.devFwProgress.text = d.progress;
+        }
         bsSettingsFirmwareOverlayClose();
         bsFirmwareFinishJob(d);
         return;
       }
-      bsFirmwareSetBusy('', false);
     }).error(function() {
-      bsFirmwarePollTimer = $timeout(bsFirmwarePollJob, 2000);
+      if (gen !== bsFirmwarePollGen) return;
+      bsFirmwarePollTimer = $timeout(function() { bsFirmwarePollJob(gen); }, 2000);
     });
   }
-  function bsFirmwareWaitForJob(onDone, onFail) {
+  function bsFirmwareWaitForJob(onDone, onFail, jobMeta) {
     bsFirmwareJobDone = onDone || null;
     bsFirmwareJobFail = onFail || null;
-    if (bsFirmwarePollTimer) $timeout.cancel(bsFirmwarePollTimer);
-    bsFirmwarePollJob();
+    bsFirmwareJobId = (jobMeta && jobMeta.jobId) ? String(jobMeta.jobId) : '';
+    bsFirmwareJobOp = (jobMeta && jobMeta.op) ? String(jobMeta.op) : '';
+    bsFirmwareMissingPolls = 0;
+    bsFirmwareApplyPendingPolls = 0;
+    bsFirmwarePollGen += 1;
+    var gen = bsFirmwarePollGen;
+    if (bsFirmwarePollTimer) {
+      $timeout.cancel(bsFirmwarePollTimer);
+      bsFirmwarePollTimer = null;
+    }
+    bsFirmwarePollJob(gen);
   }
   function bsFirmwareStartJob(op, body, startMessage, onDone, onFail) {
     var action = (op === 'verify') ? 'firmware_verify' : (op === 'revert' ? 'firmware_revert' : 'firmware_flash_custom');
@@ -751,18 +1319,23 @@ angular.module('Scripta.controllers', [])
     bsSettingsFirmwareOverlayOpen(startMessage);
     $http.post('f_dev.php?action=' + action, body || {}).success(function(d) {
       if (d && d.ok && d.started) {
-        bsFirmwareWaitForJob(onDone, onFail);
+        bsFirmwareWaitForJob(onDone, onFail, {op: d.op || op, jobId: d.job_id || ''});
         return;
       }
       if (d && d.error === 'a firmware operation is already in progress') {
-        bsFirmwareWaitForJob(onDone, onFail);
+        $scope.bsFirmwareClearReloadAfterResult();
+        if (typeof Alertify !== 'undefined' && Alertify.log && typeof Alertify.log.create === 'function') {
+          Alertify.log.create('warning', 'Another firmware operation is already in progress; showing live progress.');
+        }
+        // Observe the running job passively; never bind this rejected request's callbacks to a foreign job.
+        bsFirmwareWaitForJob(null, null, null);
         return;
       }
       bsFirmwareSetBusy(op, false);
-      if (onFail) onFail({result: {ok: false, op: op, message: (d && d.error) || 'firmware job did not start'}, progress: (d && d.raw) || ''});
-    }).error(function() {
+      if (onFail) onFail({result: {ok: false, op: op, code: (d && d.code) || '', message: (d && d.error) || 'firmware job did not start'}, progress: (d && d.raw) || ''});
+    }).error(function(d) {
       bsFirmwareSetBusy(op, false);
-      if (onFail) onFail({result: {ok: false, op: op, message: 'firmware job request failed'}, progress: ''});
+      if (onFail) onFail({result: {ok: false, op: op, code: (d && d.code) || '', message: (d && d.error) || 'firmware job request failed'}, progress: ''});
     });
   }
   $scope.devFirmwareAbort = function () {
@@ -790,23 +1363,27 @@ angular.module('Scripta.controllers', [])
   };
   function bsFirmwareResumeJob() {
     $http.get('f_dev.php?action=firmware_progress').success(function (d) {
-      if (!(d && d.ok && d.running)) return;
+      var pendingApply = !!(d && d.ok && !d.running &&
+          (d.apply_pending || (d.result && d.result.apply_pending)));
+      if (!(d && d.ok && (d.running || pendingApply))) return;
       if (bsFirmwareJobDone || bsFirmwareJobFail || bsFirmwarePollTimer ||
           ($scope.devFirmware && $scope.devFirmware.jobRunning)) {
         return;
       }
+      var op = d.op || (d.result && d.result.op) || '';
+      var jobId = d.job_id || (d.result && d.result.job_id) || '';
       if (!$scope.devFwProgress) $scope.devFwProgress = {};
-      $scope.devFwProgress.text = d.progress || 'Firmware operation in progress...';
-      $scope.devFwProgress.op = d.op || '';
+      $scope.devFwProgress.text = d.progress || (pendingApply ? 'Finalizing host settings...' : 'Firmware operation in progress...');
+      $scope.devFwProgress.op = op;
       $scope.devFwProgress.runtime = d.runtime || null;
       $scope.devFwProgress.startMs = typeof d.elapsed === 'number' ? Date.now() - Math.max(0, d.elapsed) * 1000 : (d.started_at ? d.started_at * 1000 : Date.now());
-      $scope.devFwProgress.cancelable = !!d.cancelable;
-      $scope.devFwProgress.phaseTitle = bsFirmwareTitleFor(d.op || '', d.phase || '');
+      $scope.devFwProgress.cancelable = !pendingApply && !!d.cancelable;
+      $scope.devFwProgress.phaseTitle = pendingApply ? 'Finalizing Settings' : bsFirmwareTitleFor(op, d.phase || '');
       $scope.settingsFirmware.overlay = true;
       $scope.settingsFirmware.phaseTitle = $scope.devFwProgress.phaseTitle;
-      bsFirmwareSetBusy(d.op || '', true);
+      bsFirmwareSetBusy(op, true);
       bsSettingsFirmwareOverlayOpen();
-      bsFirmwareWaitForJob(null, null);
+      bsFirmwareWaitForJob(null, null, {op: op, jobId: jobId});
     });
   }
   $scope.devFirmwareResumeJob = bsFirmwareResumeJob;
@@ -824,6 +1401,14 @@ angular.module('Scripta.controllers', [])
       if (identity.indexOf('CUSTOM') !== -1) {
         bsSaveAdjustableClockSettingOn('Adjustable clock firmware is already active');
       } else if (identity === 'STOCK') {
+        if (($scope.settings && $scope.settings.userAdjustableClocks) ||
+            !($scope.bsFeatureConfirm && $scope.bsFeatureConfirm.clocksAck)) {
+          bsSettingsFirmwareOverlayClose();
+          if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+          bsSaveUserSettingsBaselineField('userAdjustableClocks');
+          bsSettingsFirmwareFail('Bridge chip is running Stock firmware; toggle Adjustable Clocks ON and confirm before flashing.');
+          return;
+        }
         bsSettingsFirmwareFlashCustom();
       } else {
         bsSettingsFirmwareFail('Firmware identity is unknown; use Dev Tools to verify or restore firmware before enabling Adjustable Clocks');
@@ -833,23 +1418,108 @@ angular.module('Scripta.controllers', [])
       bsSettingsFirmwareFail(result.message || 'firmware verify failed');
     });
   }
-  function bsSettingsFirmwareFlashCustom() {
+  function bsSettingsFirmwareFlashCustom(variant) {
     if (!$scope.devFirmware) $scope.devFirmware = {};
+    var target = (variant === 'v1' || variant === 'v2') ? variant :
+      (($scope.settingsFirmware && $scope.settingsFirmware.selectedVariant === 'v1') ? 'v1' : 'v2');
+    var op = bsFirmwareOpForVariant(target);
+    var label = bsFirmwareVariantLabel(target);
     $scope.devFirmware.enableError = '';
     $scope.devFirmware.enableOutput = '';
-    bsFirmwareStartJob('flash-custom', {confirm: 'ENABLE'}, 'Flashing adjustable-clock firmware...', function(d) {
+    bsFirmwareStartJob(op, {confirm: 'ENABLE', variant: target}, 'Flashing ' + label + ' firmware...', function(d) {
       var result = d && d.result ? d.result : {};
       if (result.elapsed) $scope.devFirmware.flashRuntimeLabel = '~' + result.elapsed + 's';
+      if (result.clocks_enable_failed) {
+        if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+        bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        $http.get('f_dev.php?action=firmware_status').success(bsSettingsFirmwareUpdateStatus);
+        bsSettingsFirmwareFail(
+          result.message || (label + ' firmware installed, but Adjustable Clocks could not be enabled automatically and remains OFF.')
+        );
+        return;
+      }
       $scope.settingsFeatures.userAdjustableClocks = true;
-      bsWaitForCustomFirmwareThenSave('Adjustable clock firmware is active');
+      bsWaitForCustomFirmwareThenSave(label + ' firmware is active');
     }, function(d) {
       var result = d && d.result ? d.result : {};
-      bsSettingsFirmwareFail(result.message || 'adjustable-clock firmware flash failed');
+      bsSettingsFirmwareFail(result.message || (label + ' firmware flash failed'));
+    });
+  }
+  function bsSettingsRestoreStock() {
+    function failed(message) {
+      $scope.cancelAdjustableClocksToggle();
+      bsSettingsFirmwareError(message, 'Stock Firmware Restore Failed');
+    }
+    bsSettingsFirmwareStart('Checking bridge-chip firmware state...', true, 'Checking Bridge Chip');
+    $http.get('f_dev.php?action=firmware_status').success(function(d) {
+      if (!(d && d.ok)) {
+        failed((d && d.error) || 'Could not check the installed firmware.');
+        return;
+      }
+      bsSettingsFirmwareUpdateStatus(d);
+      if (d.active_variant === 'stock') {
+        bsSettingsFirmwareOverlayClose();
+        bsSaveSettingsPlain();
+        return;
+      }
+      if (d.clocks_supported !== true) {
+        failed('Firmware identity is unverified. Check the Firmware tab in Dev Tools.');
+        return;
+      }
+      if (!$scope.bsFeatureConfirm.clocksAck ||
+          (d.mixed_assignments_active === true && !$scope.bsFeatureConfirm.clocksAckMixed)) {
+        bsSettingsFirmwareOverlayClose();
+        $scope.adjustableClocksToggleChanged();
+        return;
+      }
+      if (d.ready !== true) {
+        failed('The controller is not ready to flash stock firmware. Check the Firmware tab in Dev Tools.');
+        return;
+      }
+      bsFirmwareStartJob('revert', {confirm: 'REVERT', allow_mixed_clear: !!$scope.bsFeatureConfirm.clocksAckMixed}, 'Flashing stock firmware...', function(job) {
+        if (job.result.op !== 'revert') {
+          failed('The completed job did not restore stock firmware. Check the Firmware tab in Dev Tools.');
+          return;
+        }
+        $scope.settings.userAdjustableClocks = false;
+        bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        $http.get('f_dev.php?action=firmware_status').success(bsSettingsFirmwareUpdateStatus);
+        bsSaveSettingsPlain();
+      }, function(job) {
+        var result = job.result || {};
+        if (result.code === 'mixed_assignments_ack_required') {
+          if (!$scope.devFirmware.status) $scope.devFirmware.status = {};
+          $scope.devFirmware.status.mixed_assignments_active = true;
+          bsSettingsFirmwareOverlayClose();
+          $scope.adjustableClocksToggleChanged();
+          $http.get('f_dev.php?action=firmware_status').success(bsSettingsFirmwareUpdateStatus);
+          return;
+        }
+        if (result.op === 'revert' && result.finished_at && !result.apply_pending && !result.no_state_change) {
+          $scope.settings.userAdjustableClocks = false;
+          bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        }
+        $http.get('f_dev.php?action=firmware_status').success(bsSettingsFirmwareUpdateStatus);
+        failed(result.message || 'Could not restore stock firmware.');
+      });
+    }).error(function() {
+      failed('Could not check the installed firmware.');
     });
   }
   $scope.saveUserSettings = function() {
-    if (!$scope.settings || $scope.settingsFirmwareBusy()) return;
+    if (!$scope.settings || $scope.settingsFirmwareBusy() || $scope.bsFeatureConfirmPending()) return;
     if (!$scope.settingsFeatures.userAdjustableClocks) {
+      if ($scope.settings.userAdjustableClocks) {
+        bsSettingsRestoreStock();
+      } else {
+        bsSaveSettingsPlain();
+      }
+      return;
+    }
+    // Saving unrelated settings while Adjustable Clocks is already saved ON must
+    // never initiate a bridge firmware flash (even if another tab or manual Verify
+    // switched the bridge to Stock; server-side f_settings.php reconciles safely).
+    if ($scope.settings.userAdjustableClocks) {
       bsSaveSettingsPlain();
       return;
     }
@@ -869,8 +1539,13 @@ angular.module('Scripta.controllers', [])
         bsSettingsFirmwareFail('corrected sgminer clock encoder is not deployed');
         return;
       }
-      if (d.custom_active) {
+      if (d.clocks_supported === true || d.custom_active === true) {
         bsSaveAdjustableClockSettingOn('Adjustable clock firmware is already active');
+        return;
+      }
+      if (!($scope.bsFeatureConfirm && $scope.bsFeatureConfirm.clocksAck)) {
+        bsSettingsFirmwareOverlayClose();
+        $scope.adjustableClocksToggleChanged();
         return;
       }
       var identity = d.last_identity && d.last_identity.identity ? (d.last_identity.identity + '').toUpperCase() : '';
@@ -886,26 +1561,34 @@ angular.module('Scripta.controllers', [])
 
   $scope.autoFanToggleChanged = function() {
     if (!$scope.settings) return;
-    if (!$scope.settingsFeatures.userAutoFan) {
+    if (!$scope.settingsFeatures.userAutoFan || $scope.settings.userAutoFan) {
+      $scope.bsFeatureConfirm.autoFanOpen = false;
+      $scope.bsFeatureConfirm.autoFanAck = false;
       return;
     }
-    $scope.bsConfirm(
-      '<p>Auto Fan Control adjusts the BK-B fan from live board temperatures.</p>' +
-      '<p>Minimum auto fan: <b>20%</b>. Default: <b>40%</b>.<br>Verify that the fan keeps turning at your selected minimum.</p>',
-      function() {
-        if ($scope.settings.userAutoFanMin < 20) $scope.settings.userAutoFanMin = 20;
-      },
-      {
-        title: 'Auto Fan Control Warning',
-        boxClass: 'bs-modal-warn',
-        lockBackdrop: true,
-        yesLabel: 'Enable Auto Fan',
-        noLabel: 'Keep disabled',
-        onNo: function() {
-          $scope.settingsFeatures.userAutoFan = false;
-        }
-      }
-    );
+    $scope.bsFeatureConfirm.autoFanAck = false;
+    $scope.bsFeatureConfirm.autoFanOpen = true;
+  };
+
+  $scope.confirmAutoFanToggle = function() {
+    if (!$scope.bsFeatureConfirm || !$scope.bsFeatureConfirm.autoFanAck) return;
+    $scope.bsFeatureConfirm.autoFanOpen = false;
+    $scope.settingsFeatures.userAutoFan = true;
+    if ($scope.settings && $scope.settings.userAutoFanMin < 20) $scope.settings.userAutoFanMin = 20;
+  };
+
+  $scope.cancelAutoFanToggle = function() {
+    if ($scope.bsFeatureConfirm) {
+      $scope.bsFeatureConfirm.autoFanOpen = false;
+      $scope.bsFeatureConfirm.autoFanAck = false;
+    }
+    $scope.settingsFeatures.userAutoFan = false;
+  };
+
+  $scope.bsFeatureConfirmKeydown = function(ev) {
+    if (!ev || (ev.key !== 'Escape' && ev.keyCode !== 27)) return;
+    if ($scope.bsFeatureConfirm && $scope.bsFeatureConfirm.clocksOpen) $scope.cancelAdjustableClocksToggle();
+    if ($scope.bsFeatureConfirm && $scope.bsFeatureConfirm.autoFanOpen) $scope.cancelAutoFanToggle();
   };
 
   // ============================================================================
@@ -1132,8 +1815,15 @@ angular.module('Scripta.controllers', [])
     return parsed > 0 ? parsed : fallback;
   };
 
+  $scope.bsManualFanSafetyActive = function() {
+    var fanControl = ($scope.status && $scope.status.fanControl) || {};
+    var st = (fanControl.status || '').toLowerCase();
+    return !($scope.settings && $scope.settings.userAutoFan) &&
+      (fanControl.safety_override === true || st === 'safety' || st === 'emergency');
+  };
+
   $scope.bsAutoFanStatusVisible = function() {
-    return !!($scope.settings && $scope.settings.userAutoFan);
+    return !!($scope.settings && $scope.settings.userAutoFan) || $scope.bsManualFanSafetyActive();
   };
 
   var bsFanSavedRequest = null;
@@ -1179,6 +1869,11 @@ angular.module('Scripta.controllers', [])
     return (Math.round(temp * 10) / 10) + ' C';
   };
 
+  $scope.bsAutoFanIdle = function() {
+    var fanControl = $scope.status.fanControl || {};
+    return !$scope.bsAutoFanPending() && (fanControl.status || '').toLowerCase() === 'idle';
+  };
+
   $scope.bsAutoFanState = function() {
     var fanControl = $scope.status.fanControl || {};
     var status = (fanControl.status || '').toLowerCase();
@@ -1187,8 +1882,11 @@ angular.module('Scripta.controllers', [])
     var maxTemp = bsFanFloatOrZero(fanControl.max_temp);
     var fullTemp = bsFanFloatOrZero(fanControl.full_temp);
     var emergencyTemp = bsFanFloatOrZero(fanControl.emergency_temp);
-    if (status === 'emergency' || (emergencyTemp && maxTemp >= emergencyTemp)) return 'emergency';
+    if (status === 'emergency') return 'emergency';
+    if ($scope.bsManualFanSafetyActive()) return actual >= 100 ? 'full' : 'ramping';
+    if (emergencyTemp && maxTemp >= emergencyTemp) return 'emergency';
     if ($scope.bsAutoFanPending() || status === 'starting') return 'ramping';
+    if (status === 'idle') return 'idle';
     if (actual >= 100 || (fullTemp && maxTemp >= fullTemp)) return 'full';
     if (actual > min) return 'ramping';
     return 'normal';
@@ -1201,18 +1899,31 @@ angular.module('Scripta.controllers', [])
   $scope.bsAutoFanLabel = function() {
     var fanControl = $scope.status.fanControl || {};
     if ($scope.bsAutoFanState() === 'emergency') return 'Emergency Fan';
+    if ($scope.bsManualFanSafetyActive()) return 'Fan Safety';
     if ($scope.bsAutoFanPending() || fanControl.status === 'starting') return 'Updating Fan';
     if ((fanControl.status || '').toLowerCase() === 'error') return 'Fan Error';
     return 'Auto Fan';
   };
 
   $scope.bsAutoFanShowMin = function() {
-    return !$scope.bsAutoFanPending() && $scope.bsAutoFanState() !== 'emergency';
+    return !!($scope.settings && $scope.settings.userAutoFan) &&
+      !$scope.bsAutoFanPending() && $scope.bsAutoFanState() !== 'emergency';
   };
 
   $scope.bsAutoFanTooltip = function() {
     var fanControl = $scope.status.fanControl || {};
-    var parts = ['Actual ' + $scope.bsAutoFanActual() + '%'];
+    if ($scope.bsManualFanSafetyActive()) {
+      var mparts = ['Manual Fan Safety Override: ' + $scope.bsAutoFanActual() + '%'];
+      if (fanControl.manual_fan) mparts.push('manual ' + fanControl.manual_fan + '%');
+      var mhottest = bsFanTemp(fanControl.max_temp);
+      var mstart = bsFanTemp(fanControl.safety_start_temp);
+      var mcut = bsFanTemp(fanControl.cutoff_temp);
+      if (mhottest) mparts.push('hottest ' + mhottest);
+      if (mstart && mcut) mparts.push('safety ramp ' + mstart + ' to ' + mcut);
+      if (fanControl.reason) mparts.push(fanControl.reason);
+      return mparts.join(' - ');
+    }
+    var parts = [$scope.bsAutoFanIdle() ? 'Auto Fan idle' : ('Actual ' + $scope.bsAutoFanActual() + '%')];
     parts.push('min ' + $scope.bsAutoFanMin() + '%');
     var hottest = bsFanTemp(fanControl.max_temp);
     var target = bsFanTemp(fanControl.target_temp);
@@ -1231,6 +1942,7 @@ angular.module('Scripta.controllers', [])
 
   $scope.bsHeaderHashrate = function(total) {
     total = total || {};
+    if (total.MixedAlgorithms === true) return null;
     var valid = function(value) { return typeof value === 'number' && isFinite(value) && value >= 0; };
     if (total.Accepted1hFullWindow === true && total.Accepted1hMeasuring === false && valid(total.Accepted1h)) {
       return total.Accepted1h;
@@ -1258,7 +1970,10 @@ angular.module('Scripta.controllers', [])
       if (d.status && d.status.devs) $scope.bsStatusReceivedAt = Date.now();
       // Title
       var headerRate = $scope.bsHeaderHashrate($scope.status.dtot);
-      $scope.title=$scope.status.minerDown?'Miner DOWN -':'['+(headerRate === null ? '\u2014' : $filter('mhs')(headerRate)+'h')+'] ['+$scope.status.dtot.devices+' dev]';
+      var headerText = ($scope.status.dtot && $scope.status.dtot.MixedAlgorithms)
+        ? 'Mixed'
+        : (headerRate === null ? '\u2014' : $filter('mhs')(headerRate)+'h');
+      $scope.title=$scope.status.minerDown?'Miner DOWN -':'['+headerText+'] ['+$scope.status.dtot.devices+' dev]';
       // Live Graphs
       $scope.live.push([Date.now(),1000000*$scope.status.dtot.MHS5s]);
       // Stop requesting extra data
@@ -1340,6 +2055,25 @@ angular.module('Scripta.controllers', [])
     $scope.counter=0;
     $scope.status.extra=true;
   });
+
+  var bsSyncHeaderHeight = function() {
+    if (!$window || !$window.document || !$window.document.querySelector) return;
+    var hdr = $window.document.querySelector('.main-header.scripta-trigger');
+    if (!hdr || !hdr.getBoundingClientRect) return;
+    var h = Math.round(hdr.getBoundingClientRect().height);
+    if (h > 0 && $window.document.documentElement && $window.document.documentElement.style) {
+      $window.document.documentElement.style.setProperty('--bs-header-h', Math.max(0, h - 1) + 'px');
+    }
+  };
+  bsSyncHeaderHeight();
+  if (typeof $timeout === 'function') $timeout(bsSyncHeaderHeight, 50);
+  $scope.$on('$routeChangeSuccess', bsSyncHeaderHeight);
+  if ($window && $window.addEventListener) {
+    $window.addEventListener('resize', bsSyncHeaderHeight);
+    $scope.$on('$destroy', function() {
+      if ($window.removeEventListener) $window.removeEventListener('resize', bsSyncHeaderHeight);
+    });
+  }
 })
 
 
@@ -1388,7 +2122,36 @@ angular.module('Scripta.controllers', [])
   $scope.bsAssignmentsOriginal = null;
   $scope.bsAssignmentsDirty = false;
   $scope.bsAssignmentAlgorithmWarning = function() {
-    return bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools);
+    var allowMixed = (typeof $scope.bsMixedAlgorithmsAllowed === 'function' && $scope.bsMixedAlgorithmsAllowed()) ||
+      !!($scope.status && $scope.status.mixedAlgorithmsAllowed) ||
+      !!($scope.savedPools && $scope.savedPools.mixed_algorithms_allowed);
+    var conflict = bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools, null, {allowMixedPrimary: allowMixed});
+    if (conflict) return conflict;
+    if (!allowMixed && $scope.boardCategories && $scope.boardCategories.primary) {
+      var byAlgo = Object.create(null);
+      ['0', '1', '2'].forEach(function(bid) {
+        var slot = $scope.assignments && $scope.assignments[bid];
+        var pri = slot && slot.primary;
+        var algo = '';
+        if (pri) {
+          var pool = $scope.bsPoolById ? $scope.bsPoolById(pri) : null;
+          if (pool) algo = bsSavedPoolAlgorithm(pool, $scope.bsPoolCategoryById ? $scope.bsPoolCategoryById(pri) : null);
+        } else {
+          var catId = $scope.boardCategories.primary[bid];
+          var cat = (catId && $scope.bsCategoryById) ? $scope.bsCategoryById(catId) : null;
+          if (cat) algo = bsSavedCategoryAlgorithm(cat);
+        }
+        if (algo) (byAlgo[algo] || (byAlgo[algo] = [])).push(bid);
+      });
+      var algos = Object.keys(byAlgo);
+      if (algos.length > 1) {
+        return 'All assigned boards must mine the same algorithm. ' + algos.map(function(a) {
+          var boards = byAlgo[a];
+          return (boards.length === 1 ? 'Board ' : 'Boards ') + boards.join(', ') + ': ' + bsPoolAlgorithmLabel(a);
+        }).join('. ') + '.';
+      }
+    }
+    return '';
   };
   var bsPoolChoiceCache = Object.create(null);
   $scope.bsPoolChoices = function(board, lane, pools) {
@@ -1526,6 +2289,27 @@ angular.module('Scripta.controllers', [])
     return null;
   };
 
+  $scope.bsCategoryColor = function(cat, idx) {
+    if (!cat) return '';
+    var cats = ($scope.savedPools && $scope.savedPools.categories) || [];
+    var catIdx = -1;
+    if (cat.id) {
+      for (var i = 0; i < cats.length; i++) {
+        if (cats[i] && cats[i].id === cat.id) { catIdx = i; break; }
+      }
+    }
+    if (catIdx < 0) catIdx = cats.indexOf(cat);
+    if (catIdx < 0 && typeof idx === 'number' && idx >= 0) catIdx = idx;
+    return bsCategoryColor(cat, catIdx >= 0 ? catIdx : 0);
+  };
+
+  $scope.bsCategoryValueStyle = function(catId) {
+    if (!catId) return null;
+    var color = bsCategoryColorInCatalog(catId, $scope.savedPools);
+    var display = color ? bsAccessibleCategoryColor(color) : '';
+    return display ? {color: display} : null;
+  };
+
   $scope.bsPoolEndpointKey = function(pool) {
     var url = pool && pool.url ? String(pool.url) : '';
     if (!url) return '';
@@ -1556,6 +2340,42 @@ angular.module('Scripta.controllers', [])
     var bid = String(boardId);
     if ($scope.assignments && $scope.assignments[bid]) {
       $scope.assignments[bid][lane] = null;
+      if (lane === 'primary') {
+        $scope.assignments[bid].failover = null;
+        if ($scope.boardCategories && $scope.boardCategories.failover) {
+          $scope.boardCategories.failover[bid] = '';
+        }
+      }
+    }
+    var allowMixed = (typeof $scope.bsMixedAlgorithmsAllowed === 'function' && $scope.bsMixedAlgorithmsAllowed()) ||
+      !!($scope.status && $scope.status.mixedAlgorithmsAllowed) ||
+      !!($scope.savedPools && $scope.savedPools.mixed_algorithms_allowed);
+    if (lane === 'primary' && !allowMixed && $scope.boardCategories && $scope.boardCategories.primary) {
+      var selectedCatId = $scope.boardCategories.primary[bid] || '';
+      var selectedCat = (selectedCatId && $scope.bsCategoryById) ? $scope.bsCategoryById(selectedCatId) : null;
+      if (selectedCat) {
+        var nextAlgo = bsSavedCategoryAlgorithm(selectedCat);
+        ['0', '1', '2'].forEach(function(otherBid) {
+          if (otherBid === bid) return;
+          var otherCatId = $scope.boardCategories.primary[otherBid] || '';
+          var otherCat = (otherCatId && $scope.bsCategoryById) ? $scope.bsCategoryById(otherCatId) : null;
+          var otherPri = $scope.assignments && $scope.assignments[otherBid] && $scope.assignments[otherBid].primary;
+          var otherPool = (otherPri && $scope.bsPoolById) ? $scope.bsPoolById(otherPri) : null;
+          var otherAlgo = otherPool
+            ? bsSavedPoolAlgorithm(otherPool, $scope.bsPoolCategoryById ? $scope.bsPoolCategoryById(otherPri) : null)
+            : (otherCat ? bsSavedCategoryAlgorithm(otherCat) : '');
+          if (otherAlgo && otherAlgo !== nextAlgo) {
+            $scope.boardCategories.primary[otherBid] = selectedCatId;
+            if ($scope.assignments && $scope.assignments[otherBid]) {
+              $scope.assignments[otherBid].primary = null;
+              $scope.assignments[otherBid].failover = null;
+            }
+            if ($scope.boardCategories.failover) {
+              $scope.boardCategories.failover[otherBid] = '';
+            }
+          }
+        });
+      }
     }
     $scope.bsAssignmentsDirty = true;
   };
@@ -1781,6 +2601,32 @@ angular.module('Scripta.controllers', [])
     return (seconds / 60).toFixed(1) + ' / ' + target + ' min sampled (partial window)';
   };
 
+  $scope.bsEstimateTitle = function(device) {
+    if (!device) return '';
+    if (device.EstimatedHashrate == null) {
+      return (device.EstimateSource === 'Mixed algorithms') ? 'Mixed algorithms' : '';
+    }
+    var src = (typeof device.EstimateSource === 'string' && device.EstimateSource) ? device.EstimateSource : 'Model';
+    var stage = (typeof device.EstimateStage === 'string' && device.EstimateStage)
+      ? ' (' + (device.EstimateStage === '4w' ? '4w finalized' : device.EstimateStage) + ')'
+      : '';
+    return src + stage;
+  };
+
+  $scope.bsEstimateAriaLabel = function(device) {
+    if (!device || device.EstimatedHashrate == null) {
+      return (device && device.EstimateSource === 'Mixed algorithms')
+        ? 'Estimated hashrate unavailable — Mixed algorithms'
+        : 'Estimated hashrate unavailable';
+    }
+    var rate = Number(device.EstimatedHashrate);
+    var rateText = (isFinite(rate) && rate >= 0)
+      ? (rate >= 1000 ? (rate / 1000).toFixed(2) + ' Gh/s' : rate.toFixed(2) + ' Mh/s')
+      : 'unavailable';
+    var detail = $scope.bsEstimateTitle(device);
+    return 'Estimate ' + rateText + (detail ? ' — ' + detail : '');
+  };
+
   // Live effective-pool name for a board, looked up via the live status.devs
   // EffectivePool number → status.pools[i].URL → saved-pool name. Used in
   // the per-board hashrate card so the displayed pool flips to the failover
@@ -1839,6 +2685,247 @@ angular.module('Scripta.controllers', [])
     return (s && s.reason) || '';
   };
 
+  $scope.bsStatusClockProfiles = [];
+  $scope.bsStatusProfileId = '';
+  $scope.bsStatusProfileApplying = false;
+  $scope.bsStatusProfileRestarting = {active: false, name: '', preSession: '', sawDown: false};
+  var bsStatusRestartTimer = null;
+  var bsStatusDestroyed = false;
+  var bsStatusOwnsRestartUi = false;
+  function bsSyncStatusProfileRestartUi() {
+    if (bsStatusDestroyed || !$scope.bsRestartUi) return;
+    var want = !!($scope.bsStatusProfileApplying || ($scope.bsStatusProfileRestarting && $scope.bsStatusProfileRestarting.active));
+    if (want) {
+      $scope.bsRestartUi.statusProfile = true;
+      bsStatusOwnsRestartUi = true;
+    } else if (bsStatusOwnsRestartUi) {
+      $scope.bsRestartUi.statusProfile = false;
+      bsStatusOwnsRestartUi = false;
+    }
+  }
+  $scope.bsClearStatusProfileRestarting = function() {
+    if (bsStatusRestartTimer && typeof $timeout === 'function' && $timeout.cancel) {
+      $timeout.cancel(bsStatusRestartTimer);
+    }
+    bsStatusRestartTimer = null;
+    if ($scope.bsStatusProfileRestarting) {
+      $scope.bsStatusProfileRestarting.active = false;
+      $scope.bsStatusProfileRestarting.preSession = '';
+      $scope.bsStatusProfileRestarting.sawDown = false;
+    }
+    bsSyncStatusProfileRestartUi();
+  };
+  $scope.bsStatusProfileConfirm = {
+    open: false,
+    profileId: '',
+    name: '',
+    includeAssignments: false,
+    experimental: false,
+    boards: [],
+    temps: '',
+    fan: ''
+  };
+
+  $scope.bsCancelStatusProfileConfirm = function() {
+    if (!$scope.bsStatusProfileConfirm || $scope.bsStatusProfileApplying) return;
+    $scope.bsStatusProfileConfirm.open = false;
+  };
+
+  $scope.bsStatusProfileAlgoTag = function(algo) {
+    var a = String(algo || '').trim().toLowerCase();
+    var map = {blake256r8: 'BLC', blakecoin: 'BLC', decred: 'DCR', blake256r14: 'DCR', sia: 'SIA', lbry: 'LBC', pascal: 'PASC'};
+    return map[a] || (a ? a.toUpperCase() : 'Idle');
+  };
+
+  $scope.bsStatusProfileSwitcherVisible = function() {
+    var fw = $scope.status && $scope.status.firmware;
+    var clocksOk = !!($scope.settings && $scope.settings.userAdjustableClocks) &&
+      (!fw || fw.clocks_supported !== false);
+    return clocksOk &&
+      typeof $scope.bsMixedAlgorithmsAllowed === 'function' &&
+      $scope.bsMixedAlgorithmsAllowed() &&
+      angular.isArray($scope.bsStatusClockProfiles) &&
+      $scope.bsStatusClockProfiles.length > 0;
+  };
+
+  $scope.bsStatusProfileOptionLabel = function(p) {
+    if (!p) return '';
+    var indices = angular.isArray(p.clock_indices) && p.clock_indices.length === 3 ? p.clock_indices : [30, 30, 30];
+    if (p.include_assignments && p.board_assignments) {
+      var parts = [];
+      for (var i = 0; i < 3; i++) {
+        var slot = p.board_assignments[String(i)];
+        if (slot && slot.primary) {
+          parts.push($scope.bsStatusProfileAlgoTag(slot.algo) + ':' + indices[i]);
+        } else {
+          parts.push('Idle');
+        }
+      }
+      return p.name + ' (' + parts.join(' / ') + ')';
+    }
+    var idxText = p.experimental ? ('Idx ' + (p.scope === 'global' ? indices[0] : indices.join('/'))) : 'Idx 30';
+    return p.name + ' (' + idxText + ')';
+  };
+
+  $scope.bsApplyStatusProfile = function() {
+    if (!$scope.bsStatusProfileId || $scope.bsStatusProfileApplying ||
+        ($scope.bsStatusProfileRestarting && $scope.bsStatusProfileRestarting.active)) return;
+    var profile = null;
+    for (var i = 0; i < $scope.bsStatusClockProfiles.length; i++) {
+      if ($scope.bsStatusClockProfiles[i] && $scope.bsStatusClockProfiles[i].id === $scope.bsStatusProfileId) {
+        profile = $scope.bsStatusClockProfiles[i];
+        break;
+      }
+    }
+    if (!profile) return;
+    if (profile.include_assignments && !$scope.bsMixedAlgorithmsAllowed()) {
+      Alertify.log.error('Board pool/algorithm profiles require Custom V2 firmware.');
+      return;
+    }
+    var indices = angular.isArray(profile.clock_indices) && profile.clock_indices.length === 3 ? profile.clock_indices : [30, 30, 30];
+    var missing = [];
+    var boards = [];
+    for (var b = 0; b < 3; b++) {
+      var bid = String(b);
+      if (profile.include_assignments && profile.board_assignments) {
+        var slot = profile.board_assignments[bid];
+        if (slot && slot.primary) {
+          var livePool = $scope.bsPoolById ? $scope.bsPoolById(slot.primary) : null;
+          if ($scope.savedPools && angular.isArray($scope.savedPools.categories) && !livePool) {
+            missing.push('Board ' + b + ' (' + (slot.pool_name || slot.primary) + ')');
+          }
+          var pLabel = (livePool && livePool.name) || slot.pool_name || slot.primary;
+          var aLabel = bsPoolAlgorithmLabel(slot.algo || (livePool && livePool.algo) || '');
+          boards.push({board: b, idle: false, pool: pLabel, algo: aLabel, index: indices[b]});
+        } else {
+          boards.push({board: b, idle: true, pool: '', algo: '', index: indices[b]});
+        }
+      } else {
+        boards.push({board: b, idle: false, pool: '', algo: '', index: indices[b]});
+      }
+    }
+    if (missing.length) {
+      Alertify.log.error('Saved pool missing for ' + missing.join(', ') + '. Re-save profile in Miner -> Clocks & Fan.');
+      return;
+    }
+    var fanSummary = profile.fan_mode === 'manual'
+      ? ('Manual Fan ' + (profile.manual_fan || 70) + '%')
+      : (profile.fan_mode === 'auto'
+          ? ('Auto Fan ' + profile.fan_min + '% @ ' + profile.fan_target + '\u00b0C \u2192 100% @ ' + profile.fan_full + '\u00b0C')
+          : ('Fan curve ' + profile.fan_min + '% @ ' + profile.fan_target + '\u00b0C \u2192 100% @ ' + profile.fan_full + '\u00b0C'));
+
+    $scope.bsStatusProfileConfirm = {
+      open: true,
+      profileId: profile.id,
+      name: profile.name,
+      includeAssignments: !!profile.include_assignments,
+      experimental: !!profile.experimental,
+      boards: boards,
+      temps: profile.recover + ' / ' + profile.cutoff + ' \u00b0C',
+      fan: fanSummary
+    };
+  };
+
+  $scope.bsConfirmStatusProfile = function() {
+    var pending = $scope.bsStatusProfileConfirm;
+    if (!pending || !pending.open || !pending.profileId || $scope.bsStatusProfileApplying) return;
+    var profileId = pending.profileId;
+    var profileName = pending.name;
+    var includeAssignments = !!pending.includeAssignments;
+    var preSession = ($scope.status && $scope.status.minerSession) || '';
+    var preMinerUp = !!($scope.status && $scope.status.minerUp === true);
+    $scope.bsStatusProfileApplying = true;
+    bsSyncStatusProfileRestartUi();
+    $http.post('f_blakestream.php?action=apply_clock_profile', {
+      id: profileId,
+      apply_assignments: includeAssignments
+    }).success(function(d) {
+      var appliedSettings = (d && d.ok)
+        ? ((d.applied_settings && typeof d.applied_settings === 'object') ? d.applied_settings : d.settings)
+        : null;
+      if (appliedSettings && $scope.settings) {
+        var profileSettingKeys = [
+          'userAutoFan', 'userAutoFanMin', 'userAutoFanTarget',
+          'userAutoFanMidTemp', 'userAutoFanMidFan', 'userAutoFanFull'
+        ];
+        for (var pk = 0; pk < profileSettingKeys.length; pk++) {
+          var sKey = profileSettingKeys[pk];
+          if (!Object.prototype.hasOwnProperty.call(appliedSettings, sKey)) continue;
+          $scope.settings[sKey] = appliedSettings[sKey];
+          if (typeof $scope.bsSaveUserSettingsBaselineField === 'function') {
+            $scope.bsSaveUserSettingsBaselineField(sKey);
+          } else if (sKey === 'userAutoFan' && $scope.settingsFeatures) {
+            $scope.settingsFeatures.userAutoFan = !!appliedSettings.userAutoFan;
+          }
+        }
+      }
+      if (bsStatusDestroyed) return;
+      $scope.bsStatusProfileApplying = false;
+      bsSyncStatusProfileRestartUi();
+      $scope.bsCancelStatusProfileConfirm();
+      if (!d || !d.ok) {
+        Alertify.log.error((d && d.error) || 'Failed to apply profile');
+        return;
+      }
+      var serverIdleKnown = (typeof d.all_boards_idle === 'boolean');
+      var appliedAllIdle = serverIdleKnown ? d.all_boards_idle : false;
+      if (d.assignments) {
+        var hasBoardKeys = Object.prototype.hasOwnProperty.call(d.assignments, '0') ||
+          Object.prototype.hasOwnProperty.call(d.assignments, '1') ||
+          Object.prototype.hasOwnProperty.call(d.assignments, '2');
+        $scope.assignments = $scope.bsCoerceAssignments(d.assignments);
+        $scope.bsAssignmentsOriginal = angular.copy($scope.assignments);
+        $scope.bsAssignmentsDirty = false;
+        $scope.bsRebuildBoardCategories();
+        if (!serverIdleKnown && hasBoardKeys) {
+          appliedAllIdle = ['0', '1', '2'].every(function(bid) {
+            var slot = $scope.assignments[bid];
+            return !(slot && slot.primary);
+          });
+        }
+      } else if (!serverIdleKnown && !includeAssignments && $scope.assignments &&
+          (Object.prototype.hasOwnProperty.call($scope.assignments, '0') ||
+           Object.prototype.hasOwnProperty.call($scope.assignments, '1') ||
+           Object.prototype.hasOwnProperty.call($scope.assignments, '2'))) {
+        appliedAllIdle = ['0', '1', '2'].every(function(bid) {
+          var slot = $scope.assignments[bid];
+          return !(slot && slot.primary);
+        });
+      }
+      $scope.bsClearStatusProfileRestarting();
+      if (d.restarted === false) {
+        var pendingMsg = d.message || ('Profile saved: ' + profileName + (d.restart_pending ? ' (miner restart pending)' : ' (miner not restarted)'));
+        if (Alertify.log && typeof Alertify.log.create === 'function') {
+          Alertify.log.create('warning', pendingMsg);
+        } else if (Alertify.log && typeof Alertify.log.log === 'function') {
+          Alertify.log.log(pendingMsg);
+        } else if (Alertify.log && typeof Alertify.log.error === 'function') {
+          Alertify.log.error(pendingMsg);
+        }
+      } else if (appliedAllIdle) {
+        Alertify.log.success('Profile applied: ' + profileName + ' (all boards idle)');
+      } else {
+        $scope.bsStatusProfileRestarting = {active: true, name: profileName, preSession: preSession, sawDown: !preMinerUp};
+        bsSyncStatusProfileRestartUi();
+        if (typeof $timeout === 'function') {
+          bsStatusRestartTimer = $timeout(function() {
+            bsStatusRestartTimer = null;
+            $scope.bsClearStatusProfileRestarting();
+          }, 25000);
+        }
+        if (typeof bsCheckStatusProfileRestartDone === 'function') bsCheckStatusProfileRestartDone();
+        Alertify.log.success('Profile applied: ' + profileName + ' (miner restarting)');
+      }
+      $scope.bsLoadStatusPools();
+    }).error(function(d) {
+      if (bsStatusDestroyed) return;
+      $scope.bsStatusProfileApplying = false;
+      bsSyncStatusProfileRestartUi();
+      $scope.bsCancelStatusProfileConfirm();
+      Alertify.log.error((d && d.error) || 'Failed to apply profile');
+    });
+  };
+
   $scope.bsLoadStatusPools = function() {
     $http.get('f_blakestream.php?action=load_pools').success(function(d) {
       if (d && d.categories) {
@@ -1854,12 +2941,79 @@ angular.module('Scripta.controllers', [])
         $scope.bsRebuildBoardCategories();
       }
     });
+    $http.get('f_blakestream.php?action=load_clock_profiles').success(function(d) {
+      $scope.bsStatusClockProfiles = (d && angular.isArray(d.profiles)) ? d.profiles : [];
+      var found = false;
+      for (var i = 0; i < $scope.bsStatusClockProfiles.length; i++) {
+        if ($scope.bsStatusClockProfiles[i] && $scope.bsStatusClockProfiles[i].id === $scope.bsStatusProfileId) {
+          found = true; break;
+        }
+      }
+      if (!found) {
+        $scope.bsStatusProfileId = '';
+        $scope.bsCancelStatusProfileConfirm();
+      }
+    });
     $scope.bsLoadTempState();
   };
   $scope.bsLoadStatusPools();
 
   // Refresh temp state on each tick (piggybacks on the existing timer)
-  $scope.$on('$destroy', function(){});
+  var bsStatusOnThemeChanged = function() {
+    var phase = $scope.$root && $scope.$root.$$phase;
+    if ($scope.$$phase || phase) $scope.$evalAsync();
+    else $scope.$apply();
+  };
+  var bsStatusOnKeyDown = function(e) {
+    if ((e.key === 'Escape' || e.keyCode === 27) &&
+        !$scope.bsStatusProfileApplying &&
+        $scope.bsStatusProfileConfirm && $scope.bsStatusProfileConfirm.open) {
+      var phase = $scope.$root && $scope.$root.$$phase;
+      if ($scope.$$phase || phase) $scope.bsCancelStatusProfileConfirm();
+      else $scope.$apply(function() { $scope.bsCancelStatusProfileConfirm(); });
+    }
+  };
+  function bsCheckStatusProfileRestartDone() {
+    var r = $scope.bsStatusProfileRestarting;
+    if (!r || !r.active) return;
+    var st = $scope.status || {};
+    if (st.minerUp === false || st.minerDown === true) {
+      r.sawDown = true;
+      return;
+    }
+    var curSession = st.minerSession || '';
+    if (st.minerUp === true) {
+      if (r.preSession && curSession) {
+        if (curSession !== r.preSession) $scope.bsClearStatusProfileRestarting();
+        else r.sawDown = false;
+      } else if (r.sawDown) {
+        $scope.bsClearStatusProfileRestarting();
+      }
+    }
+  }
+  $scope.$watch('status.minerSession', bsCheckStatusProfileRestartDone);
+  $scope.$watch('status.minerUp', bsCheckStatusProfileRestartDone);
+  $scope.$watch('status.minerDown', bsCheckStatusProfileRestartDone);
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('bsThemeChanged', bsStatusOnThemeChanged);
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('keydown', bsStatusOnKeyDown);
+  }
+  $scope.$on('$destroy', function(){
+    bsStatusDestroyed = true;
+    $scope.bsClearStatusProfileRestarting();
+    if (bsStatusOwnsRestartUi && $scope.bsRestartUi) {
+      $scope.bsRestartUi.statusProfile = false;
+    }
+    bsStatusOwnsRestartUi = false;
+    if (typeof window !== 'undefined' && window.removeEventListener) {
+      window.removeEventListener('bsThemeChanged', bsStatusOnThemeChanged);
+    }
+    if (typeof document !== 'undefined' && document.removeEventListener) {
+      document.removeEventListener('keydown', bsStatusOnKeyDown);
+    }
+  });
   var origTick = $scope.tick;
   if (typeof origTick === 'function') {
     $scope.tick = function(once, all) {
@@ -1935,8 +3089,17 @@ angular.module('Scripta.controllers', [])
           if (d.sanitized_failovers) {
             Alertify.log.log('Removed failover using the same stratum endpoint as main pool');
           }
-          if (d.restarted === false) Alertify.log.log(d.message || 'Assignments saved; miner restart pending');
-          else Alertify.log.success('Assignments saved, miner restarting');
+          var autoClockNote = '';
+          if (d.clock_rules_applied && typeof d.clock_rules_applied === 'object') {
+            var acParts = [];
+            ['0', '1', '2'].forEach(function(bid) {
+              var m = d.clock_rules_applied[bid];
+              if (m && m.index) acParts.push('B' + bid + ' Idx ' + m.index);
+            });
+            if (acParts.length) autoClockNote = ' · Auto-clock: ' + acParts.join(', ');
+          }
+          if (d.restarted === false) Alertify.log.log((d.message || 'Assignments saved; miner restart pending') + autoClockNote);
+          else Alertify.log.success('Assignments saved, miner restarting' + autoClockNote);
         } else {
           Alertify.log.error('Save failed: ' + (d.error || 'unknown'));
         }
@@ -2063,18 +3226,37 @@ angular.module('Scripta.controllers', [])
 .controller('CtrlMiner', function($scope,$http,$timeout,$window) {
   $scope.status.extra=true;
   $scope.bsMinerTab = $scope.bsViewTab('miner');
-  $scope.$on('bsViewTabsReset', function() { $scope.bsMinerTab = $scope.bsViewTab('miner'); });
+  $scope.$on('bsViewTabsReset', function() {
+    $scope.bsMinerTab = $scope.bsViewTab('miner');
+    if (typeof $scope.bsSyncClockRestartUi === 'function') $scope.bsSyncClockRestartUi();
+  });
   $scope.bsSelectMinerTab = function(tab) {
     if (['pools', 'clocks', 'sgminer'].indexOf(tab) < 0) return;
     $scope.bsMinerTab = tab;
     $scope.bsRememberViewTab('miner', tab);
+    if (typeof $scope.bsSyncClockRestartUi === 'function') $scope.bsSyncClockRestartUi();
     if (tab === 'clocks') $scope.bsDefaultPartialClockMode();
+    else {
+      if (typeof $scope.bsCancelClockSettingsSave === 'function') $scope.bsCancelClockSettingsSave();
+      if (typeof $scope.bsCancelDeleteClockProfile === 'function') $scope.bsCancelDeleteClockProfile();
+      if (typeof $scope.bsCancelClockProfileApply === 'function') $scope.bsCancelClockProfileApply();
+      if (typeof $scope.bsCancelClockRulesApply === 'function') $scope.bsCancelClockRulesApply();
+    }
+    if (tab !== 'pools') {
+      if (typeof $scope.bsCancelPoolActionConfirm === 'function') $scope.bsCancelPoolActionConfirm();
+      if (typeof $scope.bsCancelDeleteCategory === 'function') $scope.bsCancelDeleteCategory();
+      else $scope.confirmDeleteCategoryId = null;
+    }
+    if (tab !== 'sgminer' && typeof $scope.bsCancelOptionRemove === 'function') {
+      $scope.bsCancelOptionRemove();
+    }
   };
 
   $scope.bsClockControlsEnabled = function() {
     var firmware = $scope.devFirmware && $scope.devFirmware.status;
-    return !!($scope.settings && $scope.settings.userAdjustableClocks &&
-      (!firmware || firmware.custom_active === true));
+    var fwAllows = !firmware || firmware.clocks_supported === true ||
+      (firmware.clocks_supported === undefined && firmware.custom_active === true);
+    return !!($scope.settings && $scope.settings.userAdjustableClocks && fwAllows);
   };
 
   $scope.cgminer = function(command,parameter) {
@@ -2472,11 +3654,23 @@ angular.module('Scripta.controllers', [])
   };
   var bsOnNewCategoryKeydown = function(ev) {
     if (!$scope.newCategoryAlgoOpen && !$scope.confirmDeleteCategoryId &&
-        !$scope.bsCategoryDrag.active && !$scope.bsPoolDrag.active) return;
+        !$scope.bsCategoryDrag.active && !$scope.bsPoolDrag.active &&
+        !($scope.bsPoolActionConfirm && $scope.bsPoolActionConfirm.open) &&
+        !($scope.bsSgminerRemoveConfirm && $scope.bsSgminerRemoveConfirm.option) &&
+        !($scope.bsClockSaveConfirm && $scope.bsClockSaveConfirm.open) &&
+        !($scope.bsClockProfileDeleteConfirm && $scope.bsClockProfileDeleteConfirm.open) &&
+        !($scope.bsClockProfileApplyConfirm && $scope.bsClockProfileApplyConfirm.open) &&
+        !($scope.bsClockRulesApplyConfirm && $scope.bsClockRulesApplyConfirm.open)) return;
     if (ev && (ev.key === 'Escape' || ev.keyCode === 27)) {
       $scope.$apply(function() {
         $scope.newCategoryAlgoOpen = false;
         $scope.confirmDeleteCategoryId = null;
+        if (typeof $scope.bsCancelPoolActionConfirm === 'function') $scope.bsCancelPoolActionConfirm();
+        if (typeof $scope.bsCancelOptionRemove === 'function') $scope.bsCancelOptionRemove();
+        if (typeof $scope.bsCancelClockSettingsSave === 'function') $scope.bsCancelClockSettingsSave();
+        if (typeof $scope.bsCancelDeleteClockProfile === 'function') $scope.bsCancelDeleteClockProfile();
+        if (typeof $scope.bsCancelClockProfileApply === 'function') $scope.bsCancelClockProfileApply();
+        if (typeof $scope.bsCancelClockRulesApply === 'function') $scope.bsCancelClockRulesApply();
         if ($scope.bsCategoryDrag.active || bsCategoryDragHoldTimer) {
           bsCancelCategoryDrag(false);
           $scope.bsSuppressNextCategoryClick = true;
@@ -2488,14 +3682,21 @@ angular.module('Scripta.controllers', [])
       });
     }
   };
+  var bsMinerOnThemeChanged = function() {
+    var phase = $scope.$root && $scope.$root.$$phase;
+    if ($scope.$$phase || phase) $scope.$evalAsync();
+    else $scope.$apply();
+  };
   if ($window && $window.document && $window.document.addEventListener) {
     $window.document.addEventListener('click', bsOnNewCategoryDocClick);
     $window.document.addEventListener('keydown', bsOnNewCategoryKeydown);
+    if ($window.addEventListener) $window.addEventListener('bsThemeChanged', bsMinerOnThemeChanged);
     $scope.$on('$destroy', function() {
       bsCancelCategoryDrag(true);
       bsCancelPoolDrag(true);
       $window.document.removeEventListener('click', bsOnNewCategoryDocClick);
       $window.document.removeEventListener('keydown', bsOnNewCategoryKeydown);
+      if ($window.removeEventListener) $window.removeEventListener('bsThemeChanged', bsMinerOnThemeChanged);
     });
   }
 
@@ -2510,6 +3711,39 @@ angular.module('Scripta.controllers', [])
 
   $scope.bsCategoryAlgoLabel = function(cat) {
     return bsPoolAlgorithmLabel(bsSavedCategoryAlgorithm(cat));
+  };
+
+  $scope.bsCategoryColorPalette = BS_CATEGORY_COLORS;
+
+  $scope.bsCategoryColor = function(cat, idx, catalog) {
+    if (!cat) return '';
+    var src = catalog || $scope.savedPools;
+    var cats = (src && src.categories) || [];
+    var catIdx = -1;
+    if (cat.id) {
+      for (var i = 0; i < cats.length; i++) {
+        if (cats[i] && cats[i].id === cat.id) { catIdx = i; break; }
+      }
+    }
+    if (catIdx < 0) catIdx = cats.indexOf(cat);
+    if (catIdx < 0 && typeof idx === 'number' && idx >= 0) catIdx = idx;
+    return bsCategoryColor(cat, catIdx >= 0 ? catIdx : 0);
+  };
+
+  $scope.bsCategoryNameStyle = function(cat, idx) {
+    if (!cat) return null;
+    var color = ($scope.editingCategory && $scope.editingCategory.id === cat.id &&
+                 $scope.categoryDraft && bsNormalizeCategoryColor($scope.categoryDraft.color))
+      ? bsNormalizeCategoryColor($scope.categoryDraft.color)
+      : $scope.bsCategoryColor(cat, idx);
+    var display = color ? bsAccessibleCategoryColor(color) : '';
+    return display ? {color: display} : null;
+  };
+
+  $scope.bsSelectCategoryDraftColor = function(hex) {
+    if (!$scope.categoryDraft) return;
+    var norm = bsNormalizeCategoryColor(hex);
+    if (norm) $scope.categoryDraft.color = norm;
   };
 
   $scope.bsCategoryOptionLabel = function(cat) {
@@ -2572,6 +3806,7 @@ angular.module('Scripta.controllers', [])
       if (d && angular.isArray(d.categories)) {
         $scope.savedPools = d;
         $scope.bsPoolOrderDirty = {};
+        if ($scope.bsRebuildClockPoolChoices) $scope.bsRebuildClockPoolChoices();
         Alertify.log.create('info', 'Pools config loaded');
         // After categories load, if the Add Pool form is open with no
         // category yet picked, auto-select the only category if there's
@@ -2593,21 +3828,62 @@ angular.module('Scripta.controllers', [])
 
   $scope.bsLoadAssignments = function() {
     $http.get('f_blakestream.php?action=load_assignments').success(function(d) {
-      if (d) $scope.assignments = d;
+      if (d) {
+        $scope.assignments = d;
+        if ($scope.bsSyncClockBoardPoolsFromAssignments) $scope.bsSyncClockBoardPoolsFromAssignments();
+      }
     });
   };
 
-  $scope.bsSavePoolsBlob = function(silent, catalog, onSaved) {
-    return $http.post('f_blakestream.php?action=save_pools', catalog || $scope.savedPools)
+  $scope.bsSavePoolsBlob = function(silent, catalog, onSaved, saveOpts) {
+    var payload;
+    if (saveOpts && saveOpts.deleteCategoryId !== undefined && saveOpts.deleteCategoryId !== null) {
+      payload = {delete_category_id: String(saveOpts.deleteCategoryId)};
+    } else if (saveOpts && saveOpts.deletePoolId !== undefined && saveOpts.deletePoolId !== null) {
+      payload = {delete_pool_id: String(saveOpts.deletePoolId)};
+    } else {
+      payload = catalog || $scope.savedPools;
+    }
+    return $http.post('f_blakestream.php?action=save_pools', payload)
       .success(function(d) {
         if (d && d.ok) {
-          if (d.categories && angular.isArray(d.categories)) {
-            $scope.savedPools = angular.extend({}, catalog || $scope.savedPools, {categories: d.categories});
+          // Compare drafts with the previous assignments and options before
+          // installing the new catalog and the server's saved values.
+          var hasOptions = angular.isArray(d.options);
+          var clockDraftState = hasOptions ? bsCapturePoolSaveClockDraft() : null;
+          var poolDrafts = d.assignments ? $scope.bsClockBoardPoolDrafts() : {};
+          if (angular.isArray(d.categories)) {
+            $scope.savedPools = angular.extend({}, catalog || $scope.savedPools || {}, {categories: d.categories});
           } else if (catalog) {
             $scope.savedPools = catalog;
           }
+          if (d.assignments) {
+            $scope.assignments = typeof $scope.bsCoerceAssignments === 'function'
+              ? $scope.bsCoerceAssignments(d.assignments) : d.assignments;
+            $scope.bsSyncClockBoardPoolsFromAssignments(poolDrafts);
+          }
+          if (hasOptions) {
+            $scope.bsMergeClockOptions(d.options);
+            $scope.bsRefreshClockFromOptions(true);
+            // A refresh resets rule previews to saved assignments. Reapply
+            // surviving dropdown edits before restoring manual overrides.
+            Object.keys($scope.bsClockBoardPoolDrafts()).forEach(function(bid) {
+              $scope.bsClockBoardPoolChanged(Number(bid));
+            });
+            if (clockDraftState) bsRestorePoolSaveClockDraft(clockDraftState);
+          } else {
+            // A catalog-only deletion can still invalidate a draft pool's
+            // rule preview. Recompute just those boards that lost a draft.
+            Object.keys(poolDrafts).forEach(function(bid) {
+              if ($scope.bsClockBoardPools[bid] !== poolDrafts[bid] &&
+                  !$scope.bsClockExplicitReset && !$scope.bsClockEditedBoards[bid]) {
+                $scope.bsClockBoardPoolChanged(Number(bid));
+              }
+            });
+          }
+          if ($scope.bsRebuildClockPoolChoices) $scope.bsRebuildClockPoolChoices();
           $scope.bsPoolOrderDirty = {};
-          if (onSaved) onSaved();
+          if (onSaved) onSaved(d);
         }
         if (!silent) {
           if (d.ok) Alertify.log.success(d.message || 'Pools saved');
@@ -2699,6 +3975,7 @@ angular.module('Scripta.controllers', [])
       id: $scope.bsUuid('cat'),
       name: name,
       algo: algo,
+      color: bsNextRotatingCategoryColor(catalog.categories),
       pools: []
     };
     catalog.categories.push(newCat);
@@ -2735,7 +4012,8 @@ angular.module('Scripta.controllers', [])
     $scope.categoryDraft = {
       id: cat.id,
       name: cat.name,
-      algo: bsSavedCategoryAlgorithm(cat)
+      algo: bsSavedCategoryAlgorithm(cat),
+      color: $scope.bsCategoryColor(cat)
     };
   };
 
@@ -2763,11 +4041,13 @@ angular.module('Scripta.controllers', [])
     if (!$scope.categoryDraft || !angular.isArray(catalog.categories)) return catalog;
     var name = ($scope.categoryDraft.name || '').trim();
     var algo = bsSavedCategoryAlgorithm({algo: $scope.categoryDraft.algo});
+    var color = bsNormalizeCategoryColor($scope.categoryDraft.color);
     for (var i = 0; i < catalog.categories.length; i++) {
       var c = catalog.categories[i];
       if (c.id === $scope.categoryDraft.id) {
         if (name) c.name = name;
         c.algo = algo;
+        if (color) c.color = color;
         var pools = c.pools || [];
         for (var j = 0; j < pools.length; j++) {
           pools[j].algo = algo;
@@ -2780,9 +4060,16 @@ angular.module('Scripta.controllers', [])
 
   $scope.bsCategoryEditAlgorithmWarning = function() {
     if (!$scope.editingCategory || !$scope.categoryDraft) return '';
+    var allowMixed = (typeof $scope.bsMixedAlgorithmsAllowed === 'function' && $scope.bsMixedAlgorithmsAllowed()) ||
+      !!($scope.status && $scope.status.mixedAlgorithmsAllowed) ||
+      !!($scope.savedPools && $scope.savedPools.mixed_algorithms_allowed);
+    var opts = {allowMixedPrimary: allowMixed};
     var candidate = $scope.bsCategoryEditCatalog();
-    var conflict = bsPoolAlgorithmConflict($scope.assignments, candidate);
-    return conflict !== bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools) ? conflict : '';
+    var conflict = bsPoolAlgorithmConflict($scope.assignments, candidate, null, opts);
+    if (!conflict) return '';
+    var candSets = bsPoolAlgorithmConflictSets($scope.assignments, candidate, null, opts);
+    var existSets = bsPoolAlgorithmConflictSets($scope.assignments, $scope.savedPools, null, opts);
+    return bsPoolConflictSetsAreSubset(candSets, existSets) ? '' : conflict;
   };
 
   $scope.bsSaveCategoryDisabled = function() {
@@ -2793,7 +4080,11 @@ angular.module('Scripta.controllers', [])
     var orig = $scope.bsCategoryById($scope.categoryDraft.id);
     if (!orig) return true;
     var nextAlgo = bsSavedCategoryAlgorithm({algo: $scope.categoryDraft.algo});
-    if (name === String(orig.name || '').trim() && nextAlgo === bsSavedCategoryAlgorithm(orig)) return true;
+    var origColor = $scope.bsCategoryColor(orig);
+    var nextColor = bsNormalizeCategoryColor($scope.categoryDraft.color) || origColor;
+    if (name === String(orig.name || '').trim() &&
+        nextAlgo === bsSavedCategoryAlgorithm(orig) &&
+        nextColor === origColor) return true;
     return !!$scope.bsCategoryEditAlgorithmWarning();
   };
 
@@ -2881,13 +4172,13 @@ angular.module('Scripta.controllers', [])
     for (var i = 0; i < pools.length; i++) {
       if (pools[i] && pools[i].id) poolIdSet[pools[i].id] = true;
     }
-    var assignedBoards = $scope.bsCategoryAssignedBoards(cat);
-    var catalog = angular.copy($scope.savedPools || {categories: []});
-    catalog.categories = (catalog.categories || []).filter(function(c) {
-      return c.id !== cat.id;
-    });
+    var deletedIdx = -1;
+    var existingCats = ($scope.savedPools && $scope.savedPools.categories) || [];
+    for (var dIdx = 0; dIdx < existingCats.length; dIdx++) {
+      if (existingCats[dIdx] && existingCats[dIdx].id === cat.id) { deletedIdx = dIdx; break; }
+    }
     $scope.bsPoolSaveInProgress = true;
-    $scope.bsSavePoolsBlob(false, catalog, function() {
+    $scope.bsSavePoolsBlob(false, null, function() {
       $scope.confirmDeleteCategoryId = null;
       for (var pid in poolIdSet) {
         if (poolIdSet[pid]) delete $scope.pendingEdits[pid];
@@ -2902,22 +4193,20 @@ angular.module('Scripta.controllers', [])
       } else if ($scope.poolDraft && $scope.poolDraft.categoryId === cat.id) {
         $scope.poolDraft.categoryId = '';
       }
-      if (assignedBoards.length > 0) {
-        var nextAssignments = angular.copy($scope.assignments || {});
-        for (var b = 0; b < assignedBoards.length; b++) {
-          var boardSlot = nextAssignments[assignedBoards[b]];
-          if (!boardSlot) continue;
-          if (poolIdSet[boardSlot.primary]) {
-            boardSlot.primary = null;
-            boardSlot.failover = null;
-          } else if (poolIdSet[boardSlot.failover]) {
-            boardSlot.failover = null;
+      if (typeof $timeout === 'function' && typeof document !== 'undefined') {
+        $timeout(function() {
+          var toggles = document.querySelectorAll('.bs-pool-category-toggle');
+          var focusTarget = null;
+          if (toggles && toggles.length) {
+            var nextPos = deletedIdx >= 0 ? Math.min(deletedIdx, toggles.length - 1) : 0;
+            focusTarget = toggles[nextPos];
+          } else {
+            focusTarget = document.querySelector('.bs-add-category-input');
           }
-        }
-        $scope.assignments = nextAssignments;
-        $http.post('f_blakestream.php?action=save_assignments', nextAssignments);
+          if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+        }, 80, false);
       }
-    }).then(function() { $scope.bsPoolSaveInProgress = false; },
+    }, {deleteCategoryId: cat.id}).then(function() { $scope.bsPoolSaveInProgress = false; },
             function() { $scope.bsPoolSaveInProgress = false; });
   };
 
@@ -2927,7 +4216,7 @@ angular.module('Scripta.controllers', [])
       Alertify.log.error('Update or cancel pending pool edits before reordering');
       return false;
     }
-    var catalog = angular.copy($scope.savedPools || {categories: []});
+    var catalog = bsStampCategoryColors(angular.copy($scope.savedPools || {categories: []}));
     var cats = catalog.categories;
     if (!angular.isArray(cats) || fromIndex === toIndex ||
         fromIndex < 0 || fromIndex >= cats.length ||
@@ -3084,11 +4373,15 @@ angular.module('Scripta.controllers', [])
 
   $scope.bsPoolEditAlgorithmWarning = function() {
     if (!$scope.editingPool) return '';
+    var allowMixed = (typeof $scope.bsMixedAlgorithmsAllowed === 'function' && $scope.bsMixedAlgorithmsAllowed()) ||
+      !!($scope.status && $scope.status.mixedAlgorithmsAllowed) ||
+      !!($scope.savedPools && $scope.savedPools.mixed_algorithms_allowed);
+    var opts = {allowMixedPrimary: allowMixed};
     var edits = angular.extend(Object.create(null), $scope.pendingEdits);
     if ($scope.bsCurrentDraftDirty()) edits[$scope.poolDraft.id] = $scope.poolDraft;
     else delete edits[$scope.poolDraft.id];
-    var conflict = bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools, edits);
-    return conflict !== bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools) ? conflict : '';
+    var conflict = bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools, edits, opts);
+    return conflict !== bsPoolAlgorithmConflict($scope.assignments, $scope.savedPools, null, opts) ? conflict : '';
   };
 
   $scope.bsSavePoolAsNewDisabled = function() {
@@ -3096,11 +4389,35 @@ angular.module('Scripta.controllers', [])
     return !$scope.bsCurrentDraftDirty();
   };
 
+  $scope.bsPoolActionConfirm = {
+    open: false,
+    kind: '',
+    promptText: '',
+    yesLabel: '',
+    noLabel: '',
+    onConfirm: null
+  };
+
+  $scope.bsCancelPoolActionConfirm = function() {
+    if (!$scope.bsPoolActionConfirm) return;
+    $scope.bsPoolActionConfirm.open = false;
+    $scope.bsPoolActionConfirm.kind = '';
+    $scope.bsPoolActionConfirm.onConfirm = null;
+  };
+
+  $scope.bsConfirmPoolAction = function() {
+    var fn = $scope.bsPoolActionConfirm && $scope.bsPoolActionConfirm.onConfirm;
+    if (!$scope.bsPoolActionConfirm || !$scope.bsPoolActionConfirm.open || typeof fn !== 'function') return;
+    $scope.bsCancelPoolActionConfirm();
+    fn();
+  };
+
   $scope.bsEditPool = function(pool, cat) {
     if ($scope.bsSuppressNextPoolClick) {
       $scope.bsSuppressNextPoolClick = false;
       return;
     }
+    $scope.bsCancelPoolActionConfirm();
     $scope.confirmDeleteCategoryId = null;
     $scope.editingCategory = null;
     $scope.categoryDraft = null;
@@ -3134,12 +4451,16 @@ angular.module('Scripta.controllers', [])
       $scope.poolDraft = $scope.bsFreshPoolDraft();
     };
     if (n > 1) {
-      $scope.bsConfirm(
-        'Discard pending edits to <b>' + n + '</b> pools?',
-        doReset,
-        {title: 'Discard changes', yesLabel: 'Discard', noLabel: 'Keep editing'}
-      );
+      $scope.bsPoolActionConfirm = {
+        open: true,
+        kind: 'discard',
+        promptText: 'Discard pending edits to ' + n + ' pools?',
+        yesLabel: 'Discard',
+        noLabel: 'Keep editing',
+        onConfirm: doReset
+      };
     } else {
+      $scope.bsCancelPoolActionConfirm();
       doReset();
     }
   };
@@ -3148,8 +4469,16 @@ angular.module('Scripta.controllers', [])
   // Mutates savedPools in place. Returns true on success.
   $scope.bsApplyDraftToTree = function(d, catalog) {
     if (!d || !d.name || !d.url || !d.categoryId) return false;
-    var categories = (catalog || $scope.savedPools).categories;
-    var targetCat = categories.find(function(c){return c.id === d.categoryId;});
+    var categories = (catalog || $scope.savedPools || {}).categories;
+    var targetCat = null;
+    if (angular.isArray(categories)) {
+      for (var ci = 0; ci < categories.length; ci++) {
+        if (categories[ci] && categories[ci].id === d.categoryId) {
+          targetCat = categories[ci];
+          break;
+        }
+      }
+    }
     if (!targetCat) return false;
     var newPool = {
       id: d.id || $scope.bsUuid('pool'),
@@ -3207,6 +4536,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsSavePoolDraft = function() {
+    $scope.bsCancelPoolActionConfirm();
     if ($scope.bsPoolSaveInProgress) return;
     var d = $scope.poolDraft;
     if (!d.name || !d.url || !d.categoryId) {
@@ -3260,6 +4590,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsSavePoolAsNew = function() {
+    $scope.bsCancelPoolActionConfirm();
     if (!$scope.editingPool || $scope.bsPoolSaveInProgress) return;
     if (!$scope.bsCurrentDraftDirty()) {
       Alertify.log.error('Change the pool form before saving as new');
@@ -3307,40 +4638,34 @@ angular.module('Scripta.controllers', [])
     }
 
     var doDelete = function() {
-      // Auto-unassign affected boards (clear whichever lane referenced the pool)
-      if (assignedBoards.length > 0) {
-        assignedBoards.forEach(function(b){
-          var slot = $scope.assignments[b];
-          if (!slot) return;
-          if (slot.primary === pid)  slot.primary  = null;
-          if (slot.failover === pid) slot.failover = null;
-        });
-        $http.post('f_blakestream.php?action=save_assignments', $scope.assignments);
-      }
-      // Remove from saved-pools
-      $scope.savedPools.categories.forEach(function(cat) {
-        cat.pools = (cat.pools || []).filter(function(p){return p.id !== pid;});
-      });
-      // Drop any pending edits for the deleted pool so they don't resurrect it
-      delete $scope.pendingEdits[pid];
-      $scope.bsSavePoolsBlob();
-      $scope.editingPool = null;
-      $scope.poolDraft = $scope.bsFreshPoolDraft();
+      if ($scope.bsPoolSaveInProgress) return;
+      $scope.bsPoolSaveInProgress = true;
+      $scope.bsSavePoolsBlob(false, null, function() {
+        delete $scope.pendingEdits[pid];
+        $scope.editingPool = null;
+        $scope.poolDraft = $scope.bsFreshPoolDraft();
+      }, {deletePoolId: pid}).then(function() { $scope.bsPoolSaveInProgress = false; },
+              function() { $scope.bsPoolSaveInProgress = false; });
     };
 
     if (assignedBoards.length > 0) {
-      $scope.bsConfirm(
-        'Pool <b>' + $scope.bsHtmlEscape(pname) + '</b> is currently assigned to board(s) <b>' +
-        assignedBoards.join(', ') + '</b>.<br>Delete it anyway? Those board(s) will become idle.',
-        doDelete,
-        {title: 'Delete pool', yesLabel: 'Delete'}
-      );
+      $scope.bsPoolActionConfirm = {
+        open: true,
+        kind: 'delete',
+        promptText: 'Delete \u201c' + pname + '\u201d? Assigned to board(s) ' + assignedBoards.join(', ') + ' (will become idle).',
+        yesLabel: 'Confirm Delete',
+        noLabel: 'Cancel',
+        onConfirm: doDelete
+      };
     } else {
-      $scope.bsConfirm(
-        'Delete pool <b>' + $scope.bsHtmlEscape(pname) + '</b>?',
-        doDelete,
-        {title: 'Delete pool', yesLabel: 'Delete'}
-      );
+      $scope.bsPoolActionConfirm = {
+        open: true,
+        kind: 'delete',
+        promptText: 'Delete pool \u201c' + pname + '\u201d?',
+        yesLabel: 'Confirm Delete',
+        noLabel: 'Cancel',
+        onConfirm: doDelete
+      };
     }
   };
 
@@ -3371,6 +4696,530 @@ angular.module('Scripta.controllers', [])
   $scope.bsSelectedClockProfileId = '';
   $scope.bsClockProfileName = '';
   $scope.bsClockProfileLimit = 24;
+  $scope.bsClockProfileDraft = {includeAssignments: true};
+  $scope.bsClockBoardPools = {'0': '', '1': '', '2': ''};
+  $scope.bsClockBoardPoolsLoaded = false;
+  $scope.bsClockPoolChoices = [];
+
+  $scope.bsClockMultiAlgoEnabled = function() {
+    return typeof $scope.bsMixedAlgorithmsAllowed === 'function' && !!$scope.bsMixedAlgorithmsAllowed();
+  };
+
+  $scope.bsClockAlgoLabel = function(algo) {
+    var a = String(algo || '').trim().toLowerCase();
+    var map = {
+      blake256r8: 'Blakecoin',
+      blakecoin: 'Blakecoin',
+      decred: 'Decred',
+      blake256r14: 'Decred',
+      sia: 'Sia',
+      lbry: 'LBRY',
+      pascal: 'Pascal'
+    };
+    return map[a] || (a ? a : 'Idle');
+  };
+
+  $scope.bsClockAlgoCanonical = function(algo) {
+    var a = String(algo || '').trim().toLowerCase();
+    var map = {
+      blake256r8: 'blake256r8',
+      blakecoin: 'blake256r8',
+      decred: 'decred',
+      blake256r14: 'decred',
+      sia: 'sia',
+      lbry: 'lbry',
+      pascal: 'pascal'
+    };
+    return map[a] || null;
+  };
+
+  $scope.bsClockAlgoShortTag = function(algo) {
+    var a = String(algo || '').trim().toLowerCase();
+    var map = {
+      blake256r8: 'BLC',
+      blakecoin: 'BLC',
+      decred: 'DCR',
+      blake256r14: 'DCR',
+      sia: 'SIA',
+      lbry: 'LBC',
+      pascal: 'PASC'
+    };
+    return map[a] || (a ? a.toUpperCase() : 'Idle');
+  };
+
+  $scope.bsClockRules = {version: 1, categories: {}, pools: {}};
+  $scope.bsClockRulesBusy = false;
+  $scope.bsClockRuleChoices = [];
+  $scope.bsClockRuleChips = [];
+  $scope.bsClockRuleDraft = {target: '', index: 30};
+  $scope.bsClockBoardBaseDraft = {0: null, 1: null, 2: null};
+  $scope.bsClockBoardManualBase = {0: null, 1: null, 2: null};
+  $scope.bsClockBoardIdleRestored = {0: null, 1: null, 2: null};
+  $scope.bsClockBoardRuleApplied = {0: false, 1: false, 2: false};
+  $scope.bsClockExplicitReset = false;
+  $scope.bsClockEditedBoards = {0: false, 1: false, 2: false};
+
+  $scope.bsClockCategoryColor = function(cat, idx) {
+    if (typeof $scope.bsCategoryColor === 'function') return $scope.bsCategoryColor(cat, idx);
+    if (typeof bsCategoryColor === 'function') return bsCategoryColor(cat, idx);
+    if (cat && typeof cat.color === 'string' && /^#[0-9a-f]{6}$/i.test(cat.color.trim())) {
+      return cat.color.trim().toLowerCase();
+    }
+    return '';
+  };
+
+  $scope.bsClockFindPoolMeta = function(poolId) {
+    if (!poolId || !$scope.savedPools || !angular.isArray($scope.savedPools.categories)) return null;
+    for (var i = 0; i < $scope.savedPools.categories.length; i++) {
+      var cat = $scope.savedPools.categories[i];
+      var catAlgo = (cat && typeof cat.algo === 'string' && cat.algo.trim()) ? cat.algo.trim().toLowerCase() : '';
+      var pools = (cat && angular.isArray(cat.pools)) ? cat.pools : [];
+      for (var j = 0; j < pools.length; j++) {
+        if (pools[j] && pools[j].id === poolId) {
+          var pAlgo = catAlgo || (typeof pools[j].algo === 'string' && pools[j].algo.trim() ? pools[j].algo.trim().toLowerCase() : 'blake256r8');
+          return {
+            id: pools[j].id,
+            name: pools[j].name || pools[j].id,
+            algo: pAlgo,
+            categoryId: (cat && cat.id) || '',
+            categoryName: (cat && cat.name) || '',
+            color: $scope.bsClockCategoryColor(cat, i)
+          };
+        }
+      }
+    }
+    return null;
+  };
+
+  $scope.bsClockFindCategoryMeta = function(catId) {
+    if (!catId || !$scope.savedPools || !angular.isArray($scope.savedPools.categories)) return null;
+    for (var i = 0; i < $scope.savedPools.categories.length; i++) {
+      var cat = $scope.savedPools.categories[i];
+      if (cat && cat.id === catId) {
+        var catAlgo = (typeof cat.algo === 'string' && cat.algo.trim()) ? cat.algo.trim().toLowerCase() : 'blake256r8';
+        return {id: cat.id, name: cat.name || cat.id, algo: catAlgo, color: $scope.bsClockCategoryColor(cat, i)};
+      }
+    }
+    return null;
+  };
+
+  $scope.bsRebuildClockRuleChoices = function() {
+    var choices = [];
+    var cats = ($scope.savedPools && angular.isArray($scope.savedPools.categories)) ? $scope.savedPools.categories : [];
+    for (var i = 0; i < cats.length; i++) {
+      var cat = cats[i];
+      if (!cat || !cat.id) continue;
+      var catAlgo = (typeof cat.algo === 'string' && cat.algo.trim()) ? cat.algo.trim().toLowerCase() : 'blake256r8';
+      choices.push({
+        value: 'cat:' + cat.id,
+        label: (cat.name || cat.id) + ' (' + $scope.bsClockAlgoLabel(catAlgo) + ')',
+        group: 'Categories (all pools in category)',
+        color: $scope.bsClockCategoryColor(cat, i)
+      });
+    }
+    for (var c = 0; c < cats.length; c++) {
+      var ct = cats[c];
+      if (!ct) continue;
+      var ctColor = $scope.bsClockCategoryColor(ct, c);
+      var pools = angular.isArray(ct.pools) ? ct.pools : [];
+      for (var p = 0; p < pools.length; p++) {
+        var pl = pools[p];
+        if (!pl || !pl.id) continue;
+        choices.push({
+          value: 'pool:' + pl.id,
+          label: (pl.name || pl.id) + ' \u2014 ' + (ct.name || 'Pools'),
+          group: 'Specific Pools (overrides category)',
+          color: ctColor
+        });
+      }
+    }
+    $scope.bsClockRuleChoices = choices;
+
+    var chips = [];
+    var r = $scope.bsClockRules || {};
+    var rcats = r.categories || {};
+    var rpools = r.pools || {};
+    Object.keys(rcats).sort().forEach(function(cid) {
+      var idx = Number(rcats[cid]);
+      if (!$scope.bsValidClockIndex(idx)) return;
+      var cMeta = $scope.bsClockFindCategoryMeta(cid);
+      chips.push({
+        key: 'cat:' + cid,
+        scope: 'cat',
+        id: cid,
+        scopeLabel: 'Category',
+        label: cMeta ? cMeta.name : cid,
+        color: cMeta ? cMeta.color : '',
+        index: idx
+      });
+    });
+    Object.keys(rpools).sort().forEach(function(pid) {
+      var idx = Number(rpools[pid]);
+      if (!$scope.bsValidClockIndex(idx)) return;
+      var pMeta = $scope.bsClockFindPoolMeta(pid);
+      chips.push({
+        key: 'pool:' + pid,
+        scope: 'pool',
+        id: pid,
+        scopeLabel: 'Pool',
+        label: pMeta ? pMeta.name : pid,
+        color: pMeta ? pMeta.color : '',
+        index: idx
+      });
+    });
+    $scope.bsClockRuleChips = chips;
+  };
+
+  $scope.bsClockRuleForPool = function(poolId) {
+    if (!poolId || !$scope.bsClockRules) return null;
+    var rpools = $scope.bsClockRules.pools || {};
+    if (Object.prototype.hasOwnProperty.call(rpools, poolId) && $scope.bsValidClockIndex(rpools[poolId])) {
+      var pm = $scope.bsClockFindPoolMeta(poolId);
+      return {scope: 'pool', id: poolId, label: (pm && pm.name) || poolId, color: (pm && pm.color) || '', index: Number(rpools[poolId])};
+    }
+    var meta = $scope.bsClockFindPoolMeta(poolId);
+    var rcats = $scope.bsClockRules.categories || {};
+    if (meta && meta.categoryId && Object.prototype.hasOwnProperty.call(rcats, meta.categoryId) &&
+        $scope.bsValidClockIndex(rcats[meta.categoryId])) {
+      return {scope: 'category', id: meta.categoryId, label: meta.categoryName || meta.categoryId, color: meta.color || '', index: Number(rcats[meta.categoryId])};
+    }
+    return null;
+  };
+
+  $scope.bsClockBoardRuleInfo = function(board) {
+    if (!$scope.bsClockMultiAlgoEnabled()) return null;
+    var bid = String(board);
+    var pid = $scope.bsClockBoardPoolsLoaded
+      ? (($scope.bsClockBoardPools && $scope.bsClockBoardPools[bid]) || '')
+      : (($scope.assignments && $scope.assignments[bid] && $scope.assignments[bid].primary) || '');
+    if (!pid) return null;
+    return $scope.bsClockRuleForPool(pid);
+  };
+
+  $scope.bsClockBoardRuleNote = function(board) {
+    var rule = $scope.bsClockBoardRuleInfo(board);
+    if (!rule) return '';
+    return 'Rule: ' + rule.label + ' (Idx ' + rule.index + ')';
+  };
+
+  $scope.bsClockBoardRuleLabel = function(board) {
+    var rule = $scope.bsClockBoardRuleInfo(board);
+    return rule ? rule.label : '';
+  };
+
+  $scope.bsClockBoardRuleIndex = function(board) {
+    var rule = $scope.bsClockBoardRuleInfo(board);
+    return rule ? rule.index : '';
+  };
+
+  $scope.bsClockBoardRuleColorStyle = function(board) {
+    var rule = $scope.bsClockBoardRuleInfo(board);
+    var display = (rule && rule.color) ? bsAccessibleCategoryColor(rule.color) : '';
+    return display ? {color: display} : null;
+  };
+
+  $scope.bsClockRuleChipColorStyle = function(chip) {
+    var display = (chip && chip.color) ? bsAccessibleCategoryColor(chip.color) : '';
+    return display ? {color: display} : null;
+  };
+
+  $scope.bsSelectClockRuleChip = function(chip) {
+    if (!chip) return;
+    $scope.bsClockRuleDraft = {target: chip.key, index: chip.index};
+  };
+
+  $scope.bsSavedClockOptionsState = function() {
+    var indices = [30, 30, 30];
+    var eidx = $scope.bsOptionIndex('baikal-experimental-clock-index');
+    var pidx = $scope.bsOptionIndex('baikal-board-clock-index');
+    var exp = eidx >= 0 && ($scope.options[eidx].value === true || $scope.options[eidx].value === 'true');
+    if (exp && pidx >= 0) {
+      var parts = String($scope.options[pidx].value).split(':');
+      if (parts.length === 3) {
+        for (var i = 0; i < 3; i++) {
+          if ($scope.bsValidClockIndex(parts[i])) indices[i] = Number(parts[i]);
+        }
+      }
+    }
+    return {indices: indices, experimental: exp};
+  };
+
+  $scope.bsResolveClockRulesPreview = function() {
+    var saved = $scope.bsSavedClockOptionsState();
+    var rules = $scope.bsClockRules || {};
+    var rcats = rules.categories || {};
+    var rpools = rules.pools || {};
+    var hasRules = (Object.keys(rcats).length > 0 || Object.keys(rpools).length > 0);
+    var hasBase = angular.isArray(rules.base_indices) && rules.base_indices.length === 3 &&
+      rules.base_indices.every(function(v) { return $scope.bsValidClockIndex(v); });
+    var baseIndices = hasBase ? rules.base_indices.map(Number) : saved.indices.slice();
+    var baseExp = hasBase ? !!rules.base_experimental : saved.experimental;
+    var nextIndices = baseIndices.slice();
+    var matched = {};
+    var matchedCount = 0;
+    for (var i = 0; i < 3; i++) {
+      var bid = String(i);
+      var slot = ($scope.assignments || {})[bid];
+      var pid = (slot && typeof slot === 'object' && slot.primary) ? slot.primary : (typeof slot === 'string' ? slot : '');
+      if (!pid) continue;
+      var rule = $scope.bsClockRuleForPool(pid);
+      if (rule && $scope.bsValidClockIndex(rule.index)) {
+        nextIndices[i] = Number(rule.index);
+        matched[bid] = rule;
+        matchedCount++;
+      }
+    }
+    var nextExp = baseExp || nextIndices[0] !== 30 || nextIndices[1] !== 30 || nextIndices[2] !== 30;
+    var changed = (hasRules || hasBase) && (
+      nextExp !== saved.experimental ||
+      nextIndices[0] !== saved.indices[0] ||
+      nextIndices[1] !== saved.indices[1] ||
+      nextIndices[2] !== saved.indices[2]
+    );
+    return {
+      hasRules: hasRules,
+      hasBase: hasBase,
+      baseIndices: baseIndices,
+      baseExp: baseExp,
+      curIndices: saved.indices,
+      curExp: saved.experimental,
+      nextIndices: nextIndices,
+      nextExp: nextExp,
+      matched: matched,
+      matchedCount: matchedCount,
+      changed: changed
+    };
+  };
+
+  $scope.bsClockRulesNeedApply = function() {
+    if (!$scope.bsClockMultiAlgoEnabled() || !$scope.bsMinerOptionsReady()) return false;
+    return !!$scope.bsResolveClockRulesPreview().changed;
+  };
+
+  $scope.bsRebuildClockPoolChoices = function() {
+    var out = [];
+    var cats = ($scope.savedPools && angular.isArray($scope.savedPools.categories)) ? $scope.savedPools.categories : [];
+    for (var i = 0; i < cats.length; i++) {
+      var cat = cats[i];
+      if (!cat) continue;
+      var catAlgo = (typeof cat.algo === 'string' && cat.algo.trim()) ? cat.algo.trim().toLowerCase() : 'blake256r8';
+      var catColor = $scope.bsClockCategoryColor(cat, i);
+      var groupLabel = (cat.name || 'Pools') + ' (' + $scope.bsClockAlgoLabel(catAlgo) + ')';
+      var pools = angular.isArray(cat.pools) ? cat.pools : [];
+      for (var j = 0; j < pools.length; j++) {
+        var p = pools[j];
+        if (!p || !p.id) continue;
+        out.push({
+          id: p.id,
+          label: p.name || p.id,
+          group: groupLabel,
+          groupColor: catColor,
+          color: catColor,
+          algo: catAlgo
+        });
+      }
+    }
+    $scope.bsClockPoolChoices = out;
+    $scope.bsRebuildClockRuleChoices();
+  };
+
+  var bsAssignedClockPool = function(bid) {
+    var slot = ($scope.assignments || {})[bid];
+    if (slot && typeof slot === 'object' && slot.primary) return String(slot.primary);
+    return typeof slot === 'string' ? slot : '';
+  };
+
+  $scope.bsClockBoardPoolDrafts = function() {
+    var drafts = {};
+    if (!$scope.bsClockMultiAlgoEnabled() || !$scope.bsClockBoardPoolsLoaded) return drafts;
+    for (var i = 0; i < 3; i++) {
+      var bid = String(i);
+      var draft = String(($scope.bsClockBoardPools && $scope.bsClockBoardPools[bid]) || '');
+      if (draft !== bsAssignedClockPool(bid)) drafts[bid] = draft;
+    }
+    return drafts;
+  };
+
+  $scope.bsSyncClockBoardPoolsFromAssignments = function(drafts) {
+    var next = {'0': '', '1': '', '2': ''};
+    for (var i = 0; i < 3; i++) {
+      var bid = String(i);
+      var draft = drafts && drafts[bid];
+      // An explicit Idle selection is also a valid pending change.
+      next[bid] = draft === '' || (draft && $scope.bsClockFindPoolMeta(draft))
+        ? draft : bsAssignedClockPool(bid);
+    }
+    $scope.bsClockBoardPools = next;
+    $scope.bsClockBoardPoolsLoaded = true;
+    if (typeof $scope.bsCancelClockRulesApply === 'function') $scope.bsCancelClockRulesApply();
+    if (!$scope.bsClockSettingsChanged()) $scope.bsCaptureClockSettingsBaseline();
+  };
+
+  $scope.bsClockBoardBaseIndexFor = function(board) {
+    if ($scope.bsClockBoardManualBase && $scope.bsValidClockIndex($scope.bsClockBoardManualBase[board])) {
+      return Number($scope.bsClockBoardManualBase[board]);
+    }
+    var rules = $scope.bsClockRules || {};
+    if (angular.isArray(rules.base_indices) && rules.base_indices.length === 3 &&
+        $scope.bsValidClockIndex(rules.base_indices[board])) {
+      return Number(rules.base_indices[board]);
+    }
+    if ($scope.bsClockBoardBaseDraft && $scope.bsValidClockIndex($scope.bsClockBoardBaseDraft[board])) {
+      return Number($scope.bsClockBoardBaseDraft[board]);
+    }
+    return 30;
+  };
+
+  $scope.bsClockBoardPoolChanged = function(board) {
+    if (!$scope.bsClockMultiAlgoEnabled()) return;
+    if (typeof $scope.bsCancelClockSettingsSave === 'function') $scope.bsCancelClockSettingsSave();
+    // Picking a pool supersedes any prior Default-button full-reset intent.
+    $scope.bsClockExplicitReset = false;
+    var bid = String(board);
+    var pid = ($scope.bsClockBoardPools && $scope.bsClockBoardPools[bid]) || '';
+    var savedPid = bsAssignedClockPool(bid);
+    var savedRule = savedPid ? $scope.bsClockRuleForPool(savedPid) : null;
+    var curIdx = $scope.bsBoardClockIndex['board' + board];
+    var wasRuled = !!($scope.bsClockBoardRuleApplied && $scope.bsClockBoardRuleApplied[board]) ||
+      !!(savedRule && $scope.bsValidClockIndex(curIdx) && Number(curIdx) === Number(savedRule.index));
+    if (pid) {
+      if ($scope.bsClockBoardIdleRestored) $scope.bsClockBoardIdleRestored[board] = null;
+      var rule = $scope.bsClockRuleForPool(pid);
+      if (rule && $scope.bsValidClockIndex(rule.index)) {
+        if (!wasRuled && $scope.bsValidClockIndex(curIdx)) {
+          $scope.bsClockBoardBaseDraft[board] = Number(curIdx);
+        }
+        if ($scope.bsClockMode === 'global') {
+          var gIdx = $scope.bsValidClockIndex($scope.bsGlobalClockIndex.index) ? Number($scope.bsGlobalClockIndex.index) : 30;
+          [0, 1, 2].forEach(function(b) {
+            if (b !== board && !$scope.bsClockBoardIdle(b)) {
+              $scope.bsBoardClockIndex['board' + b] = gIdx;
+              $scope.bsBoardNominalMHz['board' + b] = $scope.bsNominalFromClockIndex(gIdx);
+            }
+          });
+          if (gIdx !== rule.index) $scope.bsClockMode = 'individual';
+        }
+        $scope.bsBoardClockIndex['board' + board] = rule.index;
+        $scope.bsBoardNominalMHz['board' + board] = $scope.bsNominalFromClockIndex(rule.index);
+        $scope.bsClockBoardRuleApplied[board] = true;
+        $scope.bsClockEditedBoards[board] = false;
+      } else {
+        if (wasRuled) {
+          var baseIdx = $scope.bsClockBoardBaseIndexFor(board);
+          if ($scope.bsClockMode === 'global') {
+            var gIdxUnruled = $scope.bsValidClockIndex($scope.bsGlobalClockIndex.index) ? Number($scope.bsGlobalClockIndex.index) : 30;
+            if (gIdxUnruled !== baseIdx) {
+              [0, 1, 2].forEach(function(b) {
+                if (b !== board && !$scope.bsClockBoardIdle(b)) {
+                  $scope.bsBoardClockIndex['board' + b] = gIdxUnruled;
+                  $scope.bsBoardNominalMHz['board' + b] = $scope.bsNominalFromClockIndex(gIdxUnruled);
+                }
+              });
+              $scope.bsClockMode = 'individual';
+            }
+          }
+          $scope.bsBoardClockIndex['board' + board] = baseIdx;
+          $scope.bsBoardNominalMHz['board' + board] = $scope.bsNominalFromClockIndex(baseIdx);
+          $scope.bsClockEditedBoards[board] = false;
+        } else if (!$scope.bsValidClockIndex(curIdx)) {
+          $scope.bsBoardClockIndex['board' + board] = 30;
+          $scope.bsBoardNominalMHz['board' + board] = 400;
+          $scope.bsClockEditedBoards[board] = false;
+        }
+        $scope.bsClockBoardRuleApplied[board] = false;
+      }
+    } else {
+      // Idling a board discards any unsaved manual clock edit on that board so the
+      // idle preview, confirmation dialog, and server-side save stay aligned.
+      if ($scope.bsClockBoardManualBase) $scope.bsClockBoardManualBase[board] = null;
+      if ($scope.bsClockBoardBaseDraft) $scope.bsClockBoardBaseDraft[board] = null;
+      if ($scope.bsClockEditedBoards) $scope.bsClockEditedBoards[board] = false;
+      var savedRules = $scope.bsClockRules || {};
+      var hasSavedBase = angular.isArray(savedRules.base_indices) && savedRules.base_indices.length === 3 &&
+        $scope.bsValidClockIndex(savedRules.base_indices[board]);
+      var savedBoardIdx = $scope.bsSavedBoardClockIndex(board);
+      var idleBase = hasSavedBase
+        ? Number(savedRules.base_indices[board])
+        : (savedRule && savedBoardIdx === Number(savedRule.index) ? 30 : savedBoardIdx);
+      if ($scope.bsClockBoardIdleRestored) $scope.bsClockBoardIdleRestored[board] = idleBase;
+      if ($scope.bsClockMode === 'global') {
+        var gIdxIdle = $scope.bsValidClockIndex($scope.bsGlobalClockIndex.index) ? Number($scope.bsGlobalClockIndex.index) : 30;
+        if (gIdxIdle !== idleBase) {
+          [0, 1, 2].forEach(function(b) {
+            if (b !== board && !$scope.bsClockBoardIdle(b)) {
+              $scope.bsBoardClockIndex['board' + b] = gIdxIdle;
+              $scope.bsBoardNominalMHz['board' + b] = $scope.bsNominalFromClockIndex(gIdxIdle);
+            }
+          });
+          $scope.bsClockMode = 'individual';
+        }
+      }
+      $scope.bsBoardClockIndex['board' + board] = idleBase;
+      $scope.bsBoardNominalMHz['board' + board] = $scope.bsNominalFromClockIndex(idleBase);
+      $scope.bsClockBoardRuleApplied[board] = false;
+    }
+    $scope.bsUpdateClockOverride();
+    if ($scope.clockForm) $scope.clockForm.$setDirty();
+  };
+
+  $scope.bsClockBoardPoolsDirty = function() {
+    return Object.keys($scope.bsClockBoardPoolDrafts()).length > 0;
+  };
+
+  $scope.bsBuildNextBoardAssignments = function() {
+    var out = {};
+    for (var i = 0; i < 3; i++) {
+      var bid = String(i);
+      var pri = ($scope.bsClockBoardPools && $scope.bsClockBoardPools[bid]) ? String($scope.bsClockBoardPools[bid]) : null;
+      var savedSlot = ($scope.assignments || {})[bid];
+      var savedFo = (savedSlot && typeof savedSlot === 'object' && savedSlot.failover) ? String(savedSlot.failover) : null;
+      var fo = null;
+      if (pri && savedFo && savedFo !== pri) {
+        var priMeta = $scope.bsClockFindPoolMeta(pri);
+        var foMeta = $scope.bsClockFindPoolMeta(savedFo);
+        if (priMeta && foMeta && priMeta.algo === foMeta.algo) {
+          fo = savedFo;
+        }
+      }
+      out[bid] = {primary: pri, failover: fo};
+    }
+    return out;
+  };
+
+  $scope.bsClockBoardAlgoLabel = function(board) {
+    var bid = String(board);
+    var poolId = ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded)
+      ? (($scope.bsClockBoardPools && $scope.bsClockBoardPools[bid]) || '')
+      : (($scope.assignments && $scope.assignments[bid] && $scope.assignments[bid].primary) || '');
+    if (poolId) {
+      var meta = $scope.bsClockFindPoolMeta(poolId);
+      if (meta) return $scope.bsClockAlgoLabel(meta.algo);
+    } else if ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded) {
+      return 'Idle';
+    }
+    var live = $scope.bsLiveClockBoard(board);
+    if (live && live.Algo && live.Algo !== 'None') return $scope.bsClockAlgoLabel(live.Algo);
+    return 'Idle';
+  };
+
+  $scope.bsClockGlobalAlgoSummary = function() {
+    var algos = [];
+    var parts = [];
+    for (var i = 0; i < 3; i++) {
+      var lbl = $scope.bsClockBoardAlgoLabel(i);
+      if (lbl !== 'Idle') {
+        if (algos.indexOf(lbl) < 0) algos.push(lbl);
+        parts.push('B' + i + ' ' + $scope.bsClockAlgoShortTag(lbl === 'Blakecoin' ? 'blake256r8' : lbl));
+      } else {
+        parts.push('B' + i + ' Idle');
+      }
+    }
+    if (!algos.length) return 'All boards idle';
+    if (algos.length === 1 && parts.every(function(p) { return p.indexOf('Idle') < 0; })) {
+      return 'All boards: ' + algos[0];
+    }
+    return 'Active: ' + parts.join(' \u00b7 ');
+  };
 
   $scope.bsOptionIndex = function(key) {
     if (!angular.isArray($scope.options)) return -1;
@@ -3378,6 +5227,39 @@ angular.module('Scripta.controllers', [])
       if ($scope.options[i] && $scope.options[i].key === key) return i;
     }
     return -1;
+  };
+
+  var bsClockOptionKeys = [
+    'baikal-options', 'baikal-clock-mode', 'blakestream-clock-scope',
+    'baikal-board-clocks', 'baikal-experimental-clock-index', 'baikal-board-clock-index'
+  ];
+
+  // CtrlMain owns the array and replaces it on Reload Options. Mutate only
+  // the affected rows so CtrlMiner keeps inheriting it and other edits survive.
+  var bsReplaceOptionKeys = function(keys, rows) {
+    var options = $scope.options;
+    if (!angular.isArray(options)) return;
+    var pending = Object.create(null);
+    rows.forEach(function(row) {
+      if (row && keys.indexOf(row.key) >= 0) pending[row.key] = row;
+    });
+    for (var i = options.length - 1; i >= 0; i--) {
+      var key = options[i] && options[i].key;
+      if (keys.indexOf(key) < 0) continue;
+      if (pending[key]) {
+        options[i] = pending[key];
+        delete pending[key];
+      } else {
+        options.splice(i, 1);
+      }
+    }
+    keys.forEach(function(key) {
+      if (pending[key]) options.push(pending[key]);
+    });
+  };
+
+  $scope.bsMergeClockOptions = function(rows, includeManualFan) {
+    bsReplaceOptionKeys(includeManualFan ? bsClockOptionKeys.concat('baikal-fan') : bsClockOptionKeys, rows);
   };
 
   $scope.bsMinerOptionsReady = function() {
@@ -3404,7 +5286,9 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsSelectClockMode = function(mode) {
+    if ($scope.bsClockSaving) return;
     mode = $scope.bsNormalizeClockMode(mode, false);
+    if (typeof $scope.bsCancelClockSettingsSave === 'function') $scope.bsCancelClockSettingsSave();
     if ($scope.bsClockMode === mode) return;
     $scope.bsClockMode = mode;
     $scope.bsUpdateClockOverride();
@@ -3441,7 +5325,10 @@ angular.module('Scripta.controllers', [])
     var values = [];
     for (var i = 0; i < 3; i++) {
       var raw = $scope.bsClockBoardIdle(i)
-        ? $scope.bsSavedBoardClockIndex(i) : $scope.bsBoardClockIndex['board' + i];
+        ? ($scope.bsClockBoardIdleRestored && $scope.bsValidClockIndex($scope.bsClockBoardIdleRestored[i])
+            ? $scope.bsClockBoardIdleRestored[i]
+            : $scope.bsSavedBoardClockIndex(i))
+        : $scope.bsBoardClockIndex['board' + i];
       if (!$scope.bsValidClockIndex(raw)) return null;
       values.push(Number(raw));
     }
@@ -3471,13 +5358,32 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsLinkedClockChanged = function(board, source) {
+    if ($scope.bsClockSaving) return;
+    if (typeof $scope.bsCancelClockSettingsSave === 'function') $scope.bsCancelClockSettingsSave();
+    $scope.bsClockExplicitReset = false;
     if (board === 'global') {
       if (source === 'mhz') $scope.bsGlobalClockIndex.index = $scope.bsClockIndexFromNominal($scope.bsGlobalClockIndex.mhz);
       else $scope.bsGlobalClockIndex.mhz = $scope.bsNominalFromClockIndex($scope.bsGlobalClockIndex.index);
+      if ($scope.bsValidClockIndex($scope.bsGlobalClockIndex.index)) {
+        var gVal = Number($scope.bsGlobalClockIndex.index);
+        [0, 1, 2].forEach(function(b) {
+          $scope.bsClockBoardBaseDraft[b] = gVal;
+          $scope.bsClockBoardManualBase[b] = gVal;
+          $scope.bsClockBoardRuleApplied[b] = false;
+          $scope.bsClockEditedBoards[b] = true;
+        });
+      }
     } else {
       var key = 'board' + board;
       if (source === 'mhz') $scope.bsBoardClockIndex[key] = $scope.bsClockIndexFromNominal($scope.bsBoardNominalMHz[key]);
       else $scope.bsBoardNominalMHz[key] = $scope.bsNominalFromClockIndex($scope.bsBoardClockIndex[key]);
+      if ($scope.bsValidClockIndex($scope.bsBoardClockIndex[key])) {
+        var bVal = Number($scope.bsBoardClockIndex[key]);
+        $scope.bsClockBoardBaseDraft[board] = bVal;
+        $scope.bsClockBoardManualBase[board] = bVal;
+      }
+      $scope.bsClockBoardRuleApplied[board] = false;
+      $scope.bsClockEditedBoards[board] = true;
     }
     $scope.bsUpdateClockOverride();
     if ($scope.clockForm) $scope.clockForm.$setDirty();
@@ -3489,11 +5395,9 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsEnsureClockScopeOption = function(scope) {
-    $scope.options = ($scope.options || []).filter(function(option) {
-      return option.key !== 'blakestream-clock-scope';
-    });
-    $scope.options.push({key: 'blakestream-clock-scope', value: scope,
-      description: 'Clock control scope (presentation only)'});
+    bsReplaceOptionKeys(['blakestream-clock-scope'], [
+      {key: 'blakestream-clock-scope', value: scope, description: 'Clock control scope (presentation only)'}
+    ]);
   };
 
   $scope.bsLiveClockBoard = function(board) {
@@ -3515,6 +5419,9 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsClockBoardIdle = function(board) {
+    if ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded) {
+      return !($scope.bsClockBoardPools && $scope.bsClockBoardPools[String(board)]);
+    }
     var assigned = ($scope.assignments || {})[String(board)];
     if (assigned && !assigned.primary) return true;
     var live = $scope.bsLiveClockBoard(board);
@@ -3585,11 +5492,171 @@ angular.module('Scripta.controllers', [])
       ? String(Math.round(row.estimated_mhz)) : 'Unavailable';
   };
 
-  $scope.bsClockGHsText = function(board, total) {
-    if (board !== 'global' && $scope.bsClockBoardIdle(board)) return '\u2014';
+  $scope.bsClockBoardAlgoCanonical = function(board) {
+    var bid = String(board);
+    var poolId = ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded)
+      ? (($scope.bsClockBoardPools && $scope.bsClockBoardPools[bid]) || '')
+      : (($scope.assignments && $scope.assignments[bid] && $scope.assignments[bid].primary) || '');
+    if (poolId) {
+      var meta = $scope.bsClockFindPoolMeta(poolId);
+      if (meta && meta.algo) return $scope.bsClockAlgoCanonical(meta.algo);
+    } else if ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded) {
+      return null;
+    }
+    var live = $scope.bsLiveClockBoard(board);
+    if (live && live.Algo && live.Algo !== 'None') return $scope.bsClockAlgoCanonical(live.Algo);
+    return null;
+  };
+
+  $scope.bsClockPersonalEstimate = function(index, board) {
+    if (!$scope.bsValidClockIndex(index)) return null;
+    if (board !== 0 && board !== 1 && board !== 2) return null;
+    if ($scope.bsClockBoardIdle(board)) return null;
+    var algo = $scope.bsClockBoardAlgoCanonical(board);
+    if (!algo) return null;
+    var idxNum = Number(index);
+    var estData = $scope.status && $scope.status.clockEstimates;
+    if (estData && estData.entries && typeof estData.entries === 'object') {
+      var minSec = Number(estData.min_seconds) >= 3600 ? Number(estData.min_seconds) : 3600;
+      var isGood = function(e) {
+        return !!(e && e.qualified === true && Number(e.seconds) >= minSec && Number(e.accepted) >= 50 &&
+          typeof e.ghs === 'number' && isFinite(e.ghs) && e.ghs > 0);
+      };
+      var exact = estData.entries[board + ':' + algo + ':' + idxNum];
+      if (isGood(exact)) {
+        return {
+          board: board, algo: algo, clock_index: idxNum,
+          ghs: exact.ghs, seconds: Number(exact.seconds) || 0, accepted: Number(exact.accepted) || 0,
+          stage: exact.stage || '1h', finalized: !!exact.finalized,
+          qualified: true, sibling: false, source: 'Your history'
+        };
+      }
+      var wSum = 0, secSum = 0, accSum = 0, sibCount = 0;
+      var stageRank = {'1h': 1, '2w': 2, '4w': 3};
+      var blendStage = null;
+      var allFinalized = true;
+      for (var b = 0; b <= 2; b++) {
+        if (b === board) continue;
+        var sib = estData.entries[b + ':' + algo + ':' + idxNum];
+        if (!isGood(sib)) continue;
+        var s = Number(sib.seconds);
+        wSum += sib.ghs * s;
+        secSum += s;
+        accSum += Number(sib.accepted) || 0;
+        var st = (sib.stage && stageRank[sib.stage]) ? sib.stage : '1h';
+        if (blendStage === null || stageRank[st] < stageRank[blendStage]) blendStage = st;
+        if (!sib.finalized) allFinalized = false;
+        sibCount++;
+      }
+      if (secSum > 0 && wSum > 0 && sibCount > 0) {
+        if (!blendStage) blendStage = '1h';
+        if (blendStage === '4w' && !allFinalized) blendStage = '2w';
+        return {
+          board: board, algo: algo, clock_index: idxNum,
+          ghs: Math.round((wSum / secSum) * 100) / 100,
+          seconds: secSum, accepted: accSum,
+          stage: blendStage, finalized: allFinalized,
+          qualified: true, sibling: true, source: 'Sibling history'
+        };
+      }
+    }
+    // Legacy fixed-diff-32 personal history or verified default-index live Model fallback
+    // when no staged estimate exists (matches f_status.php precedence when live board is on
+    // the exact same board, algorithm, and clock index).
+    var live = $scope.bsLiveClockBoard(board);
+    if (live && live.CommandVerified &&
+        (live.EstimateSource === 'Your history' || (!live.ExperimentalClock && live.EstimateSource === 'Model')) &&
+        typeof live.EstimatedHashrate === 'number' && isFinite(live.EstimatedHashrate) && live.EstimatedHashrate > 0) {
+      var liveAlgo = live.Algo && live.Algo !== 'None' ? $scope.bsClockAlgoCanonical(live.Algo) : null;
+      var liveIdx = $scope.bsValidClockIndex(live.SentClockIndex) ? Number(live.SentClockIndex)
+        : (!live.ExperimentalClock && (Number(live.Clock) === 400 || Number(live.RequestedClock) === 400) ? 30 : null);
+      if (liveAlgo === algo && liveIdx === idxNum) {
+        return {
+          board: board, algo: algo, clock_index: idxNum,
+          ghs: Math.round((live.EstimatedHashrate / 1000) * 100) / 100,
+          seconds: Number(live.EstimateSeconds) || 0,
+          stage: live.EstimateStage || null,
+          finalized: false,
+          qualified: true, sibling: false,
+          source: live.EstimateSource
+        };
+      }
+    }
+    return null;
+  };
+
+  $scope.bsClockGHsTitle = function(board) {
+    if (board !== 'global') {
+      if ($scope.bsClockBoardIdle(board)) return 'Idle';
+      var idx = $scope.bsClockDisplayIndex(board);
+      var personal = $scope.bsClockPersonalEstimate(idx, board);
+      if (personal) {
+        var st = personal.stage ? (' (' + (personal.stage === '4w' ? '4w finalized' : personal.stage) + ')') : '';
+        var src = personal.source || (personal.sibling ? 'Sibling history' : 'Your history');
+        return src + st;
+      }
+      var row = $scope.bsClockEstimate(board);
+      return (row && typeof row.ghs === 'number' && isFinite(row.ghs) && row.ghs > 0) ? 'Lab baseline' : 'Unavailable';
+    }
+    var active = $scope.bsClockActiveBoards();
+    if (!active.length) return 'Unavailable';
+    var algos = [], sources = [];
+    for (var i = 0; i < active.length; i++) {
+      var bid = active[i];
+      var a = $scope.bsClockBoardAlgoCanonical(bid);
+      if (a && algos.indexOf(a) < 0) algos.push(a);
+      var src = $scope.bsClockGHsTitle(bid);
+      if (src && sources.indexOf(src) < 0) sources.push(src);
+    }
+    if (algos.length > 1) return 'Mixed algorithms';
+    return sources.length === 1 ? sources[0] : (sources.length > 1 ? 'Mixed sources' : 'Unavailable');
+  };
+
+  $scope.bsClockGHsAriaLabel = function(board) {
+    var text = $scope.bsClockGHsText(board, board === 'global');
+    var detail = $scope.bsClockGHsTitle(board);
+    var prefix = board === 'global' ? 'Global estimated GH/s' : ('Board ' + board + ' estimated GH/s');
+    return prefix + ': ' + text + (detail && detail !== text ? ' (' + detail + ')' : '');
+  };
+
+  $scope.bsClockGHsNumber = function(board) {
+    if ($scope.bsClockBoardIdle(board)) return null;
+    var idx = $scope.bsClockDisplayIndex(board);
+    var personal = $scope.bsClockPersonalEstimate(idx, board);
+    if (personal) return personal.ghs;
     var row = $scope.bsClockEstimate(board);
+    return row && typeof row.ghs === 'number' && isFinite(row.ghs) && row.ghs > 0 ? row.ghs : null;
+  };
+
+  $scope.bsClockGHsText = function(board, total) {
+    if (board !== 'global') {
+      if ($scope.bsClockBoardIdle(board)) return '\u2014';
+      var val = $scope.bsClockGHsNumber(board);
+      return val !== null ? val.toFixed(1) : 'Unavailable';
+    }
+    var active = $scope.bsClockActiveBoards();
+    if (!active.length) return 'Unavailable';
+    var algos = [];
+    var hasPersonal = false;
+    var values = [];
+    for (var i = 0; i < active.length; i++) {
+      var bid = active[i];
+      var a = $scope.bsClockBoardAlgoCanonical(bid);
+      if (a && algos.indexOf(a) < 0) algos.push(a);
+      if ($scope.bsClockPersonalEstimate($scope.bsClockDisplayIndex('global'), bid)) hasPersonal = true;
+      values.push($scope.bsClockGHsNumber(bid));
+    }
+    if (algos.length > 1) return 'Unavailable';
+    if (hasPersonal) {
+      if (values.every(function(v) { return v !== null; })) {
+        var sum = values.reduce(function(acc, v) { return acc + v; }, 0);
+        return (total ? sum : (sum / active.length)).toFixed(1);
+      }
+      return 'Unavailable';
+    }
+    var row = $scope.bsClockEstimate('global');
     return row && typeof row.ghs === 'number' && isFinite(row.ghs) && row.ghs > 0
-      ? (row.ghs * (total ? $scope.bsClockActiveBoards().length : 1)).toFixed(1) : 'Unavailable';
+      ? (row.ghs * (total ? active.length : 1)).toFixed(1) : 'Unavailable';
   };
 
   $scope.bsClockIndexTrialState = function(board) {
@@ -3602,8 +5669,15 @@ angular.module('Scripta.controllers', [])
       ? 'Preliminary board data' : 'Untested on this board';
   };
 
+  $scope.bsClockPersonalEstimateLabel = function(personalEst) {
+    if (!personalEst) return '';
+    if (personalEst.source === 'Model') return 'Model';
+    return personalEst.sibling ? 'sibling history' : 'recorded avg';
+  };
+
   $scope.bsClockPreview = function(indices, experimental) {
     var rows = [];
+    var showPools = $scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded;
     for (var i = 0; i < 3; i++) {
       if ($scope.bsClockBoardIdle(i)) {
         rows.push('Board ' + i + ': Idle');
@@ -3614,24 +5688,201 @@ angular.module('Scripta.controllers', [])
         ? 'Index ' + live.SentClockIndex
         : 'unavailable';
       var nominal = $scope.bsNominalFromClockIndex(indices[i]);
+      var personalEst = $scope.bsClockPersonalEstimate(indices[i], i);
       var estimate = $scope.bsClockBaselineRow(indices[i], i);
-      var estimateText = estimate ? ' ' + estimate.ghs.toFixed(1) + ' GH/s lab estimate' : '';
+      var estimateText = personalEst
+        ? ' ' + personalEst.ghs.toFixed(1) + ' GH/s ' + $scope.bsClockPersonalEstimateLabel(personalEst)
+        : (estimate ? ' ' + estimate.ghs.toFixed(1) + ' GH/s lab estimate' : '');
       var mhzText = nominal !== null ? nominal + ' MHz' :
         (estimate && estimate.estimated_mhz !== null ? Math.round(estimate.estimated_mhz) + ' MHz est.' : 'MHz unmapped');
-      rows.push('Board ' + i + ': ' + previous + ' &rarr; Index <b>' + indices[i] + '</b>' +
+      var poolTag = '';
+      if (showPools) {
+        var pid = $scope.bsClockBoardPools[String(i)];
+        var meta = $scope.bsClockFindPoolMeta(pid);
+        if (meta) {
+          var esc = typeof $scope.bsHtmlEscape === 'function' ? $scope.bsHtmlEscape : function(s) { return String(s); };
+          poolTag = ' [' + esc(meta.name) + ' &middot; ' + esc($scope.bsClockAlgoLabel(meta.algo)) + ']';
+        }
+      }
+      rows.push('Board ' + i + poolTag + ': ' + previous + ' &rarr; Index <b>' + indices[i] + '</b>' +
         estimateText + ' / ' + mhzText);
     }
     return '<p>' + rows.join('<br>') + '</p>';
   };
 
+  $scope.bsClockPreviewRows = function(indices) {
+    var rows = [];
+    var showPools = $scope.bsClockMultiAlgoEnabled() && $scope.bsClockBoardPoolsLoaded;
+    for (var i = 0; i < 3; i++) {
+      if ($scope.bsClockBoardIdle(i)) {
+        rows.push({board: i, idle: true});
+        continue;
+      }
+      var live = $scope.bsLiveClockBoard(i);
+      var previous = live && $scope.bsValidClockIndex(live.SentClockIndex)
+        ? 'Index ' + live.SentClockIndex
+        : 'unavailable';
+      var nominal = $scope.bsNominalFromClockIndex(indices[i]);
+      var personalEst = $scope.bsClockPersonalEstimate(indices[i], i);
+      var estimate = $scope.bsClockBaselineRow(indices[i], i);
+      var estimateText = personalEst
+        ? personalEst.ghs.toFixed(1) + ' GH/s ' + $scope.bsClockPersonalEstimateLabel(personalEst)
+        : (estimate ? estimate.ghs.toFixed(1) + ' GH/s lab estimate' : '');
+      var mhzText = nominal !== null ? nominal + ' MHz' :
+        (estimate && estimate.estimated_mhz !== null ? Math.round(estimate.estimated_mhz) + ' MHz est.' : 'MHz unmapped');
+      var poolLabel = '';
+      if (showPools) {
+        var pid = $scope.bsClockBoardPools[String(i)];
+        var meta = $scope.bsClockFindPoolMeta(pid);
+        if (meta) {
+          poolLabel = meta.name + ' \u00b7 ' + $scope.bsClockAlgoLabel(meta.algo);
+        }
+      }
+      rows.push({
+        board: i,
+        idle: false,
+        poolLabel: poolLabel,
+        previous: previous,
+        index: indices[i],
+        estimateText: estimateText,
+        mhzText: mhzText
+      });
+    }
+    return rows;
+  };
+
+  $scope.bsClockSaving = false;
+  $scope.bsClockRestarting = {active: false, preSession: '', sawDown: false};
+  var bsClockRestartTimer = null;
+  var bsMinerClockDestroyed = false;
+  var bsClockOwnsRestartUi = false;
+
+  $scope.bsSyncClockRestartUi = function() {
+    if (bsMinerClockDestroyed || !$scope.bsRestartUi) return;
+    var onClocksTab = ($scope.bsMinerTab === undefined || $scope.bsMinerTab === 'clocks');
+    var want = onClocksTab &&
+      !!($scope.bsClockSaving || ($scope.bsClockRestarting && $scope.bsClockRestarting.active));
+    if (want) {
+      $scope.bsRestartUi.clock = true;
+      bsClockOwnsRestartUi = true;
+    } else if (bsClockOwnsRestartUi) {
+      $scope.bsRestartUi.clock = false;
+      bsClockOwnsRestartUi = false;
+    }
+  };
+
+  $scope.bsClearClockRestarting = function() {
+    if (bsClockRestartTimer && typeof $timeout !== 'undefined' && $timeout && typeof $timeout.cancel === 'function') {
+      $timeout.cancel(bsClockRestartTimer);
+    }
+    bsClockRestartTimer = null;
+    if ($scope.bsClockRestarting) {
+      $scope.bsClockRestarting.active = false;
+      $scope.bsClockRestarting.preSession = '';
+      $scope.bsClockRestarting.sawDown = false;
+    }
+    $scope.bsSyncClockRestartUi();
+  };
+
+  function bsCheckClockRestartDone() {
+    var r = $scope.bsClockRestarting;
+    if (!r || !r.active) return;
+    var st = $scope.status || {};
+    if (st.minerUp === false || st.minerDown === true) {
+      r.sawDown = true;
+      return;
+    }
+    var curSession = st.minerSession || '';
+    if (st.minerUp === true) {
+      if (r.preSession && curSession) {
+        if (curSession !== r.preSession) $scope.bsClearClockRestarting();
+        else r.sawDown = false;
+      } else if (r.sawDown) {
+        $scope.bsClearClockRestarting();
+      }
+    }
+  }
+
+  function bsStartClockRestarting(preSession, preMinerUp) {
+    $scope.bsClearClockRestarting();
+    if (bsMinerClockDestroyed) return;
+    $scope.bsClockRestarting = {active: true, preSession: preSession || '', sawDown: !preMinerUp};
+    $scope.bsSyncClockRestartUi();
+    if (typeof $timeout === 'function') {
+      bsClockRestartTimer = $timeout(function() {
+        bsClockRestartTimer = null;
+        $scope.bsClearClockRestarting();
+      }, 25000);
+    }
+    bsCheckClockRestartDone();
+  }
+
+  if (typeof $scope.$watch === 'function') {
+    $scope.$watch('status.minerSession', bsCheckClockRestartDone);
+    $scope.$watch('status.minerUp', bsCheckClockRestartDone);
+    $scope.$watch('status.minerDown', bsCheckClockRestartDone);
+  }
+  if (typeof $scope.$on === 'function') {
+    $scope.$on('$destroy', function() {
+      bsMinerClockDestroyed = true;
+      $scope.bsClearClockRestarting();
+      if (bsClockOwnsRestartUi && $scope.bsRestartUi) {
+        $scope.bsRestartUi.clock = false;
+      }
+      bsClockOwnsRestartUi = false;
+    });
+  }
+
+  $scope.bsClockSaveConfirm = {
+    open: false,
+    title: '',
+    experimental: false,
+    mode: 'individual',
+    recover: null,
+    cutoff: null,
+    rows: [],
+    messageHtml: '',
+    apply: null
+  };
+
+  $scope.bsCancelClockSettingsSave = function() {
+    if (!$scope.bsClockSaveConfirm) return;
+    $scope.bsClockSaveConfirm.open = false;
+    $scope.bsClockSaveConfirm.apply = null;
+  };
+
+  $scope.bsConfirmClockSettingsSave = function() {
+    var fn = $scope.bsClockSaveConfirm && $scope.bsClockSaveConfirm.apply;
+    if (!$scope.bsClockSaveConfirm || !$scope.bsClockSaveConfirm.open || typeof fn !== 'function') return;
+    $scope.bsCancelClockSettingsSave();
+    fn();
+  };
+
   $scope.bsDefaultClock = function(mode) {
+    if ($scope.bsClockSaving) return;
+    $scope.bsCancelClockSettingsSave();
     $scope.bsClockMode = $scope.bsNormalizeClockMode(mode, false);
     if ($scope.bsClockMode === 'global') {
+      $scope.bsClockExplicitReset = true;
       $scope.bsGlobalClockIndex = {index: 30, mhz: 400};
+      [0, 1, 2].forEach(function(board) {
+        $scope.bsClockBoardBaseDraft[board] = 30;
+        $scope.bsClockBoardManualBase[board] = 30;
+        $scope.bsClockBoardRuleApplied[board] = false;
+        $scope.bsClockEditedBoards[board] = true;
+      });
     } else {
-      $scope.bsClockActiveBoards().forEach(function(board) {
+      var activeBoards = $scope.bsClockActiveBoards();
+      // Only treat individual Default as a full reset when all 3 boards are active;
+      // otherwise reset only active boards so idle boards preserve their saved bases.
+      $scope.bsClockExplicitReset = (activeBoards.length === 3);
+      activeBoards.forEach(function(board) {
         $scope.bsBoardClockIndex['board' + board] = 30;
         $scope.bsBoardNominalMHz['board' + board] = 400;
+        $scope.bsClockBoardBaseDraft[board] = 30;
+        $scope.bsClockBoardManualBase[board] = 30;
+        $scope.bsClockBoardRuleApplied[board] = false;
+        $scope.bsClockEditedBoards[board] = true;
       });
     }
     $scope.bsClock.mhz = 400;
@@ -3641,15 +5892,10 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsEnsureExperimentalOptions = function(enabled, values) {
-    $scope.options = ($scope.options || []).filter(function(option) {
-      return option.key !== 'baikal-experimental-clock-index' && option.key !== 'baikal-board-clock-index';
-    });
-    if (enabled) {
-      $scope.options.push({key: 'baikal-experimental-clock-index', value: true,
-                          description: 'Explicit experimental clock index control'});
-      $scope.options.push({key: 'baikal-board-clock-index', value: values.join(':'),
-                          description: 'Board 0:1:2 clock indices, not MHz'});
-    }
+    bsReplaceOptionKeys(['baikal-experimental-clock-index', 'baikal-board-clock-index'], enabled ? [
+      {key: 'baikal-experimental-clock-index', value: true, description: 'Explicit experimental clock index control'},
+      {key: 'baikal-board-clock-index', value: values.join(':'), description: 'Board 0:1:2 clock indices, not MHz'}
+    ] : []);
   };
 
   $scope.bsBoardClockArray = function(boardClocks, fallback) {
@@ -3717,11 +5963,46 @@ angular.module('Scripta.controllers', [])
     return $scope.bsNormalizeClockTemps(parsed);
   };
 
-  $scope.bsClockSettingsState = function() {
+  $scope.bsClockSettingsState = function(excludePools) {
     if (!$scope.bsClock || !$scope.bsBoardClocks) return null;
     var text = function(value) {
       return (value === undefined || value === null) ? '' : String(value).trim();
     };
+    var baseOverrideSig = null;
+    if ($scope.bsClockMultiAlgoEnabled()) {
+      var rules = $scope.bsClockRules || {};
+      var hasRules = !!(
+        (rules.categories && Object.keys(rules.categories).length) ||
+        (rules.pools && Object.keys(rules.pools).length)
+      );
+      var hasManualBase = [0, 1, 2].some(function(b) {
+        return $scope.bsClockBoardManualBase && $scope.bsValidClockIndex($scope.bsClockBoardManualBase[b]);
+      });
+      if (hasRules && ($scope.bsClockExplicitReset || hasManualBase)) {
+        var savedBase = (angular.isArray(rules.base_indices) && rules.base_indices.length === 3)
+          ? rules.base_indices.map(Number) : [30, 30, 30];
+        var savedBaseExp = !!rules.base_experimental;
+        var nextBase = $scope.bsClockExplicitReset
+          ? [30, 30, 30]
+          : [0, 1, 2].map(function(b) {
+              var mv = $scope.bsClockBoardManualBase && $scope.bsClockBoardManualBase[b];
+              return $scope.bsValidClockIndex(mv) ? Number(mv) : savedBase[b];
+            });
+        var allManualStock = [0, 1, 2].every(function(b) {
+          var mv = $scope.bsClockBoardManualBase && $scope.bsClockBoardManualBase[b];
+          return $scope.bsValidClockIndex(mv) && Number(mv) === 30;
+        });
+        var nextBaseExp = $scope.bsClockExplicitReset
+          ? false
+          : (nextBase[0] !== 30 || nextBase[1] !== 30 || nextBase[2] !== 30
+              ? true
+              : (savedBaseExp && !allManualStock));
+        if (nextBase[0] !== savedBase[0] || nextBase[1] !== savedBase[1] ||
+            nextBase[2] !== savedBase[2] || nextBaseExp !== savedBaseExp) {
+          baseOverrideSig = [nextBase[0], nextBase[1], nextBase[2], nextBaseExp];
+        }
+      }
+    }
     return angular.toJson([
       $scope.bsNormalizeClockMode($scope.bsClockMode, false),
       text($scope.bsClock.mhz),
@@ -3734,12 +6015,19 @@ angular.module('Scripta.controllers', [])
       $scope.bsExperimentalClockIndex.enabled ? $scope.bsClockIndexValues() : null,
       $scope.bsExperimentalClockIndex.enabled ? ($scope.bsClockMode === 'global'
         ? text($scope.bsGlobalClockIndex.mhz)
-        : [0, 1, 2].map(function(i) { return text($scope.bsBoardNominalMHz['board' + i]); })) : null
+        : [0, 1, 2].map(function(i) { return text($scope.bsBoardNominalMHz['board' + i]); })) : null,
+      (!excludePools && $scope.bsClockBoardPoolsDirty())
+        ? [text($scope.bsClockBoardPools['0']), text($scope.bsClockBoardPools['1']), text($scope.bsClockBoardPools['2'])]
+        : null,
+      baseOverrideSig
     ]);
   };
 
   $scope.bsCaptureClockSettingsBaseline = function() {
-    $scope.bsClockSettingsBaseline = $scope.bsClockSettingsState();
+    // Keep the clock/temp baseline independent of pending board-pool drafts so
+    // an independent options refresh (e.g., Clock Rules apply) never absorbs an
+    // unsaved pool selection as clean.
+    $scope.bsClockSettingsBaseline = $scope.bsClockSettingsState(true);
     if ($scope.clockForm) $scope.clockForm.$setPristine();
   };
 
@@ -3750,16 +6038,71 @@ angular.module('Scripta.controllers', [])
            current !== $scope.bsClockSettingsBaseline;
   };
 
-  $scope.bsRefreshClockFromOptions = function() {
+  var bsSavedClockTemps = function() {
     var idx = $scope.bsOptionIndex('baikal-options');
-    var parsed = idx >= 0 ? $scope.bsParseBaikalOptions($scope.options[idx].value)
-                          : $scope.bsParseBaikalOptions('');
-    var midx = $scope.bsOptionIndex('baikal-clock-mode');
+    return $scope.bsParseBaikalOptions(idx >= 0 ? $scope.options[idx].value : '');
+  };
+
+  var bsSavedClockScope = function() {
+    var scopeIdx = $scope.bsOptionIndex('blakestream-clock-scope');
+    var scope = scopeIdx >= 0 ? $scope.options[scopeIdx].value : '';
+    if (scope === 'global' || scope === 'individual') return scope;
+    var modeIdx = $scope.bsOptionIndex('baikal-clock-mode');
+    return $scope.bsNormalizeClockMode(modeIdx >= 0 ? $scope.options[modeIdx].value : '',
+      $scope.bsOptionIndex('baikal-board-clocks') >= 0);
+  };
+
+  var bsCapturePoolSaveClockDraft = function() {
+    if (!$scope.bsClockSettingsChanged()) return null;
+    var saved = bsSavedClockTemps();
+    return {
+      recoverDirty: String($scope.bsClock.recover) !== String(saved.recover),
+      cutoffDirty: String($scope.bsClock.cutoff) !== String(saved.cutoff),
+      recover: $scope.bsClock.recover,
+      cutoff: $scope.bsClock.cutoff,
+      modeDirty: $scope.bsClockMode !== bsSavedClockScope(),
+      mode: $scope.bsClockMode,
+      globalIdx: $scope.bsGlobalClockIndex.index,
+      boardIdx: angular.copy($scope.bsBoardClockIndex),
+      edited: angular.copy($scope.bsClockEditedBoards),
+      manualBase: angular.copy($scope.bsClockBoardManualBase),
+      reset: $scope.bsClockExplicitReset
+    };
+  };
+
+  var bsRestorePoolSaveClockDraft = function(draft) {
+    if (draft.recoverDirty) $scope.bsClock.recover = draft.recover;
+    if (draft.cutoffDirty) $scope.bsClock.cutoff = draft.cutoff;
+    var anyBoardEdited = [0, 1, 2].some(function(b) { return draft.edited[b]; });
+    // Removing a rule can make the saved indices equal and the server scope
+    // global. Individual edits only affect the next save in individual mode.
+    if (draft.modeDirty || (anyBoardEdited && draft.mode === 'individual')) {
+      $scope.bsClockMode = draft.mode;
+    }
+    if (draft.reset) {
+      $scope.bsClockExplicitReset = true;
+      $scope.bsExperimentalClockIndex.enabled = false;
+      $scope.bsGlobalClockIndex.index = 30;
+      $scope.bsBoardClockIndex = {board0: 30, board1: 30, board2: 30};
+    } else if (anyBoardEdited) {
+      if ($scope.bsClockMode === 'global') $scope.bsGlobalClockIndex.index = draft.globalIdx;
+      [0, 1, 2].forEach(function(b) {
+        if (!draft.edited[b]) return;
+        $scope.bsBoardClockIndex['board' + b] = draft.boardIdx['board' + b];
+        $scope.bsClockEditedBoards[b] = true;
+        $scope.bsClockBoardManualBase[b] = draft.manualBase[b];
+        if (draft.manualBase[b] !== null) $scope.bsClockBoardBaseDraft[b] = draft.manualBase[b];
+        $scope.bsClockBoardRuleApplied[b] = false;
+      });
+      $scope.bsUpdateClockOverride();
+    }
+    $scope.bsRefreshNominalClocks();
+  };
+
+  $scope.bsRefreshClockFromOptions = function(preserveManualFan) {
+    var parsed = bsSavedClockTemps();
     var bidx = $scope.bsOptionIndex('baikal-board-clocks');
-    $scope.bsClockMode = $scope.bsNormalizeClockMode(
-      midx >= 0 ? $scope.options[midx].value : '',
-      bidx >= 0
-    );
+    $scope.bsClockMode = bsSavedClockScope();
     $scope.bsClock = {
       mhz: parsed.clock,
       recover: parsed.recover,
@@ -3778,13 +6121,23 @@ angular.module('Scripta.controllers', [])
       return $scope.bsValidClockIndex(value) ? Number(value) : null;
     });
     $scope.bsBoardClockIndex = {board0: clock_index[0], board1: clock_index[1], board2: clock_index[2]};
-    var sidx = $scope.bsOptionIndex('blakestream-clock-scope');
-    if (sidx >= 0 && ($scope.options[sidx].value === 'global' || $scope.options[sidx].value === 'individual'))
-      $scope.bsClockMode = $scope.options[sidx].value;
+    $scope.bsClockExplicitReset = false;
+    $scope.bsClockEditedBoards = {0: false, 1: false, 2: false};
+    $scope.bsClockBoardManualBase = {0: null, 1: null, 2: null};
+    $scope.bsClockBoardIdleRestored = {0: null, 1: null, 2: null};
+    [0, 1, 2].forEach(function(b) {
+      var pid = bsAssignedClockPool(String(b));
+      var rule = pid ? $scope.bsClockRuleForPool(pid) : null;
+      var rules = $scope.bsClockRules || {};
+      var hasBase = angular.isArray(rules.base_indices) && rules.base_indices.length === 3 &&
+        $scope.bsValidClockIndex(rules.base_indices[b]);
+      $scope.bsClockBoardBaseDraft[b] = hasBase ? Number(rules.base_indices[b]) : clock_index[b];
+      $scope.bsClockBoardRuleApplied[b] = !!(rule && $scope.bsValidClockIndex(clock_index[b]) && Number(clock_index[b]) === Number(rule.index));
+    });
     $scope.bsGlobalClockIndex.index = clock_index.length === 3 && clock_index.every(function(value) { return value === clock_index[0]; }) ? clock_index[0] : 30;
     $scope.bsRefreshNominalClocks();
     var fidx = $scope.bsOptionIndex('baikal-fan');
-    if (fidx >= 0) $scope.bsManualFan = $scope.bsClampManualFan($scope.options[fidx].value);
+    if (!preserveManualFan && fidx >= 0) $scope.bsManualFan = $scope.bsClampManualFan($scope.options[fidx].value);
     $scope.bsCaptureClockSettingsBaseline();
     $scope.bsDefaultPartialClockMode();
   };
@@ -3972,6 +6325,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsApplyPreparedClockSettingsSave = function(prepared, boardPrepared, mode) {
+    if ($scope.bsClockSaving) return;
     if (!$scope.bsMinerOptionsReady()) {
       Alertify.log.error('Miner options are still loading');
       return;
@@ -3982,6 +6336,8 @@ angular.module('Scripta.controllers', [])
       Alertify.log.error('Only default 400 MHz is mapped. Enter Index 8-32 for other settings.');
       return;
     }
+    var preSession = ($scope.status && $scope.status.minerSession) || '';
+    var preMinerUp = !!($scope.status && $scope.status.minerUp === true);
     $scope.bsClock = {
       mhz: prepared.clock,
       recover: prepared.recover,
@@ -3989,18 +6345,127 @@ angular.module('Scripta.controllers', [])
     };
     $scope.bsClockMode = mode;
     $scope.bsBoardClocks = $scope.bsBoardClockObject(boardPrepared.values, 400);
+    var poolsDirty = $scope.bsClockBoardPoolsDirty();
+    var hasClockIntent = !!$scope.bsClockExplicitReset ||
+      [0, 1, 2].some(function(b) {
+        return !!($scope.bsClockEditedBoards && $scope.bsClockEditedBoards[b]) ||
+          ($scope.bsClockBoardManualBase && $scope.bsValidClockIndex($scope.bsClockBoardManualBase[b]));
+      });
+    if ($scope.bsClockMultiAlgoEnabled() && (poolsDirty || hasClockIntent) && typeof $http !== 'undefined' && $http && $http.post) {
+      var saveBody = {
+        experimental: !!$scope.bsExperimentalClockIndex.enabled,
+        explicit_reset: !!$scope.bsClockExplicitReset,
+        edited_boards: [0, 1, 2].map(function(b) {
+          if ($scope.bsClockMode !== 'global' && $scope.bsClockBoardIdle(b)) return false;
+          return !!($scope.bsClockEditedBoards && $scope.bsClockEditedBoards[b]);
+        }),
+        manual_base_indices: [0, 1, 2].map(function(b) {
+          if ($scope.bsClockMode !== 'global' && $scope.bsClockBoardIdle(b)) return null;
+          var v = $scope.bsClockBoardManualBase && $scope.bsClockBoardManualBase[b];
+          return $scope.bsValidClockIndex(v) ? Number(v) : null;
+        }),
+        mode: $scope.bsClockRuntimeMode(),
+        scope: mode,
+        clock_indices: $scope.bsExperimentalClockIndex.enabled ? clock_index : [30, 30, 30],
+        recover: prepared.recover,
+        cutoff: prepared.cutoff
+      };
+      if (poolsDirty) {
+        saveBody.assignments = $scope.bsBuildNextBoardAssignments();
+      }
+      $scope.bsClearClockRestarting();
+      $scope.bsClockSaving = true;
+      $scope.bsSyncClockRestartUi();
+      $http.post('f_blakestream.php?action=save_clock_and_assignments', saveBody).success(function(d) {
+        $scope.bsClockSaving = false;
+        $scope.bsSyncClockRestartUi();
+        if (!d || !d.ok) {
+          if (!bsMinerClockDestroyed) {
+            Alertify.log.error((d && d.error) || 'Failed to save clock and board settings');
+          }
+          return;
+        }
+        if (angular.isArray(d.options)) $scope.bsMergeClockOptions(d.options);
+        if (d.assignments) $scope.assignments = d.assignments;
+        if (d.rules && typeof d.rules === 'object') {
+          $scope.bsClockRules = $scope.bsNormalizeClientClockRules(d.rules);
+          $scope.bsRebuildClockRuleChoices();
+        }
+        $scope.bsSyncClockBoardPoolsFromAssignments();
+        $scope.bsRefreshClockFromOptions(true);
+        if ($scope.clockForm) $scope.clockForm.$setPristine();
+        if (bsMinerClockDestroyed) return;
+        var serverIdleKnown = (typeof d.all_boards_idle === 'boolean');
+        var appliedAllIdle = serverIdleKnown ? d.all_boards_idle : false;
+        if (!serverIdleKnown && $scope.assignments &&
+            (Object.prototype.hasOwnProperty.call($scope.assignments, '0') ||
+             Object.prototype.hasOwnProperty.call($scope.assignments, '1') ||
+             Object.prototype.hasOwnProperty.call($scope.assignments, '2'))) {
+          appliedAllIdle = ['0', '1', '2'].every(function(bid) {
+            var slot = $scope.assignments[bid];
+            return !(slot && slot.primary);
+          });
+        }
+        if (d.restarted === false) {
+          $scope.bsClearClockRestarting();
+          var pendingMsg = d.message || ((poolsDirty ? 'Clock & board settings saved' : 'Clock settings saved') +
+            (d.restart_pending ? ' (miner restart pending)' : ' (miner not restarted)'));
+          if (Alertify.log && typeof Alertify.log.create === 'function') Alertify.log.create('warning', pendingMsg);
+          else if (Alertify.log && typeof Alertify.log.log === 'function') Alertify.log.log(pendingMsg);
+          else if (Alertify.log && typeof Alertify.log.error === 'function') Alertify.log.error(pendingMsg);
+        } else if (appliedAllIdle) {
+          $scope.bsClearClockRestarting();
+          Alertify.log.success(poolsDirty ? 'Clock & board settings saved (all boards idle)' : 'Clock settings saved (all boards idle)');
+        } else {
+          bsStartClockRestarting(preSession, preMinerUp);
+          Alertify.log.success(poolsDirty ? 'Clock & board settings saved (miner restarting)' : 'Clock settings saved (miner restarting)');
+        }
+      }).error(function(d) {
+        $scope.bsClockSaving = false;
+        $scope.bsSyncClockRestartUi();
+        if (bsMinerClockDestroyed) return;
+        Alertify.log.error((d && d.error) || 'Failed to save clock and board settings');
+      });
+      return;
+    }
     $scope.bsEnsureClockModeOption($scope.bsClockRuntimeMode());
     $scope.bsEnsureClockScopeOption(mode);
     $scope.bsEnsureBaikalOption(prepared.value);
     $scope.bsEnsureBoardClockOption(boardPrepared.value);
     $scope.bsEnsureExperimentalOptions($scope.bsExperimentalClockIndex.enabled, clock_index);
-    $scope.sync('options',$scope.options,1);
-    if ($scope.optionForm) $scope.optionForm.$setPristine();
-    if ($scope.clockForm) $scope.clockForm.$setPristine();
+    $scope.bsClearClockRestarting();
+    $scope.bsClockSaving = true;
+    $scope.bsSyncClockRestartUi();
+    var syncReq = $scope.sync('options',$scope.options,1);
+    if (syncReq && typeof syncReq.success === 'function') {
+      syncReq.success(function(d) {
+        $scope.bsClockSaving = false;
+        $scope.bsSyncClockRestartUi();
+        if (d && angular.isArray(d.info) && d.info.some(function(v) { return v && v.type === 'error'; })) return;
+        if (bsMinerClockDestroyed) return;
+        if ($scope.optionForm) $scope.optionForm.$setPristine();
+        if ($scope.clockForm) $scope.clockForm.$setPristine();
+        var optAllIdle = (d && typeof d.all_boards_idle === 'boolean') ? d.all_boards_idle : false;
+        if (!(d && d.restarted === false) && !optAllIdle) {
+          bsStartClockRestarting(preSession, preMinerUp);
+        }
+      });
+      if (typeof syncReq.error === 'function') {
+        syncReq.error(function() {
+          $scope.bsClockSaving = false;
+          $scope.bsSyncClockRestartUi();
+        });
+      }
+    } else {
+      $scope.bsClockSaving = false;
+      $scope.bsSyncClockRestartUi();
+      if ($scope.optionForm) $scope.optionForm.$setPristine();
+      if ($scope.clockForm) $scope.clockForm.$setPristine();
+    }
   };
 
   $scope.bsEnsureClockModeOption = function(value) {
-    if (!angular.isArray($scope.options)) $scope.options = [];
+    if (!angular.isArray($scope.options)) return;
     var idx = $scope.bsOptionIndex('baikal-clock-mode');
     if (idx >= 0) {
       $scope.options[idx].value = value;
@@ -4017,7 +6482,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsEnsureBaikalOption = function(value) {
-    if (!angular.isArray($scope.options)) $scope.options = [];
+    if (!angular.isArray($scope.options)) return;
     var idx = $scope.bsOptionIndex('baikal-options');
     if (idx >= 0) {
       $scope.options[idx].value = value;
@@ -4034,7 +6499,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsEnsureBoardClockOption = function(value) {
-    if (!angular.isArray($scope.options)) $scope.options = [];
+    if (!angular.isArray($scope.options)) return;
     var idx = $scope.bsOptionIndex('baikal-board-clocks');
     if (idx >= 0) {
       $scope.options[idx].value = value;
@@ -4075,6 +6540,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsSaveClockSettings = function() {
+    if ($scope.bsClockSaving || !$scope.bsClockSettingsChanged()) return;
     var prepared = $scope.bsPreparedClockSave();
     var boardPrepared = $scope.bsPrepareBoardClockValues();
     var mode = $scope.bsNormalizeClockMode($scope.bsClockMode, false);
@@ -4096,14 +6562,22 @@ angular.module('Scripta.controllers', [])
       Alertify.log.error('Use the Index fields to adjust clocks. Default uses Index 30.');
       return;
     }
-    $scope.bsConfirm($scope.bsClockPreview(clock_index, experimental) +
+    var messageHtml = $scope.bsClockPreview(clock_index, experimental) +
       (experimental ? '<p>MHz estimates are performance-equivalent, not measured frequency.<br>Instability or hardware damage is possible.</p>' +
         (mode === 'global' ? '<p>All boards receive the same setting through individual commands.</p>' : '') :
         '<p>Default Index 30 is unchanged; the old 400 preset label used this same setting.</p>') +
-      '<p>Temperature limits: ' + prepared.recover + ' / ' + prepared.cutoff + ' C.</p>',
-      saveClockSettings, {title: experimental ? 'Apply Custom Clock' : 'Apply Clock Settings',
-        titleClass: experimental ? 'bs-modal-title-warning' : '',
-        yesLabel: 'Apply settings', noLabel: 'Cancel', lockBackdrop: true});
+      '<p>Temperature limits: ' + prepared.recover + ' / ' + prepared.cutoff + ' C.</p>';
+    $scope.bsClockSaveConfirm = {
+      open: true,
+      title: experimental ? 'Apply Custom Clock' : 'Apply Clock Settings',
+      experimental: experimental,
+      mode: mode,
+      recover: prepared.recover,
+      cutoff: prepared.cutoff,
+      rows: $scope.bsClockPreviewRows(clock_index),
+      messageHtml: messageHtml,
+      apply: saveClockSettings
+    };
   };
 
   $scope.bsStageClockOption = function() {
@@ -4111,11 +6585,7 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsOptionChanged = function(option) {
-    if (option && (option.key === 'baikal-options' ||
-                   option.key === 'baikal-board-clocks' ||
-                   option.key === 'baikal-clock-mode' ||
-                   option.key === 'blakestream-clock-scope' ||
-                   option.key === 'baikal-board-clock-index' || option.key === 'baikal-experimental-clock-index')) {
+    if (option && bsClockOptionKeys.indexOf(option.key) >= 0) {
       $scope.bsRefreshClockFromOptions();
     }
   };
@@ -4147,7 +6617,7 @@ angular.module('Scripta.controllers', [])
     var name = ((profile.name === undefined || profile.name === null) ? '' : String(profile.name)).replace(/\s+/g, ' ').trim();
     if (!name) name = profile.experimental === true ? 'Custom Clock' : 'Normal';
     if (name.length > 48) name = name.substr(0, 48);
-    return {
+    var out = {
       version: 2,
       mapping: profile.mapping || $scope.bsClockMapping,
       experimental: profile.experimental === true,
@@ -4167,6 +6637,34 @@ angular.module('Scripta.controllers', [])
       fan_full: fanCurve.full,
       updated: $scope.bsParseInt(profile.updated, Math.floor(Date.now() / 1000))
     };
+    if (profile.fan_mode === 'auto' || profile.fan_mode === 'manual') {
+      out.fan_mode = profile.fan_mode;
+    }
+    if (profile.manual_fan !== undefined && profile.manual_fan !== null) {
+      out.manual_fan = $scope.bsClampManualFan(profile.manual_fan);
+    }
+    if (typeof profile.include_assignments === 'boolean') {
+      out.include_assignments = profile.include_assignments;
+    }
+    if (profile.board_assignments && typeof profile.board_assignments === 'object') {
+      var cleanBa = {};
+      for (var b = 0; b < 3; b++) {
+        var bid = String(b);
+        var slot = profile.board_assignments[bid];
+        if (slot && typeof slot === 'object' && slot.primary) {
+          cleanBa[bid] = {
+            primary: String(slot.primary),
+            failover: slot.failover ? String(slot.failover) : null,
+            algo: slot.algo ? String(slot.algo).trim().toLowerCase() : null,
+            pool_name: slot.pool_name ? String(slot.pool_name).trim().substr(0, 64) : null
+          };
+        } else {
+          cleanBa[bid] = {primary: null, failover: null, algo: null, pool_name: null};
+        }
+      }
+      out.board_assignments = cleanBa;
+    }
+    return out;
   };
 
   $scope.bsFindClockProfileIndex = function(id) {
@@ -4184,12 +6682,60 @@ angular.module('Scripta.controllers', [])
 
   $scope.bsClockProfileSummary = function(profile) {
     profile = $scope.bsNormalizeClockProfile(profile);
+    var fanText;
+    if (profile.fan_mode === 'manual' && profile.manual_fan) {
+      fanText = 'manual fan ' + profile.manual_fan + '%';
+    } else {
+      fanText = (profile.fan_mode === 'auto' ? 'auto fan ' : 'fan ') +
+        profile.fan_min + '% ' + profile.fan_target + ' C > ' +
+        profile.fan_mid_fan + '% @ ' + profile.fan_mid_temp + ' C > 100% @ ' +
+        profile.fan_full + ' C';
+    }
+    if (profile.include_assignments && profile.board_assignments) {
+      var indices = profile.clock_indices || [30, 30, 30];
+      var boardParts = [];
+      for (var i = 0; i < 3; i++) {
+        var slot = profile.board_assignments[String(i)];
+        if (slot && slot.primary) {
+          boardParts.push('B' + i + ' ' + $scope.bsClockAlgoShortTag(slot.algo) + ':' + indices[i]);
+        } else {
+          boardParts.push('B' + i + ' Idle');
+        }
+      }
+      return profile.name + ' - ' + boardParts.join(' / ') + ', ' +
+             profile.recover + '/' + profile.cutoff + ' C, ' + fanText;
+    }
     return profile.name + ' - ' + (profile.scope === 'global' ? 'all boards' : 'individual') + ', ' +
            (profile.experimental ? 'Index ' + (profile.clock_indices || []).join('/') : 'Normal (Index 30)') + ', ' +
-           profile.recover + '/' + profile.cutoff + ' C, fan ' +
-           profile.fan_min + '% ' + profile.fan_target + ' C > ' +
-           profile.fan_mid_fan + '% @ ' + profile.fan_mid_temp + ' C > 100% @ ' +
-           profile.fan_full + ' C';
+           profile.recover + '/' + profile.cutoff + ' C, ' + fanText;
+  };
+
+  $scope.bsSelectedProfileDetails = function() {
+    var profile = $scope.bsSelectedClockProfile();
+    if (!profile) return '';
+    profile = $scope.bsNormalizeClockProfile(profile);
+    var parts = [];
+    if (profile.include_assignments && profile.board_assignments) {
+      var indices = profile.clock_indices || [30, 30, 30];
+      for (var i = 0; i < 3; i++) {
+        var slot = profile.board_assignments[String(i)];
+        if (slot && slot.primary) {
+          var liveMeta = $scope.bsClockFindPoolMeta(slot.primary);
+          var pName = (liveMeta && liveMeta.name) || slot.pool_name || slot.primary;
+          parts.push('B' + i + ': ' + pName + ' (' + $scope.bsClockAlgoLabel(slot.algo) + ', Idx ' + indices[i] + ')');
+        } else {
+          parts.push('B' + i + ': Idle');
+        }
+      }
+    } else {
+      parts.push('Clocks: ' + (profile.experimental ? 'Index ' + (profile.clock_indices || []).join('/') : 'Normal (Index 30)'));
+    }
+    if (profile.fan_mode === 'manual' && profile.manual_fan) {
+      parts.push('Manual Fan ' + profile.manual_fan + '%');
+    } else if (profile.fan_mode === 'auto') {
+      parts.push('Auto Fan ' + profile.fan_min + '%-' + '100%');
+    }
+    return parts.join(' \u00b7 ');
   };
 
   $scope.bsLoadClockProfiles = function() {
@@ -4219,14 +6765,112 @@ angular.module('Scripta.controllers', [])
     });
   };
 
+  $scope.bsClockProfileDeleteConfirm = {open: false, id: '', name: ''};
+
+  $scope.bsCancelDeleteClockProfile = function() {
+    if (!$scope.bsClockProfileDeleteConfirm) return;
+    $scope.bsClockProfileDeleteConfirm.open = false;
+    $scope.bsClockProfileDeleteConfirm.id = '';
+    $scope.bsClockProfileDeleteConfirm.name = '';
+  };
+
+  $scope.bsConfirmDeleteClockProfile = function() {
+    if (!$scope.bsClockProfileDeleteConfirm || !$scope.bsClockProfileDeleteConfirm.open) return;
+    var id = $scope.bsClockProfileDeleteConfirm.id;
+    $scope.bsCancelDeleteClockProfile();
+    var idx = $scope.bsFindClockProfileIndex(id);
+    if (idx < 0) return;
+    $scope.bsClockProfiles.splice(idx, 1);
+    $scope.bsSelectedClockProfileId = '';
+    $scope.bsClockProfileName = '';
+    $scope.bsPersistClockProfiles('Clock profile deleted');
+  };
+
+  $scope.bsClockProfileApplyConfirm = {
+    open: false,
+    name: '',
+    experimental: false,
+    meta: '',
+    rows: [],
+    messageHtml: '',
+    apply: null
+  };
+
+  $scope.bsCancelClockProfileApply = function() {
+    if (!$scope.bsClockProfileApplyConfirm) return;
+    $scope.bsClockProfileApplyConfirm.open = false;
+    $scope.bsClockProfileApplyConfirm.apply = null;
+  };
+
+  $scope.bsConfirmClockProfileApply = function() {
+    var fn = $scope.bsClockProfileApplyConfirm && $scope.bsClockProfileApplyConfirm.apply;
+    if (!$scope.bsClockProfileApplyConfirm || !$scope.bsClockProfileApplyConfirm.open || typeof fn !== 'function') return;
+    $scope.bsCancelClockProfileApply();
+    fn();
+  };
+
+  $scope.bsClockRulesApplyConfirm = {
+    open: false,
+    title: '',
+    yesLabel: '',
+    isRestoreOnly: false,
+    rows: [],
+    messageHtml: '',
+    apply: null
+  };
+
+  $scope.bsCancelClockRulesApply = function() {
+    if (!$scope.bsClockRulesApplyConfirm) return;
+    $scope.bsClockRulesApplyConfirm.open = false;
+    $scope.bsClockRulesApplyConfirm.apply = null;
+  };
+
+  $scope.bsConfirmClockRulesApply = function() {
+    var fn = $scope.bsClockRulesApplyConfirm && $scope.bsClockRulesApplyConfirm.apply;
+    if (!$scope.bsClockRulesApplyConfirm || !$scope.bsClockRulesApplyConfirm.open || typeof fn !== 'function') return;
+    $scope.bsCancelClockRulesApply();
+    fn();
+  };
+
   $scope.bsClockProfileSelectedChanged = function() {
+    $scope.bsCancelDeleteClockProfile();
+    $scope.bsCancelClockProfileApply();
     var profile = $scope.bsSelectedClockProfile();
     $scope.bsClockProfileName = profile ? profile.name : '';
+    if ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockProfileDraft) {
+      $scope.bsClockProfileDraft.includeAssignments = profile ? !!profile.include_assignments : true;
+    }
   };
 
   $scope.bsNewClockProfile = function() {
+    $scope.bsCancelDeleteClockProfile();
+    $scope.bsCancelClockProfileApply();
     $scope.bsSelectedClockProfileId = '';
     $scope.bsClockProfileName = '';
+    if ($scope.bsClockMultiAlgoEnabled() && $scope.bsClockProfileDraft) {
+      $scope.bsClockProfileDraft.includeAssignments = true;
+    }
+  };
+
+  $scope.bsBuildProfileBoardAssignments = function() {
+    var next = $scope.bsBuildNextBoardAssignments();
+    var out = {};
+    for (var i = 0; i < 3; i++) {
+      var bid = String(i);
+      var slot = next[bid];
+      if (slot && slot.primary) {
+        var meta = $scope.bsClockFindPoolMeta(slot.primary);
+        out[bid] = {
+          primary: slot.primary,
+          failover: slot.failover || null,
+          algo: (meta && meta.algo) || null,
+          pool_name: (meta && meta.name) || slot.primary
+        };
+      } else {
+        out[bid] = {primary: null, failover: null, algo: null, pool_name: null};
+      }
+    }
+    return out;
   };
 
   $scope.bsCurrentClockProfile = function() {
@@ -4238,7 +6882,7 @@ angular.module('Scripta.controllers', [])
       midFan: $scope.settings.userAutoFanMidFan,
       full: $scope.settings.userAutoFanFull
     });
-    return $scope.bsNormalizeClockProfile({
+    var raw = {
       mapping: $scope.bsClockMapping,
       experimental: !!$scope.bsExperimentalClockIndex.enabled,
       clock_indices: $scope.bsClockIndexValues(),
@@ -4255,10 +6899,21 @@ angular.module('Scripta.controllers', [])
       fan_mid_fan: fanCurve.midFan,
       fan_full: fanCurve.full,
       updated: Math.floor(Date.now() / 1000)
-    });
+    };
+    if ($scope.bsClockMultiAlgoEnabled()) {
+      raw.fan_mode = $scope.settings && $scope.settings.userAutoFan ? 'auto' : 'manual';
+      raw.manual_fan = $scope.bsClampManualFan($scope.bsManualFan);
+      raw.include_assignments = !!($scope.bsClockProfileDraft && $scope.bsClockProfileDraft.includeAssignments);
+      if (raw.include_assignments) {
+        raw.board_assignments = $scope.bsBuildProfileBoardAssignments();
+      }
+    }
+    return $scope.bsNormalizeClockProfile(raw);
   };
 
   $scope.bsSaveClockProfile = function() {
+    $scope.bsCancelDeleteClockProfile();
+    $scope.bsCancelClockProfileApply();
     if ($scope.bsExperimentalClockIndex.enabled && !$scope.bsClockIndexValues()) {
       Alertify.log.error('Enter a clock index from 8 to 32 for each board');
       return;
@@ -4283,17 +6938,12 @@ angular.module('Scripta.controllers', [])
   $scope.bsDeleteClockProfile = function() {
     var profile = $scope.bsSelectedClockProfile();
     if (!profile) return;
-    $scope.bsConfirm(
-      'Delete clock profile <b>' + $scope.bsHtmlEscape(profile.name) + '</b>?',
-      function() {
-        var idx = $scope.bsFindClockProfileIndex(profile.id);
-        if (idx >= 0) $scope.bsClockProfiles.splice(idx, 1);
-        $scope.bsSelectedClockProfileId = '';
-        $scope.bsClockProfileName = '';
-        $scope.bsPersistClockProfiles('Clock profile deleted');
-      },
-      {title: 'Delete Clock Profile', yesLabel: 'Delete', noLabel: 'Cancel'}
-    );
+    $scope.bsCancelClockProfileApply();
+    $scope.bsClockProfileDeleteConfirm = {
+      open: true,
+      id: profile.id,
+      name: profile.name
+    };
   };
 
   $scope.bsApplyClockProfile = function() {
@@ -4312,14 +6962,77 @@ angular.module('Scripta.controllers', [])
       Alertify.log.error('This profile has an unsupported mapping or invalid clock indices');
       return;
     }
+    if (profile.include_assignments && !$scope.bsClockMultiAlgoEnabled()) {
+      Alertify.log.error('Board pool/algorithm profiles require Custom V2 firmware.');
+      return;
+    }
     profile = $scope.bsNormalizeClockProfile(profile);
     profile.clock_indices = profile.clock_indices.map(Number);
+    var useAtomicV2 = $scope.bsClockMultiAlgoEnabled() &&
+      (profile.include_assignments || profile.fan_mode !== undefined || profile.manual_fan !== undefined);
+    if (useAtomicV2 && profile.include_assignments && profile.board_assignments &&
+        $scope.savedPools && angular.isArray($scope.savedPools.categories)) {
+      var missing = [];
+      for (var m = 0; m < 3; m++) {
+        var slot = profile.board_assignments[String(m)];
+        if (slot && slot.primary && !$scope.bsClockFindPoolMeta(slot.primary)) {
+          missing.push('Board ' + m + ' (' + (slot.pool_name || slot.primary) + ')');
+        }
+      }
+      if (missing.length) {
+        Alertify.log.error('Saved pool missing for ' + missing.join(', ') + '. Update or re-save this profile.');
+        return;
+      }
+    }
     var prepared = $scope.bsPrepareClockValues(profile.clock, profile.recover, profile.cutoff);
     var profileBoardClocks = $scope.bsBoardClockObject(profile.board_clocks, prepared.clock);
     var profileBoardValues = $scope.bsBoardClockArray(profileBoardClocks, prepared.clock);
     var applyProfile = function() {
       if (!$scope.bsMinerOptionsReady()) {
         Alertify.log.error('Miner options are still loading');
+        return;
+      }
+      if (useAtomicV2 && typeof $http !== 'undefined' && $http && $http.post) {
+        $http.post('f_blakestream.php?action=apply_clock_profile', {
+          id: profile.id,
+          apply_assignments: !!profile.include_assignments
+        }).success(function(d) {
+          if (!d || !d.ok) {
+            Alertify.log.error((d && d.error) || 'Failed to apply profile');
+            return;
+          }
+          var appliesManualFan = profile.manual_fan !== undefined;
+          if (angular.isArray(d.options)) $scope.bsMergeClockOptions(d.options, appliesManualFan);
+          var minerAppliedSettings = (d.applied_settings && typeof d.applied_settings === 'object')
+            ? d.applied_settings : d.settings;
+          if (minerAppliedSettings && $scope.settings) {
+            var minerProfileKeys = [
+              'userAutoFan', 'userAutoFanMin', 'userAutoFanTarget',
+              'userAutoFanMidTemp', 'userAutoFanMidFan', 'userAutoFanFull'
+            ];
+            for (var mk = 0; mk < minerProfileKeys.length; mk++) {
+              var mKey = minerProfileKeys[mk];
+              if (!Object.prototype.hasOwnProperty.call(minerAppliedSettings, mKey)) continue;
+              $scope.settings[mKey] = minerAppliedSettings[mKey];
+              if (typeof $scope.bsSaveUserSettingsBaselineField === 'function') {
+                $scope.bsSaveUserSettingsBaselineField(mKey);
+              } else if (mKey === 'userAutoFan' && $scope.settingsFeatures) {
+                $scope.settingsFeatures.userAutoFan = !!minerAppliedSettings.userAutoFan;
+              }
+            }
+          }
+          if (d.assignments) {
+            $scope.assignments = d.assignments;
+            $scope.bsSyncClockBoardPoolsFromAssignments();
+          }
+          $scope.bsRefreshClockFromOptions(!appliesManualFan);
+          if ($scope.clockForm) $scope.clockForm.$setPristine();
+          if ($scope.fanCurveForm) $scope.fanCurveForm.$setPristine();
+          if (appliesManualFan && $scope.manualFanForm) $scope.manualFanForm.$setPristine();
+          Alertify.log.success('Profile applied: ' + profile.name + ' (miner restarting)');
+        }).error(function(d) {
+          Alertify.log.error((d && d.error) || 'Failed to apply profile');
+        });
         return;
       }
       $scope.bsClock = {
@@ -4350,11 +7063,283 @@ angular.module('Scripta.controllers', [])
       if ($scope.clockForm) $scope.clockForm.$setPristine();
       if ($scope.fanCurveForm) $scope.fanCurveForm.$setPristine();
     };
-    $scope.bsConfirm($scope.bsClockPreview(profile.clock_indices, profile.experimental) +
-      '<p>Apply saved temperature limits and fan curve with this profile?</p>' +
-      (profile.experimental ? '<p>MHz estimates are performance-equivalent, not measured frequency.<br>Instability or hardware damage is possible.</p>' +
-        (profile.scope === 'global' ? '<p>All boards receive the same setting through individual commands.</p>' : '') : ''),
-      applyProfile, {title: 'Apply Clock Profile', yesLabel: 'Apply profile', noLabel: 'Cancel', lockBackdrop: true});
+    var previewHtml;
+    var confirmRows = [];
+    var fanMeta = profile.fan_mode === 'manual'
+      ? ('Manual ' + (profile.manual_fan || 70) + '%')
+      : ('Auto ' + profile.fan_min + '\u2013100% (' + profile.fan_target + '/' + profile.fan_full + '\u00b0C)');
+    var meta = profile.recover + '/' + profile.cutoff + ' \u00b0C \u00b7 ' + fanMeta;
+    if (useAtomicV2 && profile.include_assignments && profile.board_assignments) {
+      var esc = typeof $scope.bsHtmlEscape === 'function' ? $scope.bsHtmlEscape : function(s) { return String(s); };
+      var pRows = [];
+      for (var bi = 0; bi < 3; bi++) {
+        var bSlot = profile.board_assignments[String(bi)];
+        if (bSlot && bSlot.primary) {
+          var bMeta = $scope.bsClockFindPoolMeta(bSlot.primary);
+          var bPoolName = (bMeta && bMeta.name) || bSlot.pool_name || bSlot.primary;
+          var bAlgoName = $scope.bsClockAlgoLabel(bSlot.algo || (bMeta && bMeta.algo) || '');
+          pRows.push('Board ' + bi + ': <b>' + esc(bPoolName) + '</b> (' + esc(bAlgoName) +
+                     ') &middot; Index <b>' + profile.clock_indices[bi] + '</b>');
+          confirmRows.push({
+            board: bi,
+            idle: false,
+            poolLabel: bPoolName + ' \u00b7 ' + bAlgoName,
+            index: profile.clock_indices[bi],
+            estimateText: '',
+            mhzText: ''
+          });
+        } else {
+          pRows.push('Board ' + bi + ': <b>Idle</b>');
+          confirmRows.push({board: bi, idle: true});
+        }
+      }
+      var fanLine = profile.fan_mode === 'manual'
+        ? ('Manual Fan <b>' + (profile.manual_fan || 70) + '%</b>')
+        : ('Auto Fan <b>' + profile.fan_min + '% @ ' + profile.fan_target + 'C &rarr; 100% @ ' + profile.fan_full + 'C</b>');
+      previewHtml = '<p>' + pRows.join('<br>') + '</p>' +
+        '<p>Temps: <b>' + profile.recover + ' / ' + profile.cutoff + ' C</b> &middot; ' + fanLine + '</p>' +
+        '<p>Applies board pools, clocks, temperatures, and fan settings in one miner restart.</p>';
+    } else {
+      for (var pi = 0; pi < 3; pi++) {
+        if ($scope.bsClockBoardIdle && $scope.bsClockBoardIdle(pi)) {
+          confirmRows.push({board: pi, idle: true});
+          continue;
+        }
+        var pNom = $scope.bsNominalFromClockIndex ? $scope.bsNominalFromClockIndex(profile.clock_indices[pi]) : null;
+        var pPers = $scope.bsClockPersonalEstimate ? $scope.bsClockPersonalEstimate(profile.clock_indices[pi], pi) : null;
+        var pBase = $scope.bsClockBaselineRow ? $scope.bsClockBaselineRow(profile.clock_indices[pi], pi) : null;
+        var pEstText = pPers ? (pPers.ghs.toFixed(1) + ' GH/s') : (pBase ? (pBase.ghs.toFixed(1) + ' GH/s est.') : '');
+        var pMhzText = pNom !== null ? (pNom + ' MHz') :
+          (pBase && pBase.estimated_mhz !== null ? (Math.round(pBase.estimated_mhz) + ' MHz est.') : '');
+        confirmRows.push({
+          board: pi,
+          idle: false,
+          poolLabel: '',
+          index: profile.clock_indices[pi],
+          estimateText: pEstText,
+          mhzText: pMhzText
+        });
+      }
+      previewHtml = $scope.bsClockPreview(profile.clock_indices, profile.experimental) +
+        '<p>Apply saved temperature limits' +
+        (profile.fan_mode === 'manual' ? (' and Manual Fan ' + (profile.manual_fan || 70) + '%') : ' and fan curve') +
+        ' with this profile?</p>';
+    }
+    $scope.bsCancelDeleteClockProfile();
+    $scope.bsClockProfileApplyConfirm = {
+      open: true,
+      name: profile.name,
+      experimental: !!profile.experimental,
+      meta: meta,
+      rows: confirmRows,
+      messageHtml: previewHtml,
+      apply: applyProfile
+    };
+  };
+
+  $scope.bsNormalizeClientClockRules = function(raw) {
+    var out = {
+      version: 1,
+      categories: (raw && raw.categories && typeof raw.categories === 'object' && !angular.isArray(raw.categories)) ? raw.categories : {},
+      pools: (raw && raw.pools && typeof raw.pools === 'object' && !angular.isArray(raw.pools)) ? raw.pools : {}
+    };
+    if (raw && angular.isArray(raw.base_indices) && raw.base_indices.length === 3 &&
+        raw.base_indices.every(function(v) { return $scope.bsValidClockIndex(v); })) {
+      out.base_indices = raw.base_indices.map(Number);
+      out.base_experimental = !!raw.base_experimental;
+    }
+    return out;
+  };
+
+  $scope.bsLoadClockRules = function() {
+    if (typeof $http === 'undefined' || !$http || !$http.get) return;
+    $http.get('f_blakestream.php?action=load_clock_rules').success(function(d) {
+      if (d && typeof d === 'object') {
+        $scope.bsClockRules = $scope.bsNormalizeClientClockRules(d);
+        $scope.bsRebuildClockRuleChoices();
+        if (typeof $scope.bsCancelClockRulesApply === 'function') $scope.bsCancelClockRulesApply();
+      }
+    });
+  };
+
+  $scope.bsPersistClockRules = function(nextRules, applyNow, successText, previewGuard) {
+    if ($scope.bsClockRulesBusy || typeof $http === 'undefined' || !$http || !$http.post) return;
+    var payloadRules = {
+      version: 1,
+      categories: (nextRules && nextRules.categories && typeof nextRules.categories === 'object') ? nextRules.categories : {},
+      pools: (nextRules && nextRules.pools && typeof nextRules.pools === 'object') ? nextRules.pools : {}
+    };
+    var body = {
+      rules: payloadRules,
+      apply_now: !!applyNow
+    };
+    if (applyNow && previewGuard) {
+      if (previewGuard.expected_assignments) body.expected_assignments = previewGuard.expected_assignments;
+      if (previewGuard.expected_indices) body.expected_indices = previewGuard.expected_indices;
+    }
+    $scope.bsClockRulesBusy = true;
+    $http.post('f_blakestream.php?action=save_clock_rules', body).success(function(d) {
+      $scope.bsClockRulesBusy = false;
+      if (!d || !d.ok) {
+        Alertify.log.error((d && d.error) || 'Failed to save clock rules');
+        if (d && d.conflict) {
+          if (typeof $scope.bsLoadClockRules === 'function') $scope.bsLoadClockRules();
+          if (typeof $scope.bsLoadAssignments === 'function') $scope.bsLoadAssignments();
+        }
+        return;
+      }
+      if (d.rules && typeof d.rules === 'object') {
+        $scope.bsClockRules = $scope.bsNormalizeClientClockRules(d.rules);
+      } else {
+        $scope.bsClockRules = $scope.bsNormalizeClientClockRules(nextRules);
+      }
+      $scope.bsRebuildClockRuleChoices();
+      if (typeof $scope.bsCancelClockRulesApply === 'function') $scope.bsCancelClockRulesApply();
+      if (angular.isArray(d.options)) {
+        $scope.bsMergeClockOptions(d.options);
+        $scope.bsRefreshClockFromOptions(true);
+      }
+      if (successText) Alertify.log.success(successText);
+    }).error(function(d) {
+      $scope.bsClockRulesBusy = false;
+      Alertify.log.error((d && d.error) || 'Failed to save clock rules');
+      if (d && d.conflict) {
+        if (typeof $scope.bsLoadClockRules === 'function') $scope.bsLoadClockRules();
+        if (typeof $scope.bsLoadAssignments === 'function') $scope.bsLoadAssignments();
+      }
+    });
+  };
+
+  $scope.bsSaveClockRule = function() {
+    $scope.bsCancelClockRulesApply();
+    if (!$scope.bsClockMultiAlgoEnabled()) {
+      Alertify.log.error('Category/pool clock rules require Custom V2 firmware.');
+      return;
+    }
+    var target = $scope.bsClockRuleDraft && String($scope.bsClockRuleDraft.target || '');
+    var idx = $scope.bsClockRuleDraft ? $scope.bsClockRuleDraft.index : null;
+    if (!target || (target.indexOf('cat:') !== 0 && target.indexOf('pool:') !== 0)) {
+      Alertify.log.error('Choose a category or specific pool first');
+      return;
+    }
+    if (!$scope.bsValidClockIndex(idx)) {
+      Alertify.log.error('Enter a clock index from 8 to 32');
+      return;
+    }
+    var numIdx = Number(idx);
+    var next = {
+      version: 1,
+      categories: angular.extend({}, ($scope.bsClockRules && $scope.bsClockRules.categories) || {}),
+      pools: angular.extend({}, ($scope.bsClockRules && $scope.bsClockRules.pools) || {})
+    };
+    var colon = target.indexOf(':');
+    var scope = target.slice(0, colon);
+    var id = target.slice(colon + 1);
+    if (scope === 'cat') next.categories[id] = numIdx;
+    else next.pools[id] = numIdx;
+    $scope.bsPersistClockRules(next, false, 'Clock rule saved (Index ' + numIdx + ')');
+  };
+
+  $scope.bsRemoveClockRule = function(chip) {
+    $scope.bsCancelClockRulesApply();
+    if (!chip || !$scope.bsClockMultiAlgoEnabled()) return;
+    var next = {
+      version: 1,
+      categories: angular.extend({}, ($scope.bsClockRules && $scope.bsClockRules.categories) || {}),
+      pools: angular.extend({}, ($scope.bsClockRules && $scope.bsClockRules.pools) || {})
+    };
+    if (chip.scope === 'cat') delete next.categories[chip.id];
+    else delete next.pools[chip.id];
+    var emptyAfter = (Object.keys(next.categories).length === 0 && Object.keys(next.pools).length === 0);
+    var msg = emptyAfter
+      ? ('Clock rule removed: ' + chip.label + ' (click Apply Rules to restore base clocks)')
+      : ('Clock rule removed: ' + chip.label);
+    $scope.bsPersistClockRules(next, false, msg);
+  };
+
+  $scope.bsApplyClockRulesNow = function() {
+    if ($scope.bsClockRulesBusy || !$scope.bsClockMultiAlgoEnabled() || !$scope.bsMinerOptionsReady()) return;
+    var esc = typeof $scope.bsHtmlEscape === 'function' ? $scope.bsHtmlEscape : function(s) { return String(s); };
+    var preview = $scope.bsResolveClockRulesPreview();
+    if (!preview.matchedCount && !preview.changed) {
+      var activeCats = [];
+      for (var ci = 0; ci < 3; ci++) {
+        var cSlot = ($scope.assignments || {})[String(ci)];
+        var cPid = (cSlot && typeof cSlot === 'object' && cSlot.primary) ? cSlot.primary : (typeof cSlot === 'string' ? cSlot : '');
+        if (!cPid) continue;
+        var cMeta = $scope.bsClockFindPoolMeta ? $scope.bsClockFindPoolMeta(cPid) : null;
+        var cLabel = cMeta && cMeta.categoryName ? cMeta.categoryName : '';
+        if (cLabel && activeCats.indexOf(cLabel) < 0) activeCats.push(cLabel);
+      }
+      Alertify.log.error(activeCats.length
+        ? ('No active board matches a saved clock rule (running: ' + activeCats.join(', ') + ')')
+        : 'No active board matches a saved clock rule');
+      return;
+    }
+    var rows = [];
+    var confirmRows = [];
+    for (var i = 0; i < 3; i++) {
+      var bid = String(i);
+      var slot = ($scope.assignments || {})[bid];
+      var pid = (slot && typeof slot === 'object' && slot.primary) ? slot.primary : (typeof slot === 'string' ? slot : '');
+      var rule = preview.matched[bid];
+      if (!pid && preview.nextIndices[i] === preview.curIndices[i]) {
+        rows.push('Board ' + i + ': Idle');
+        confirmRows.push({board: i, state: 'idle'});
+        continue;
+      }
+      if (rule) {
+        rows.push('Board ' + i + ': <b>Index ' + rule.index + '</b> (' + esc(rule.scope === 'pool' ? 'Pool: ' : 'Category: ') + esc(rule.label) + ')');
+        confirmRows.push({
+          board: i,
+          state: 'rule',
+          index: rule.index,
+          badge: (rule.scope === 'pool' ? 'Pool: ' : 'Cat: ') + rule.label
+        });
+      } else if (preview.nextIndices[i] !== preview.curIndices[i]) {
+        rows.push('Board ' + i + ': <b>Index ' + preview.nextIndices[i] + '</b> (restore base)');
+        confirmRows.push({board: i, state: 'restore', index: preview.nextIndices[i]});
+      } else {
+        rows.push('Board ' + i + ': unchanged');
+        confirmRows.push({board: i, state: 'unchanged'});
+      }
+    }
+    var isRestoreOnly = (preview.matchedCount === 0);
+    var confirmedRules = {
+      version: 1,
+      categories: angular.extend({}, ($scope.bsClockRules && $scope.bsClockRules.categories) || {}),
+      pools: angular.extend({}, ($scope.bsClockRules && $scope.bsClockRules.pools) || {})
+    };
+    var expectedAssign = {};
+    for (var ea = 0; ea < 3; ea++) {
+      var eBid = String(ea);
+      var eSlot = ($scope.assignments || {})[eBid];
+      expectedAssign[eBid] = (eSlot && typeof eSlot === 'object' && eSlot.primary) ? String(eSlot.primary) : (typeof eSlot === 'string' && eSlot ? eSlot : null);
+    }
+    var confirmedPreview = {
+      expected_assignments: expectedAssign,
+      expected_indices: preview.nextIndices.map(function(v) { return Number(v); })
+    };
+    $scope.bsClockRulesApplyConfirm = {
+      open: true,
+      title: isRestoreOnly ? 'Restore Base Clocks' : 'Apply Clock Rules',
+      yesLabel: isRestoreOnly ? 'Restore clocks' : 'Apply rules',
+      isRestoreOnly: isRestoreOnly,
+      rows: confirmRows,
+      messageHtml: '<p>' + rows.join('<br>') + '</p><p>' +
+        (isRestoreOnly
+          ? 'Restores your saved base clock indices in one miner restart.'
+          : 'Applies matching category/pool clock rules in one miner restart.') +
+        '</p>',
+      apply: function() {
+        $scope.bsPersistClockRules(
+          confirmedRules,
+          true,
+          isRestoreOnly ? 'Base clocks restored (miner restarting)' : 'Clock rules applied (miner restarting)',
+          confirmedPreview
+        );
+      }
+    };
   };
 
   $scope.bsClampFanPercent = function(value, fallback) {
@@ -4443,22 +7428,40 @@ angular.module('Scripta.controllers', [])
   $scope.bsLoadPools();
   $scope.bsLoadAssignments();
   $scope.bsLoadClockProfiles();
+  if ($scope.bsLoadClockRules) $scope.bsLoadClockRules();
 
   $scope.optionAdd = function(a) {
     a = a || {};
-    if (!angular.isArray($scope.options)) $scope.options = [];
+    if (!angular.isArray($scope.options)) return;
     $scope.options.push(a);
     $scope.optionForm.$setDirty()
   };
+  $scope.bsSgminerRemoveConfirm = {option: null, index: -1};
+  $scope.bsCancelOptionRemove = function() {
+    if (!$scope.bsSgminerRemoveConfirm) return;
+    $scope.bsSgminerRemoveConfirm.option = null;
+    $scope.bsSgminerRemoveConfirm.index = -1;
+  };
   $scope.optionRemove = function(index) {
-    $scope.options.splice(index,1);
-    $scope.optionForm.$setDirty()
+    if (!angular.isArray($scope.options) || index < 0 || index >= $scope.options.length) return;
+    $scope.bsSgminerRemoveConfirm = {option: $scope.options[index], index: index};
+  };
+  $scope.bsConfirmOptionRemove = function() {
+    var pending = $scope.bsSgminerRemoveConfirm;
+    if (!pending || !pending.option || !angular.isArray($scope.options)) return;
+    var idx = $scope.options.indexOf(pending.option);
+    $scope.bsCancelOptionRemove();
+    if (idx < 0) return;
+    $scope.options.splice(idx, 1);
+    if ($scope.optionForm) $scope.optionForm.$setDirty();
   };
   $scope.optionSave = function() {
+    $scope.bsCancelOptionRemove();
     $scope.sync('options',$scope.options,1);
     $scope.optionForm.$setPristine();
   };
   $scope.optionBack = function() {
+    $scope.bsCancelOptionRemove();
     $scope.sync('options',0,1);
     $scope.optionForm.$setPristine();
   };
@@ -4474,13 +7477,42 @@ angular.module('Scripta.controllers', [])
 .controller('CtrlSettings', function($scope,$window,$location) {
   $scope.status.extra=true;
   $scope.bsSettingsTab = $scope.bsViewTab('settings');
-  $scope.$on('bsViewTabsReset', function() { $scope.bsSettingsTab = $scope.bsViewTab('settings'); });
+  function cancelPendingSettingsFlips() {
+    if ($scope.bsFeatureConfirm && $scope.bsFeatureConfirm.clocksOpen && typeof $scope.cancelAdjustableClocksToggle === 'function') {
+      $scope.cancelAdjustableClocksToggle();
+    }
+    if ($scope.bsFeatureConfirm && $scope.bsFeatureConfirm.autoFanOpen && typeof $scope.cancelAutoFanToggle === 'function') {
+      $scope.cancelAutoFanToggle();
+    }
+  }
+  $scope.$on('bsViewTabsReset', function() {
+    $scope.bsSettingsTab = $scope.bsViewTab('settings');
+    if ($scope.bsSettingsTab !== 'scripta') cancelPendingSettingsFlips();
+  });
   $scope.bsSelectSettingsTab = function(tab) {
     if (['scripta', 'mining', 'network', 'wifi'].indexOf(tab) < 0) return;
+    if (tab !== 'scripta') cancelPendingSettingsFlips();
     $scope.bsSettingsTab = tab;
     $scope.bsRememberViewTab('settings', tab);
   };
   $scope.bsSelectSettingsTab($location.search().section);
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && typeof $scope.$on === 'function') {
+    var onSettingsKeyDown = function(e) {
+      if ((e.key === 'Escape' || e.keyCode === 27) &&
+          $scope.bsFeatureConfirm && ($scope.bsFeatureConfirm.clocksOpen || $scope.bsFeatureConfirm.autoFanOpen)) {
+        var phase = $scope.$root && $scope.$root.$$phase;
+        if ($scope.$$phase || phase) $scope.bsFeatureConfirmKeydown(e);
+        else $scope.$apply(function() { $scope.bsFeatureConfirmKeydown(e); });
+      }
+    };
+    document.addEventListener('keydown', onSettingsKeyDown);
+    $scope.$on('$destroy', function() {
+      document.removeEventListener('keydown', onSettingsKeyDown);
+      cancelPendingSettingsFlips();
+    });
+  } else if (typeof $scope.$on === 'function') {
+    $scope.$on('$destroy', cancelPendingSettingsFlips);
+  }
   $scope.bsReloadSettingsTab = function() {
     if ($scope.bsSettingsTab === 'network') $scope.$broadcast('bsNetworkReload');
     else if ($scope.bsSettingsTab === 'wifi') $scope.$broadcast('bsWifiReload');
@@ -4496,9 +7528,12 @@ angular.module('Scripta.controllers', [])
   $scope.bsPoolHistory = [];
   $scope.bsHistoryWindow = 24;
   $scope.bsHistoryUpdated = 0;
+  $scope.bsPoolClearConfirm = false;
+  $scope.bsPoolClearing = false;
 
   $scope.bsLoadPoolHistory = function(hours) {
     var h = hours || $scope.bsHistoryWindow || 24;
+    $scope.bsPoolClearConfirm = false;
     $http.get('f_blakestream.php?action=load_pool_history&hours=' + h).success(function(d) {
       if (d) {
         $scope.bsPoolHistory = d.pools || [];
@@ -4511,24 +7546,43 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsClearPoolHistory = function() {
-    var doClear = function() {
-      $http.post('f_blakestream.php?action=clear_pool_history').success(function(d) {
-        if (d && d.ok) {
-          Alertify.log.success('Pool history cleared');
-          $scope.bsLoadPoolHistory($scope.bsHistoryWindow);
-        } else {
-          Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
-        }
-      }).error(function() {
-        Alertify.log.error('Clear failed');
-      });
-    };
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm('Clear all pool history? This cannot be undone.', doClear);
-    } else {
-      doClear();
+    if (!$scope.bsPoolHistory || !$scope.bsPoolHistory.length || $scope.bsPoolClearing) return;
+    $scope.bsPoolClearConfirm = true;
+  };
+
+  $scope.bsCancelClearPoolHistory = function() {
+    if ($scope.bsPoolClearing) return;
+    $scope.bsPoolClearConfirm = false;
+  };
+
+  $scope.bsConfirmClearPoolHistory = function() {
+    if ($scope.bsPoolClearing) return;
+    $scope.bsPoolClearing = true;
+    $http.post('f_blakestream.php?action=clear_pool_history').success(function(d) {
+      $scope.bsPoolClearing = false;
+      $scope.bsPoolClearConfirm = false;
+      if (d && d.ok) {
+        Alertify.log.success('Pool history cleared');
+        $scope.bsLoadPoolHistory($scope.bsHistoryWindow);
+      } else {
+        Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
+      }
+    }).error(function() {
+      $scope.bsPoolClearing = false;
+      $scope.bsPoolClearConfirm = false;
+      Alertify.log.error('Clear failed');
+    });
+  };
+
+  var bsPoolKeydown = function(e) {
+    if (e.key === 'Escape' && $scope.bsPoolClearConfirm && !$scope.bsPoolClearing) {
+      $scope.$apply(function() { $scope.bsPoolClearConfirm = false; });
     }
   };
+  document.addEventListener('keydown', bsPoolKeydown);
+  $scope.$on('$destroy', function() {
+    document.removeEventListener('keydown', bsPoolKeydown);
+  });
 
   $scope.bsLoadPoolHistory(24);
 })
@@ -4543,9 +7597,12 @@ angular.module('Scripta.controllers', [])
   $scope.bsFailoverOpen = [];
   $scope.bsFailoverWindow = 168;
   $scope.bsFailoverUpdated = 0;
+  $scope.bsFailoverClearConfirm = false;
+  $scope.bsFailoverClearing = false;
 
   $scope.bsLoadFailoverHistory = function(hours) {
     var h = hours || $scope.bsFailoverWindow;
+    $scope.bsFailoverClearConfirm = false;
     $http.get('f_blakestream.php?action=load_failover_history&hours=' + h).success(function(d) {
       if (!d) return;
       $scope.bsFailoverEvents = d.events || [];
@@ -4558,24 +7615,43 @@ angular.module('Scripta.controllers', [])
   };
 
   $scope.bsClearFailoverHistory = function() {
-    var doClear = function() {
-      $http.post('f_blakestream.php?action=clear_failover_history').success(function(d) {
-        if (d && d.ok) {
-          Alertify.log.success('Failover history cleared');
-          $scope.bsLoadFailoverHistory($scope.bsFailoverWindow);
-        } else {
-          Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
-        }
-      }).error(function() {
-        Alertify.log.error('Clear failed');
-      });
-    };
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm('Clear all failover history? This cannot be undone.', doClear);
-    } else {
-      doClear();
+    if ((!$scope.bsFailoverEvents.length && !$scope.bsFailoverOpen.length) || $scope.bsFailoverClearing) return;
+    $scope.bsFailoverClearConfirm = true;
+  };
+
+  $scope.bsCancelClearFailoverHistory = function() {
+    if ($scope.bsFailoverClearing) return;
+    $scope.bsFailoverClearConfirm = false;
+  };
+
+  $scope.bsConfirmClearFailoverHistory = function() {
+    if ($scope.bsFailoverClearing) return;
+    $scope.bsFailoverClearing = true;
+    $http.post('f_blakestream.php?action=clear_failover_history').success(function(d) {
+      $scope.bsFailoverClearing = false;
+      $scope.bsFailoverClearConfirm = false;
+      if (d && d.ok) {
+        Alertify.log.success('Failover history cleared');
+        $scope.bsLoadFailoverHistory($scope.bsFailoverWindow);
+      } else {
+        Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
+      }
+    }).error(function() {
+      $scope.bsFailoverClearing = false;
+      $scope.bsFailoverClearConfirm = false;
+      Alertify.log.error('Clear failed');
+    });
+  };
+
+  var bsFailoverKeydown = function(e) {
+    if (e.key === 'Escape' && $scope.bsFailoverClearConfirm && !$scope.bsFailoverClearing) {
+      $scope.$apply(function() { $scope.bsFailoverClearConfirm = false; });
     }
   };
+  document.addEventListener('keydown', bsFailoverKeydown);
+  $scope.$on('$destroy', function() {
+    document.removeEventListener('keydown', bsFailoverKeydown);
+  });
 
   // Currently-active (in-progress) duration in seconds for an open event.
   $scope.bsFailoverOpenDuration = function(evt) {
@@ -4637,7 +7713,16 @@ angular.module('Scripta.controllers', [])
   $scope.bsClockRuns = [];
   $scope.bsClockWindow = 24;
   $scope.bsClockUpdated = 0;
+  $scope.bsClockClearConfirm = false;
+  $scope.bsClockClearing = false;
+  $scope.bsClockRunClearKey = null;
+  $scope.bsClockRunClearing = false;
   var bsClockHistoryTimer = null;
+
+  $scope.bsClockRunId = function(run) {
+    if (!run) return '';
+    return (run.run_key || '') + '|' + (run.start_ts || 0) + '|' + (run.end_ts || 0);
+  };
 
   $scope.bsClockRunLabel = function(run) {
     var baseline = $scope.status && $scope.status.clockBaseline;
@@ -4668,26 +7753,48 @@ angular.module('Scripta.controllers', [])
     }).join(' · ');
   };
 
+  var bsClockHistoryDestroyed = false;
+
   var bsScheduleClockHistoryRefresh = function() {
+    if (bsClockHistoryDestroyed) return;
     if (bsClockHistoryTimer) {
       $timeout.cancel(bsClockHistoryTimer);
     }
     bsClockHistoryTimer = $timeout(function() {
       bsClockHistoryTimer = null;
-      $scope.bsLoadClockHistory($scope.bsClockWindow || 24);
+      if (bsClockHistoryDestroyed) return;
+      $scope.bsLoadClockHistory($scope.bsClockWindow || 24, true);
     }, 60000);
   };
 
+  var bsClockKeydown = function(e) {
+    if (e.key === 'Escape' && (($scope.bsClockClearConfirm && !$scope.bsClockClearing) || ($scope.bsClockRunClearKey && !$scope.bsClockRunClearing))) {
+      $scope.$apply(function() {
+        if (!$scope.bsClockClearing) $scope.bsClockClearConfirm = false;
+        if (!$scope.bsClockRunClearing) $scope.bsClockRunClearKey = null;
+      });
+    }
+  };
+  document.addEventListener('keydown', bsClockKeydown);
+
   $scope.$on('$destroy', function() {
+    bsClockHistoryDestroyed = true;
+    document.removeEventListener('keydown', bsClockKeydown);
     if (bsClockHistoryTimer) {
       $timeout.cancel(bsClockHistoryTimer);
       bsClockHistoryTimer = null;
     }
   });
 
-  $scope.bsLoadClockHistory = function(hours) {
+  $scope.bsLoadClockHistory = function(hours, isAuto) {
+    if (bsClockHistoryDestroyed) return;
     var h = hours || $scope.bsClockWindow || 24;
+    if (!isAuto) {
+      $scope.bsClockClearConfirm = false;
+      $scope.bsClockRunClearKey = null;
+    }
     $http.get('f_blakestream.php?action=load_clock_history&hours=' + h).success(function(d) {
+      if (bsClockHistoryDestroyed) return;
       if (!d) {
         bsScheduleClockHistoryRefresh();
         return;
@@ -4695,61 +7802,81 @@ angular.module('Scripta.controllers', [])
       $scope.bsClockRuns = d.runs || [];
       $scope.bsClockWindow = d.window_hours || h;
       $scope.bsClockUpdated = d.updated || 0;
+      if (!$scope.bsClockRuns.length) {
+        $scope.bsClockClearConfirm = false;
+        $scope.bsClockRunClearKey = null;
+      }
       bsScheduleClockHistoryRefresh();
     }).error(function() {
+      if (bsClockHistoryDestroyed) return;
       Alertify.log.error('Failed to load clock history');
       bsScheduleClockHistoryRefresh();
     });
   };
 
   $scope.bsClearClockHistory = function() {
-    var doClear = function() {
-      $http.post('f_blakestream.php?action=clear_clock_history').success(function(d) {
-        if (d && d.ok) {
-          Alertify.log.success('Clock history cleared');
-          $scope.bsLoadClockHistory($scope.bsClockWindow);
-        } else {
-          Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
-        }
-      }).error(function() {
-        Alertify.log.error('Clear failed');
-      });
-    };
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm('Clear all clock history? This cannot be undone.', doClear);
-    } else {
-      doClear();
-    }
+    if (!$scope.bsClockRuns.length || $scope.bsClockClearing) return;
+    $scope.bsClockRunClearKey = null;
+    $scope.bsClockClearConfirm = true;
+  };
+
+  $scope.bsCancelClearClockHistory = function() {
+    if ($scope.bsClockClearing) return;
+    $scope.bsClockClearConfirm = false;
+  };
+
+  $scope.bsConfirmClearClockHistory = function() {
+    if ($scope.bsClockClearing) return;
+    $scope.bsClockClearing = true;
+    $http.post('f_blakestream.php?action=clear_clock_history').success(function(d) {
+      $scope.bsClockClearing = false;
+      $scope.bsClockClearConfirm = false;
+      if (d && d.ok) {
+        Alertify.log.success('Clock history cleared');
+        $scope.bsLoadClockHistory($scope.bsClockWindow);
+      } else {
+        Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
+      }
+    }).error(function() {
+      $scope.bsClockClearing = false;
+      $scope.bsClockClearConfirm = false;
+      Alertify.log.error('Clear failed');
+    });
   };
 
   $scope.bsClearClockRun = function(run) {
-    if (!run) return;
-    var doClear = function() {
-      $http.post('f_blakestream.php?action=clear_clock_run', {
-        start_ts: run.start_ts || 0,
-        end_ts: run.end_ts || run.start_ts || 0,
-        profile_key: run.profile_key || '',
-        run_key: run.run_key || ''
-      }).success(function(d) {
-        if (d && d.ok) {
-          Alertify.log.success('Clock run cleared');
-          $scope.bsLoadClockHistory($scope.bsClockWindow);
-        } else {
-          Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
-        }
-      }).error(function() {
-        Alertify.log.error('Clear failed');
-      });
-    };
-    var clock = $scope.bsClockRunLabel(run);
-    var label = (run.active ? 'current' : 'previous') + ' clock run' + (clock ? ' (' + clock + ')' : '');
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm('Clear this ' + $scope.bsHtmlEscape(label) + '? This cannot be undone.', doClear, {
-        yesLabel: 'Clear'
-      });
-    } else {
-      doClear();
-    }
+    if (!run || $scope.bsClockRunClearing) return;
+    $scope.bsClockClearConfirm = false;
+    $scope.bsClockRunClearKey = $scope.bsClockRunId(run);
+  };
+
+  $scope.bsCancelClearClockRun = function() {
+    if ($scope.bsClockRunClearing) return;
+    $scope.bsClockRunClearKey = null;
+  };
+
+  $scope.bsConfirmClearClockRun = function(run) {
+    if (!run || $scope.bsClockRunClearing) return;
+    $scope.bsClockRunClearing = true;
+    $http.post('f_blakestream.php?action=clear_clock_run', {
+      start_ts: run.start_ts || 0,
+      end_ts: run.end_ts || run.start_ts || 0,
+      profile_key: run.profile_key || '',
+      run_key: run.run_key || ''
+    }).success(function(d) {
+      $scope.bsClockRunClearing = false;
+      $scope.bsClockRunClearKey = null;
+      if (d && d.ok) {
+        Alertify.log.success('Clock run cleared');
+        $scope.bsLoadClockHistory($scope.bsClockWindow);
+      } else {
+        Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
+      }
+    }).error(function() {
+      $scope.bsClockRunClearing = false;
+      $scope.bsClockRunClearKey = null;
+      Alertify.log.error('Clear failed');
+    });
   };
 
   $scope.bsClockSampleRows = function() {
@@ -4865,8 +7992,81 @@ angular.module('Scripta.controllers', [])
 })
 
 
+.controller('CtrlTerminal', function($scope) {
+  $scope.bsTerminalReconnectConfirm = false;
+  if (typeof document !== 'undefined' && document.body && document.body.classList) {
+    document.body.classList.add('bs-route-terminal');
+  }
+
+  var bsStyleTerminalFrame = function() {
+    var f = document.getElementById('shellinaboxframe');
+    if (!f) return;
+    try {
+      var doc = f.contentDocument || (f.contentWindow && f.contentWindow.document);
+      if (!doc || !doc.head) return;
+      var style = doc.getElementById('bs-terminal-scrollbar-style');
+      if (!style) {
+        style = doc.createElement('style');
+        style.id = 'bs-terminal-scrollbar-style';
+        doc.head.appendChild(style);
+      }
+      style.textContent =
+        'html,body,#vt100 #scrollable{color-scheme:dark;scrollbar-width:thin;scrollbar-color:#4fc3f7 #0f1722;}' +
+        '#vt100 #scrollable::-webkit-scrollbar{width:10px;height:10px;}' +
+        '#vt100 #scrollable::-webkit-scrollbar-track{background:#0f1722;border-left:1px solid #1e2d40;}' +
+        '#vt100 #scrollable::-webkit-scrollbar-thumb{background:linear-gradient(180deg,#4fc3f7,#29b6f6);border:2px solid #0f1722;border-radius:6px;box-shadow:inset 0 0 0 1px rgba(79,195,247,0.35);}' +
+        '#vt100 #scrollable::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,#6fd1ff,#4fc3f7);}' +
+        '#vt100 #scrollable::-webkit-scrollbar-corner{background:#0f1722;}';
+    } catch (e) {}
+  };
+
+  var bsTerminalFrame = document.getElementById('shellinaboxframe');
+  if (bsTerminalFrame) {
+    bsTerminalFrame.addEventListener('load', bsStyleTerminalFrame);
+    bsStyleTerminalFrame();
+  }
+
+  $scope.bsRequestTerminalReconnect = function() {
+    $scope.bsTerminalReconnectConfirm = true;
+  };
+
+  $scope.bsCancelTerminalReconnect = function() {
+    $scope.bsTerminalReconnectConfirm = false;
+  };
+
+  $scope.bsConfirmTerminalReconnect = function() {
+    $scope.bsTerminalReconnectConfirm = false;
+    var f = document.getElementById('shellinaboxframe');
+    if (!f) return;
+    try {
+      if (f.contentWindow) {
+        f.contentWindow.onbeforeunload = null;
+        f.contentWindow.location.replace('/terminal/');
+        return;
+      }
+    } catch (e) {}
+    f.src = '/terminal/';
+  };
+
+  var bsTerminalKeydown = function(e) {
+    if (e.key === 'Escape' && $scope.bsTerminalReconnectConfirm) {
+      $scope.$apply(function() { $scope.bsTerminalReconnectConfirm = false; });
+    }
+  };
+  document.addEventListener('keydown', bsTerminalKeydown);
+  $scope.$on('$destroy', function() {
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      document.body.classList.remove('bs-route-terminal');
+    }
+    if (bsTerminalFrame) bsTerminalFrame.removeEventListener('load', bsStyleTerminalFrame);
+    document.removeEventListener('keydown', bsTerminalKeydown);
+  });
+})
+
+
 .controller('CtrlDevTools', function($scope, $http, $timeout) {
   var bsDevTabs = {boards: true, logs: true, network: true, api: true, firmware: true};
+  $scope.bsDevTabOrder = ['boards', 'logs', 'network', 'api', 'firmware'];
   function bsDevTabLoad() {
     return $scope.bsViewTab('dev');
   }
@@ -4874,11 +8074,38 @@ angular.module('Scripta.controllers', [])
     if (!bsDevTabs[tab]) return;
     $scope.bsRememberViewTab('dev', tab);
   }
+  $scope.bsDevTabKeydown = function($event, currentTab) {
+    if (!$event) return;
+    var code = $event.keyCode || $event.which;
+    var order = $scope.bsDevTabOrder;
+    var pos = order.indexOf(currentTab);
+    if (pos < 0) pos = 0;
+    var nextPos = -1;
+    if (code === 39) nextPos = (pos + 1) % order.length;
+    else if (code === 37) nextPos = (pos - 1 + order.length) % order.length;
+    else if (code === 36) nextPos = 0;
+    else if (code === 35) nextPos = order.length - 1;
+    if (nextPos < 0) return;
+    $event.preventDefault();
+    var nextTab = order[nextPos];
+    $scope.devTab = nextTab;
+    bsDevTabSave(nextTab);
+    if (typeof $timeout === 'function' && typeof document !== 'undefined') {
+      $timeout(function() {
+        var btn = document.getElementById('bs-dev-tab-' + nextTab);
+        if (btn && typeof btn.focus === 'function') btn.focus();
+      }, 0, false);
+    }
+  };
   function bsDevTabFirmware() {
     $scope.devTab = 'firmware';
     bsDevTabSave('firmware');
   }
   $scope.devTab = bsDevTabLoad();
+  if (typeof document !== 'undefined' && document.body && document.body.classList) {
+    if ($scope.devTab === 'api') document.body.classList.add('bs-route-dev-api');
+    else document.body.classList.remove('bs-route-dev-api');
+  }
   $scope.$on('bsViewTabsReset', function() { $scope.devTab = bsDevTabLoad(); });
 
   // ---------- Logs panel ----------
@@ -4895,7 +8122,9 @@ angular.module('Scripta.controllers', [])
     {id: 'ssh',             label: 'ssh.log'},
     {id: 'lighttpd',        label: 'Web server errors'},
     {id: 'lighttpd_access', label: 'lighttpd access'},
-    {id: 'temp_state',      label: 'temp-state.json'}
+    {id: 'temp_state',      label: 'temp-state.json'},
+    {id: 'firmware_progress', label: 'Firmware DFU progress'},
+    {id: 'firmware_firstboot', label: 'Firmware first-boot'}
   ];
   // Dropdown list = base sources + a transient "viewed file" entry (storage view).
   $scope.devLogSourceList = $scope.devLogSources.slice();
@@ -4924,6 +8153,10 @@ angular.module('Scripta.controllers', [])
   };
   $scope.devMeasuredUpdate = function(op, argument) {
     if ($scope.devMeasuredBusy || devToolsDestroyed) return;
+    if (op === 'target') {
+      if (typeof $scope.devStorageClearAllCancel === 'function') $scope.devStorageClearAllCancel();
+      if (typeof $scope.devStorageClearCancel === 'function') $scope.devStorageClearCancel();
+    }
     $scope.devMeasuredBusy = true;
     devStorageRequest++;
     $http.post('f_dev.php?action=measured_rates_update', {
@@ -4941,17 +8174,39 @@ angular.module('Scripta.controllers', [])
       $scope.devStorageLoad();
     });
   };
+  $scope.devMeasuredClearConfirm = {open: false, detail: ''};
   $scope.devMeasuredClear = function() {
-    $scope.bsConfirm('<p>Clear all personal measured-rate history and buffered measurements? Current rate windows will restart. Miner counters, clocks and lab references stay unchanged.</p>',
-      function() { $scope.devMeasuredUpdate('clear'); },
-      {title: 'Clear Measured Rates', yesLabel: 'Clear data', noLabel: 'Cancel'});
+    if ($scope.devMeasuredBusy) return;
+    $scope.devMeasuredClearConfirm = {
+      open: true,
+      detail: 'Clear all personal measured-rate history and buffered measurements? Current rate windows will restart. Miner counters, clocks and lab references stay unchanged.'
+    };
   };
+  $scope.devMeasuredClearCancel = function() {
+    if (!$scope.devMeasuredClearConfirm) return;
+    $scope.devMeasuredClearConfirm.open = false;
+  };
+  $scope.devMeasuredClearConfirmGo = function() {
+    if (!$scope.devMeasuredClearConfirm || !$scope.devMeasuredClearConfirm.open || $scope.devMeasuredBusy) return;
+    $scope.devMeasuredClearCancel();
+    $scope.devMeasuredUpdate('clear');
+  };
+  $scope.devMeasuredResetConfirm = {board: null, detail: ''};
   $scope.devMeasuredResetBoard = function(board) {
     if ([0, 1, 2].indexOf(board) < 0 || $scope.devMeasuredBusy) return;
-    $scope.bsConfirm('<p>Register a replacement for Board ' + board + '? This clears its personal measured-rate history and current rate windows. This cannot be undone.</p>' +
-      '<p>Other boards stay unchanged. Mining, miner counters, clock settings and lab references are not reset.</p>',
-      function() { $scope.devMeasuredUpdate('reset-board', String(board)); },
-      {title: 'Board ' + board + ' Replaced', yesLabel: 'Reset board history', noLabel: 'Cancel'});
+    $scope.devMeasuredResetConfirm = {
+      board: board,
+      detail: 'Register a replacement for Board ' + board + '? Clears its personal measured-rate history and current rate windows (cannot be undone). Other boards stay unchanged. Mining, miner counters, clock settings and lab references are not reset.'
+    };
+  };
+  $scope.devMeasuredResetBoardCancel = function() {
+    $scope.devMeasuredResetConfirm = {board: null, detail: ''};
+  };
+  $scope.devMeasuredResetBoardConfirm = function() {
+    var board = $scope.devMeasuredResetConfirm && $scope.devMeasuredResetConfirm.board;
+    if ([0, 1, 2].indexOf(board) < 0 || $scope.devMeasuredBusy) return;
+    $scope.devMeasuredResetBoardCancel();
+    $scope.devMeasuredUpdate('reset-board', String(board));
   };
 
   $scope.bsHumanBytes = function (n) {
@@ -4992,6 +8247,13 @@ angular.module('Scripta.controllers', [])
       if (devToolsDestroyed) return;
       $scope.devMeasured = d.measured || {contexts: [], boards: {}};
       $scope.devMeasuredCsrf = d.csrf || '';
+      if ($scope.devStorageClearAllConfirm && $scope.devStorageClearAllConfirm.side) {
+        var liveTarget = ($scope.devMeasured && ($scope.devMeasured.target === 'RAM' || $scope.devMeasured.target === 'SD'))
+          ? $scope.devMeasured.target : '';
+        if (($scope.devStorageClearAllConfirm.expectedMeasuredTarget || '') !== liveTarget) {
+          $scope.devStorageClearAllCancel();
+        }
+      }
       $scope.devStorage.error = '';
       var prev = $scope.devStoragePrev, next = {};
       angular.forEach([].concat(d.ram, d.sd), function (f) {
@@ -5029,15 +8291,16 @@ angular.module('Scripta.controllers', [])
   // moves it (and the old-location cleanup deletes the stale copy) next run.
   $scope.devStorageSetTarget = function (f) {
     if (!f || !f.target_key || f.saving) return;
+    if (typeof $scope.devStorageClearAllCancel === 'function') $scope.devStorageClearAllCancel();
+    if (typeof $scope.devStorageClearCancel === 'function') $scope.devStorageClearCancel();
     if (f.target_key === 'measured-rates') {
       var target = f.target;
-      f.target = $scope.devMeasured.target || 'RAM';
-      if (target === f.target) return;
-      $scope.bsConfirm(target === 'RAM'
-        ? '<p>Move measured-rate history to RAM and retire its SD copy? This history will be lost on reboot.</p>'
-        : '<p>Move current measured-rate history to the SD card?</p>',
-        function() { $scope.devMeasuredUpdate('target', target); },
-        {title: 'Move Measured Rates', yesLabel: 'Move history', noLabel: 'Cancel'});
+      var current = $scope.devMeasured.target || 'RAM';
+      if ($scope.devMeasuredBusy || target === current) {
+        f.target = current;
+        return;
+      }
+      $scope.devMeasuredUpdate('target', target);
       return;
     }
     f.saving = true;
@@ -5045,15 +8308,23 @@ angular.module('Scripta.controllers', [])
       f.saving = false;
       if (devToolsDestroyed) return;
       if (d && !d.ok && typeof Alertify !== 'undefined' && Alertify.log) Alertify.log.error(d.error || 'target change failed');
-      if (d && d.ok && /^user(Dev|Network|System|Cooling|WebError)LogTarget$/.test(d.key || '')) {
-        if ($scope.settings) $scope.settings[d.key] = d.target;
-        if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField(d.key);
-        var source = $scope.devLog.source || '';
-        if ($scope.devLog.mode === 'log' && (source === 'path:/run/blakestream/' + f.target_key || source === 'path:/opt/scripta/var/' + f.target_key)) {
-          $scope.devStorageView({name: f.target_key, present: true, clearable: true,
-            path: (d.target === 'SD' ? '/opt/scripta/var/' : '/run/blakestream/') + f.target_key});
-        } else if ($scope.devLog.mode === 'log' && ((f.ram && source === f.ram.view) || (f.sd && source === f.sd.view))) {
-          $scope.devLogReset();
+      if (d && d.ok && d.key) {
+        if (/^user(Dev|Network|System|Cooling|WebError)LogTarget$/.test(d.key)) {
+          if ($scope.settings) $scope.settings[d.key] = d.target;
+          if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField(d.key);
+          var source = $scope.devLog.source || '';
+          if ($scope.devLog.mode === 'log' && (source === 'path:/run/blakestream/' + f.target_key || source === 'path:/opt/scripta/var/' + f.target_key)) {
+            $scope.devStorageView({name: f.target_key, present: true, clearable: true,
+              path: (d.target === 'SD' ? '/opt/scripta/var/' : '/run/blakestream/') + f.target_key});
+          } else if ($scope.devLog.mode === 'log' && ((f.ram && source === f.ram.view) || (f.sd && source === f.sd.view))) {
+            $scope.devLogReset();
+          }
+        } else if (d.key === 'userChartsSaveTo') {
+          if ($scope.settings) $scope.settings.userChartsSaveTo = d.target;
+          if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField('userChartsSaveTo');
+        } else if (/^userPersist(Pool|Failover|Clock)History$/.test(d.key)) {
+          if ($scope.settings) $scope.settings[d.key] = (d.target === 'SD');
+          if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField(d.key);
         }
       }
       $timeout($scope.devStorageLoad, 1500);
@@ -5064,31 +8335,63 @@ angular.module('Scripta.controllers', [])
       $scope.devStorageLoad();
     });
   };
+  $scope.devStorageClearAllAllowed = function () {
+    return !!($scope.devMeasured && ($scope.devMeasured.target === 'RAM' || $scope.devMeasured.target === 'SD'));
+  };
+  $scope.devStorageClearAllConfirm = {side: '', shortPrompt: '', detail: '', expectedMeasuredTarget: '', go: null};
+  $scope.devStorageClearAllCancel = function () {
+    $scope.devStorageClearAllConfirm = {side: '', shortPrompt: '', detail: '', expectedMeasuredTarget: '', go: null};
+  };
+  $scope.devStorageClearAllConfirmGo = function () {
+    var fn = $scope.devStorageClearAllConfirm && $scope.devStorageClearAllConfirm.go;
+    if (typeof fn !== 'function') return;
+    $scope.devStorageClearAllCancel();
+    fn();
+  };
   $scope.devStorageClearAll = function (side) {
+    if (!$scope.devStorageClearAllAllowed()) {
+      if (typeof Alertify !== 'undefined' && Alertify.log && typeof Alertify.log.error === 'function') {
+        Alertify.log.error('Measured Rates destination is unavailable; refresh Storage before running Clear All');
+      }
+      return;
+    }
     var sd = (side === 'SD');
-    var msg = sd
-      ? '<p>Clear all clearable files on the <b>SD card</b> (logs + history) and prune <code>security.log</code> to the last 7 days?</p>'
-      : '<p>Clear all clearable files in <b>RAM</b> (logs + history)?</p>';
-    if ($scope.devMeasured.target === side) {
-      msg += '<p>Measured Rates and its pending buffer will also be cleared. Current rate windows will restart.</p>';
-    } else if (!sd && $scope.devMeasured.target === 'SD') {
-      msg += '<p>Pending measured rates will be saved to SD first; SD measurement history stays intact. Current rate windows will restart.</p>';
+    var expectedTarget = $scope.devMeasured.target;
+    var shortPrompt = sd ? 'Clear SD & prune security?' : 'Clear all RAM files?';
+    var detail = sd
+      ? 'Clear all clearable files on the SD card (logs + history) and prune security.log to the last 7 days.'
+      : 'Clear all clearable files in RAM (logs + history).';
+    if (expectedTarget === side) {
+      detail += ' Measured Rates and its pending buffer will also be cleared; current rate windows will restart.';
+    } else if (!sd && expectedTarget === 'SD') {
+      detail += ' Pending measured rates will be saved to SD first; SD measurement history stays intact.';
     }
     var go = function () {
-      $http.post('f_dev.php?action=storage_clear_all', {side: side, csrf: $scope.devMeasuredCsrf}).success(function (d) {
+      var body = {side: side, csrf: $scope.devMeasuredCsrf};
+      if (expectedTarget) body.expected_measured_target = expectedTarget;
+      $http.post('f_dev.php?action=storage_clear_all', body).success(function (d) {
         if (typeof Alertify !== 'undefined' && Alertify.log) {
           if (d && d.ok) {
             var m = 'Cleared ' + d.cleared + ' ' + side + ' file(s)';
             if (d.pruned) m += '; pruned security.log (kept ' + d.pruned.kept + ', removed ' + d.pruned.removed + ')';
             Alertify.log.success(m);
-          } else { Alertify.log.error('Clear all had errors'); }
+          } else { Alertify.log.error((d && d.error) || 'Clear all had errors'); }
+        }
+        $scope.devStorageLoad();
+      }).error(function (d) {
+        if (typeof Alertify !== 'undefined' && Alertify.log) {
+          Alertify.log.error((d && d.error) || 'Clear all had errors');
         }
         $scope.devStorageLoad();
       });
     };
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm(msg, go, {title: 'Clear all ' + side + ' files', yesLabel: 'Clear All', noLabel: 'Cancel'});
-    } else if (window.confirm('Clear all ' + side + ' files?')) { go(); }
+    $scope.devStorageClearAllConfirm = {
+      side: side,
+      shortPrompt: shortPrompt,
+      detail: detail,
+      expectedMeasuredTarget: expectedTarget,
+      go: go
+    };
   };
   // "view" selects the file in the EXISTING log viewer below (no separate pane).
   $scope.devStorageView = function (f) {
@@ -5115,24 +8418,48 @@ angular.module('Scripta.controllers', [])
     $scope.devLog.source = id;
     $scope.devLogReset();
   };
+  $scope.devStorageFileKey = function (f) {
+    if (!f) return '';
+    return f.path || (f.view ? ('view:' + f.view + ':' + (f.name || '')) : (f.name || ''));
+  };
+  $scope.devStorageFileClearConfirm = {key: '', shortPrompt: '', detail: '', go: null};
+  $scope.devStorageClearCancel = function () {
+    if (!$scope.devStorageFileClearConfirm) return;
+    $scope.devStorageFileClearConfirm.key = '';
+    $scope.devStorageFileClearConfirm.go = null;
+  };
+  $scope.devStorageClearConfirmGo = function () {
+    var fn = $scope.devStorageFileClearConfirm && $scope.devStorageFileClearConfirm.go;
+    if (typeof fn !== 'function') return;
+    $scope.devStorageClearCancel();
+    fn();
+  };
   $scope.devStorageClear = function (f) {
     if (!f || !f.clearable) return;
-    if (f.view === 'measured-rates') { $scope.devMeasuredClear(); return; }
-    var go = function () {
-      $http.post('f_dev.php?action=storage_clear', {path: f.path}).success(function (d) {
-        if (d && d.ok) { $scope.devStorageLoad(); }
-        else if (typeof Alertify !== 'undefined' && Alertify.log) Alertify.log.error((d && d.error) || 'clear failed');
-      });
-    };
-    var onSd = (f.path.indexOf('/run/') !== 0);
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm(
-        '<p>Truncate <code>' + $scope.bsHtmlEscape(f.path) + '</code> to 0 bytes?</p>' +
-        (onSd ? '<p>This file is on the <b>SD card</b>.</p>' : ''),
-        go, {title: 'Clear log', yesLabel: 'Clear', noLabel: 'Cancel'});
-    } else if (window.confirm('Truncate ' + f.path + ' to 0 bytes?' + (onSd ? ' (on the SD card)' : ''))) {
-      go();
+    var key = $scope.devStorageFileKey(f);
+    if (!key) return;
+    if (f.view === 'measured-rates') {
+      if ($scope.devMeasuredBusy) return;
+      $scope.devStorageFileClearConfirm = {
+        key: key,
+        shortPrompt: 'Clear Measured Rates?',
+        detail: 'Clear all personal measured-rate history and buffered measurements? Current rate windows will restart. Miner counters, clocks and lab references stay unchanged.',
+        go: function () { $scope.devMeasuredUpdate('clear'); }
+      };
+      return;
     }
+    var onSd = (f.path.indexOf('/run/') !== 0);
+    $scope.devStorageFileClearConfirm = {
+      key: key,
+      shortPrompt: onSd ? 'Clear SD file?' : 'Clear file?',
+      detail: 'Truncate ' + f.path + ' to 0 bytes?' + (onSd ? ' This file is on the SD card.' : ''),
+      go: function () {
+        $http.post('f_dev.php?action=storage_clear', {path: f.path}).success(function (d) {
+          if (d && d.ok) { $scope.devStorageLoad(); }
+          else if (typeof Alertify !== 'undefined' && Alertify.log) Alertify.log.error((d && d.error) || 'clear failed');
+        });
+      }
+    };
   };
   // Storage keeps its own cadence. Board health is read on the activity poller
   // so the unified Boards tab does not run a second timer.
@@ -5160,6 +8487,7 @@ angular.module('Scripta.controllers', [])
   $scope.devBoards = {rows: [], updated: 0, error: '', loading: false};
   var devHealthGen = 0;
   var devToolsDestroyed = false;
+  var devStorageTimer = null;
   function devHealthDrop() {
     devHealthGen++;
     if (devToolsDestroyed) return;
@@ -5377,6 +8705,15 @@ angular.module('Scripta.controllers', [])
     if (!b || !b[group]) return '\u2014';
     return $scope.devActivityNum(b[group][field]);
   };
+  $scope.devActivityFwText = function (b) {
+    if (!b || b.fw_ver === null || b.fw_ver === undefined) return '\u2014';
+    var n = Number(b.fw_ver);
+    if (!isFinite(n)) return String(b.fw_ver);
+    var hex = '0x' + n.toString(16).toUpperCase();
+    if (b.bridge_dev_mode === true) return hex + ' (V2 dev)';
+    if (b.bridge_multi_algo === true) return hex + ' (V2)';
+    return hex;
+  };
   $scope.devActivityLocked = function () {
     if (!window.bsDevActivity || !window.bsDevActivity.traceLocked) return true;
     return window.bsDevActivity.traceLocked($scope.devActivity);
@@ -5392,14 +8729,18 @@ angular.module('Scripta.controllers', [])
     if (op !== 'enable' && op !== 'disable') return;
     devActivityMutate(op);
   };
+  $scope.devActivityClearConfirm = false;
   $scope.devActivityClear = function () {
     if ($scope.devActivityLocked()) return;
-    var go = function () { devActivityMutate('clear'); };
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm('<p>Clear the trace?</p>', go, {title: 'Clear trace', yesLabel: 'Clear', noLabel: 'Cancel'});
-    } else if (window.confirm('Clear the trace?')) {
-      go();
-    }
+    $scope.devActivityClearConfirm = true;
+  };
+  $scope.devActivityClearCancel = function () {
+    $scope.devActivityClearConfirm = false;
+  };
+  $scope.devActivityConfirmClear = function () {
+    if ($scope.devActivityLocked()) return;
+    $scope.devActivityClearConfirm = false;
+    devActivityMutate('clear');
   };
   $scope.devActivityExport = function () {
     devActivityMutate('export', function () { devActivityDownload(); });
@@ -5416,15 +8757,35 @@ angular.module('Scripta.controllers', [])
       return;
     }
     bsDevTabSave(tab);
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      if (tab === 'api') document.body.classList.add('bs-route-dev-api');
+      else document.body.classList.remove('bs-route-dev-api');
+    }
+    $scope.devActivityClearConfirm = false;
+    $scope.devLogClearConfirm = false;
+    $scope.devLogClearPrompt = '';
+    $scope.devLogClearTarget = null;
+    if (typeof $scope.devStorageClearAllCancel === 'function') $scope.devStorageClearAllCancel();
+    if (typeof $scope.devStorageClearCancel === 'function') $scope.devStorageClearCancel();
+    if (typeof $scope.devMeasuredClearCancel === 'function') $scope.devMeasuredClearCancel();
+    if (typeof $scope.devMeasuredResetBoardCancel === 'function') $scope.devMeasuredResetBoardCancel();
+    if (typeof $scope.devFirmwareVerifyCancel === 'function') $scope.devFirmwareVerifyCancel();
     $scope.devStorageGen++;
+    if (devStorageTimer && $timeout.cancel) {
+      $timeout.cancel(devStorageTimer);
+      devStorageTimer = null;
+    }
     if (tab === 'boards') devActivityStart();
     else devActivityStop();
     if (tab === 'logs') {
       var gen = $scope.devStorageGen;
       var tick = function () {
-        if (gen !== $scope.devStorageGen) return;
+        if (devToolsDestroyed || gen !== $scope.devStorageGen) return;
         $scope.devLogsRefresh();
-        $timeout(tick, 60000);
+        devStorageTimer = $timeout(function () {
+          devStorageTimer = null;
+          tick();
+        }, 60000);
       };
       tick();
     }
@@ -5435,7 +8796,7 @@ angular.module('Scripta.controllers', [])
   $scope.devFirmware = $scope.devFirmware || {};
   angular.extend($scope.devFirmware, angular.extend({status: null, verifying: false, reverting: false, dryOk: false, dryMsg: '', confirmText: '', output: '', error: '',
     flashingCustom: false, dryCustomOk: false, dryCustomMsg: '', enableText: '', enableOutput: '', enableError: '',
-    verifyError: '', verifyCanceled: false, statusError: '', flashRuntimeLabel: '~164s'}, $scope.devFirmware));
+    selectedVariant: '', verifyError: '', verifyCanceled: false, statusError: '', flashRuntimeLabel: '~164s'}, $scope.devFirmware));
   // While a DFU op runs, poll the on-device progress log + tick an elapsed timer
   // so the terminal overlay shows live stages and never looks frozen.
   $scope.devFwProgressPoll = function () {
@@ -5444,12 +8805,115 @@ angular.module('Scripta.controllers', [])
   $scope.devFwProgressStart = function (initialText) {
     $scope.devFwProgress = {text: initialText || '', startMs: Date.now(), elapsed: 0, cancelable: false};
   };
+  $scope.devFirmwareVariants = function () {
+    var st = $scope.devFirmware && $scope.devFirmware.status;
+    if (st && st.variants && st.variants.length) return st.variants;
+    return [
+      {id: 'v1', label: 'Custom V1 (Adjustable Clocks)', job_op: 'flash-custom', present: !!(st && st.custom_present), supports_clocks: true, supports_mixed_algo: false, is_dev: false},
+      {id: 'v2', label: 'Custom V2 (Adjustable Clocks + Per Board Algo)', job_op: 'flash-custom-v2', present: !!(st && st.custom_present), supports_clocks: true, supports_mixed_algo: true, is_dev: false}
+    ];
+  };
+  $scope.devFirmwareTargetOptions = function () {
+    var st = $scope.devFirmware && $scope.devFirmware.status;
+    var inHold = !!(st && (st.recovery_required || st.verification_hold || st.reconcile_hold));
+    var stockPresent = !!(st && (st.ready || st.recovery_required || (st.checks && st.checks[0] && st.checks[0].ok)));
+    var stockActive = !!(st && !inHold && st.last_identity && st.last_identity.identity === 'STOCK');
+    var opts = [{
+      id: 'stock',
+      label: 'Stock Firmware (Factory)',
+      job_op: 'revert',
+      present: stockPresent,
+      active: stockActive,
+      disabled: stockActive,
+      supports_clocks: false,
+      supports_mixed_algo: false,
+      is_dev: false,
+      is_stock: true
+    }];
+    var variants = $scope.devFirmwareVariants();
+    for (var i = 0; i < variants.length; i++) {
+      var v = angular.extend({}, variants[i]);
+      v.active = !!(v.active && !inHold);
+      v.disabled = v.active;
+      opts.push(v);
+    }
+    return opts;
+  };
+  $scope.devFirmwareSelectedVariantObj = function () {
+    var id = ($scope.devFirmware && $scope.devFirmware.selectedVariant) || '';
+    if (!id) return null;
+    var list = $scope.devFirmwareTargetOptions();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === id) return list[i];
+    }
+    return null;
+  };
+  var devFirmwareDryRunGen = 0;
+  $scope.devFirmwareVariantChanged = function () {
+    devFirmwareDryRunGen += 1;
+    var sel = $scope.devFirmwareSelectedVariantObj();
+    if (sel && sel.disabled) {
+      $scope.devFirmware.selectedVariant = '';
+    }
+    $scope.devFirmware.dryOk = false;
+    $scope.devFirmware.dryMsg = '';
+    $scope.devFirmware.confirmText = '';
+    $scope.devFirmware.error = '';
+    $scope.devFirmware.output = '';
+    $scope.devFirmware.dryCustomOk = false;
+    $scope.devFirmware.dryCustomMsg = '';
+    $scope.devFirmware.enableText = '';
+    $scope.devFirmware.enableError = '';
+    $scope.devFirmware.enableOutput = '';
+  };
+  $scope.devFirmwareSelectedOp = function () {
+    var v = $scope.devFirmwareSelectedVariantObj();
+    return (v && v.job_op) || '';
+  };
+  $scope.devFirmwareValidateDisabled = function () {
+    if ($scope.devFwBusy()) return true;
+    var sel = $scope.devFirmwareSelectedVariantObj();
+    if (!sel || sel.disabled) return true;
+    var st = $scope.devFirmware && $scope.devFirmware.status;
+    if (sel.id === 'stock') return !(st && (st.ready || st.recovery_required || st.verification_hold));
+    return !sel.present;
+  };
+  $scope.devFirmwareValidateLabel = function () {
+    var id = ($scope.devFirmware && $scope.devFirmware.selectedVariant) || '';
+    if (id === 'stock') return 'Validate stock image';
+    if (id === 'v1') return 'Validate V1 image';
+    if (id === 'v2') return 'Validate V2 image';
+    return 'Validate image';
+  };
+  $scope.devFirmwareDryRunSelected = function () {
+    var sel = $scope.devFirmwareSelectedVariantObj();
+    if (!sel || sel.disabled) return;
+    if (sel.id === 'stock') {
+      $scope.devFirmwareDryRun();
+      return;
+    }
+    $scope.devFirmwareDryRunCustom();
+  };
   $scope.devFirmwareStatus = function () {
     $scope.devFirmware.statusError = '';
     $http.get('f_dev.php?action=firmware_status').success(function (d) {
       if (d && d.ok) {
         $scope.devFirmware.status = d;
         $scope.devFirmware.flashRuntimeLabel = d.flash_runtime_label || '~164s';
+        if (!d.apply_pending && d.clocks_supported === false && $scope.settings && $scope.settings.userAdjustableClocks) {
+          $scope.settings.userAdjustableClocks = false;
+          if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        }
+        if (d.apply_pending) {
+          $scope.devFirmware.statusError = 'Host settings finalization is still busy; refresh Firmware status shortly.';
+        }
+        if ($scope.devFirmware.selectedVariant) {
+          var sel = $scope.devFirmwareSelectedVariantObj();
+          if (!sel || sel.disabled) {
+            $scope.devFirmware.selectedVariant = '';
+            $scope.devFirmwareVariantChanged();
+          }
+        }
       } else {
         $scope.devFirmware.statusError = 'Could not load firmware status.';
       }
@@ -5457,13 +8921,29 @@ angular.module('Scripta.controllers', [])
       $scope.devFirmware.statusError = 'Could not load firmware status.';
     });
   };
+  $scope.devFirmwareVerifyConfirm = {open: false, pause: '', go: null};
+  $scope.devFirmwareVerifyCancel = function () {
+    $scope.devFirmwareVerifyConfirm = {open: false, pause: '', go: null};
+  };
+  $scope.devFirmwareVerifyConfirmGo = function () {
+    var fn = $scope.devFirmwareVerifyConfirm && $scope.devFirmwareVerifyConfirm.go;
+    if (!$scope.devFirmwareVerifyConfirm || !$scope.devFirmwareVerifyConfirm.open || typeof fn !== 'function') return;
+    $scope.devFirmwareVerifyCancel();
+    fn();
+  };
   $scope.devFirmwareVerify = function () {
     bsDevTabFirmware();
     var go = function () {
       $scope.devFirmware.verifyError = '';
       $scope.devFirmware.verifyCanceled = false;
-      $scope.bsFirmwareStartJob('verify', {}, 'Reading bridge-chip firmware...', function () {
+      $scope.bsFirmwareStartJob('verify', {}, 'Reading bridge-chip firmware...', function (d) {
         $scope.bsSettingsFirmwareOverlayClose();
+        var result = d && d.result ? d.result : {};
+        var id = ((result.identity || '') + '').toUpperCase();
+        if (id && id.indexOf('CUSTOM') === -1) {
+          if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+          if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        }
         $scope.devFirmwareStatus();
       }, function (d) {
         $scope.bsSettingsFirmwareOverlayClose();
@@ -5473,36 +8953,51 @@ angular.module('Scripta.controllers', [])
         } else {
           $scope.devFirmware.verifyError = result.message || 'Could not verify the bridge.';
         }
+        if (!result.apply_pending && !result.no_state_change &&
+            (result.cap_cleared || result.cap_clear_failed ||
+            (result.cap_synced && ((result.identity || '') + '').toUpperCase().indexOf('CUSTOM') === -1))) {
+          if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+          if ($scope.bsSaveUserSettingsBaselineField) $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        }
         $scope.devFirmwareStatus();
       });
     };
     var pause = $scope.devFirmwareRuntimeLabel('verify');
-    var msg = '<p>Reading the chip enters DFU mode and <b>pauses mining for ' + pause + '</b> (it restarts automatically). Nothing is written.</p>';
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm(msg, go, {title: 'Verify chip', yesLabel: 'Read chip', noLabel: 'Cancel'});
-    } else if (window.confirm('Reading the chip pauses mining ' + pause + '. Continue?')) { go(); }
+    $scope.devFirmwareVerifyConfirm = {open: true, pause: pause, go: go};
   };
   $scope.devFirmwareDryRun = function () {
     bsDevTabFirmware();
+    var opts = $scope.devFirmwareTargetOptions();
+    if (opts[0] && opts[0].disabled) return;
+    var gen = ++devFirmwareDryRunGen;
+    var requestedVariant = ($scope.devFirmware && $scope.devFirmware.selectedVariant) || '';
     $scope.devFirmware.error = '';
     $http.post('f_dev.php?action=firmware_revert', {dry_run: true}).success(function (d) {
+      if (gen !== devFirmwareDryRunGen || (($scope.devFirmware && $scope.devFirmware.selectedVariant) || '') !== requestedVariant) return;
       $scope.devFirmware.dryOk = !!(d && d.ok);
       $scope.devFirmware.dryMsg = (d && d.output) || '';
       if (!$scope.devFirmware.dryOk) $scope.devFirmware.error = (d && d.error) || 'dry run failed';
+    }).error(function () {
+      if (gen !== devFirmwareDryRunGen || (($scope.devFirmware && $scope.devFirmware.selectedVariant) || '') !== requestedVariant) return;
+      $scope.devFirmware.dryOk = false;
+      $scope.devFirmware.error = 'dry run request failed';
     });
   };
   $scope.devFirmwareRevert = function () {
     bsDevTabFirmware();
-    if (!$scope.devFirmware.dryOk || $scope.devFirmware.confirmText !== 'REVERT') return;
+    var opts = $scope.devFirmwareTargetOptions();
+    if ((opts[0] && opts[0].disabled) || !$scope.devFirmware.dryOk || $scope.devFirmware.confirmText !== 'REVERT') return;
+    var allowMixedClear = !!($scope.devFirmware.status && $scope.devFirmware.status.mixed_assignments_active);
     var go = function () {
       $scope.devFirmware.error = '';
       $scope.devFirmware.output = '';
       $scope.bsFirmwareRequestReloadAfterResult();
-      $scope.bsFirmwareStartJob('revert', {confirm: 'REVERT'}, 'Flashing stock firmware...', function (d) {
+      $scope.bsFirmwareStartJob('revert', {confirm: 'REVERT', allow_mixed_clear: allowMixedClear}, 'Flashing stock firmware...', function (d) {
         $scope.bsSettingsFirmwareOverlayClose();
         var result = d && d.result ? d.result : {};
-        $scope.devFirmware.output = (d && d.progress) || '';
+        $scope.devFirmware.output = '';
         $scope.devFirmware.confirmText = ''; $scope.devFirmware.dryOk = false;
+        $scope.devFirmware.selectedVariant = '';
         if (result.elapsed) $scope.devFirmware.flashRuntimeLabel = '~' + result.elapsed + 's';
         if ($scope.settings) $scope.settings.userAdjustableClocks = false;
         $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
@@ -5513,7 +9008,7 @@ angular.module('Scripta.controllers', [])
         var result = d && d.result ? d.result : {};
         $scope.devFirmware.output = (d && d.progress) || '';
         $scope.devFirmware.error = result.message || 'revert reported no success';
-        if (result.finished_at) {
+        if (result.finished_at && !result.apply_pending && !result.no_state_change) {
           if ($scope.settings) $scope.settings.userAdjustableClocks = false;
           $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
         }
@@ -5521,8 +9016,11 @@ angular.module('Scripta.controllers', [])
       });
     };
     var pause = $scope.devFirmwareRuntimeLabel('revert');
+    var mixedNote = ($scope.devFirmware.status && $scope.devFirmware.status.mixed_assignments_active)
+      ? '<p>Mixed board algorithms are active &mdash; board pool assignments will be cleared to <b>Idle</b> automatically before restarting.</p>' : '';
     var msg = '<p style="text-align:center">This flashes the <b>stock</b> firmware back onto the STM32F407 bridge chip.</p>' +
               '<p>Take a validated pre-flash backup, write the stock image, and read-back-verifies (reversible).</p>' +
+              mixedNote +
               '<p style="text-align:center">Estimated total: ' + pause + ', including backup, write, readback and restart.<br>Do not power off while the operation is running.</p>';
     if (typeof $scope.bsConfirm === 'function') {
       $scope.bsConfirm(msg, go, {title: 'Revert chip to stock', boxClass: 'bs-modal-warn', lockBackdrop: true, yesLabel: 'Flash stock now', noLabel: 'Cancel'});
@@ -5530,28 +9028,54 @@ angular.module('Scripta.controllers', [])
   };
   $scope.devFirmwareDryRunCustom = function () {
     bsDevTabFirmware();
+    var variant = ($scope.devFirmware && $scope.devFirmware.selectedVariant) || '';
+    var sel = $scope.devFirmwareSelectedVariantObj();
+    if (!variant || variant === 'stock' || (sel && sel.disabled)) return;
+    var gen = ++devFirmwareDryRunGen;
     $scope.devFirmware.enableError = '';
-    $http.post('f_dev.php?action=firmware_flash_custom', {dry_run: true}).success(function (d) {
+    $http.post('f_dev.php?action=firmware_flash_custom', {dry_run: true, variant: variant}).success(function (d) {
+      if (gen !== devFirmwareDryRunGen || ($scope.devFirmware && $scope.devFirmware.selectedVariant) !== variant) return;
       $scope.devFirmware.dryCustomOk = !!(d && d.ok);
       $scope.devFirmware.dryCustomMsg = (d && d.output) || '';
       if (!$scope.devFirmware.dryCustomOk) $scope.devFirmware.enableError = (d && d.error) || 'dry run failed';
+    }).error(function () {
+      if (gen !== devFirmwareDryRunGen || ($scope.devFirmware && $scope.devFirmware.selectedVariant) !== variant) return;
+      $scope.devFirmware.dryCustomOk = false;
+      $scope.devFirmware.enableError = 'dry run request failed';
     });
   };
   $scope.devFirmwareFlashCustom = function () {
     bsDevTabFirmware();
-    if (!$scope.devFirmware.dryCustomOk || $scope.devFirmware.enableText !== 'ENABLE') return;
+    var variant = ($scope.devFirmware && $scope.devFirmware.selectedVariant) || '';
+    var sel = $scope.devFirmwareSelectedVariantObj();
+    if (!variant || variant === 'stock' || (sel && sel.disabled) || !$scope.devFirmware.dryCustomOk || $scope.devFirmware.enableText !== 'ENABLE') return;
+    var op = $scope.bsFirmwareOpForVariant ? $scope.bsFirmwareOpForVariant(variant) : 'flash-custom';
+    var label = $scope.bsFirmwareVariantLabel ? $scope.bsFirmwareVariantLabel(variant) : 'Custom V1 (Adjustable Clocks)';
+    var shortName = variant === 'v2' ? 'V2' : 'V1';
+    var allowMixedClear = !!(variant === 'v1' && $scope.devFirmware.status && $scope.devFirmware.status.mixed_assignments_active);
     var go = function () {
       $scope.devFirmware.enableError = '';
       $scope.devFirmware.enableOutput = '';
       $scope.bsFirmwareRequestReloadAfterResult();
-      $scope.bsFirmwareStartJob('flash-custom', {confirm: 'ENABLE'}, 'Flashing adjustable-clock firmware...', function (d) {
+      $scope.bsFirmwareStartJob(op, {confirm: 'ENABLE', variant: variant, allow_mixed_clear: allowMixedClear}, 'Flashing ' + label + ' firmware...', function (d) {
         $scope.bsSettingsFirmwareOverlayClose();
         var result = d && d.result ? d.result : {};
-        $scope.devFirmware.enableOutput = (d && d.progress) || '';
+        $scope.devFirmware.enableOutput = '';
         $scope.devFirmware.enableText = ''; $scope.devFirmware.dryCustomOk = false;
+        $scope.devFirmware.selectedVariant = '';
         if (result.elapsed) $scope.devFirmware.flashRuntimeLabel = '~' + result.elapsed + 's';
-        if ($scope.settings) $scope.settings.userAdjustableClocks = true;
-        $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        if (result.clocks_enable_failed) {
+          if ($scope.settings) $scope.settings.userAdjustableClocks = false;
+          if ($scope.settingsFeatures) $scope.settingsFeatures.userAdjustableClocks = false;
+          $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
+          $scope.devFirmware.enableError = result.message || (label + ' firmware installed, but Adjustable Clocks could not be enabled automatically and remains OFF.');
+          if (typeof Alertify !== 'undefined' && Alertify.log && typeof Alertify.log.create === 'function') {
+            Alertify.log.create('warning', $scope.devFirmware.enableError);
+          }
+        } else {
+          if ($scope.settings) $scope.settings.userAdjustableClocks = true;
+          $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
+        }
         $scope.devFirmwareStatus();
       }, function (d) {
         $scope.bsSettingsFirmwareOverlayClose();
@@ -5559,20 +9083,23 @@ angular.module('Scripta.controllers', [])
         var result = d && d.result ? d.result : {};
         $scope.devFirmware.enableOutput = (d && d.progress) || '';
         $scope.devFirmware.enableError = result.message || 'flash reported no success';
-        if (result.finished_at) {
+        if (result.finished_at && !result.apply_pending && !result.no_state_change) {
           if ($scope.settings) $scope.settings.userAdjustableClocks = false;
           $scope.bsSaveUserSettingsBaselineField('userAdjustableClocks');
         }
         $scope.devFirmwareStatus();
       });
     };
-    var pause = $scope.devFirmwareRuntimeLabel('flash-custom');
-    var msg = '<p style="text-align:center">This flashes the <b>adjustable-clock (V1)</b> firmware onto the STM32F407 bridge chip</p>' +
+    var pause = $scope.devFirmwareRuntimeLabel(op);
+    var mixedNote = (variant === 'v1' && $scope.devFirmware.status && $scope.devFirmware.status.mixed_assignments_active)
+      ? '<p>Mixed board algorithms are active &mdash; board pool assignments will be cleared to <b>Idle</b> automatically before restarting.</p>' : '';
+    var msg = '<p style="text-align:center">This flashes the <b>' + $scope.bsHtmlEscape(label) + '</b> firmware onto the STM32F407 bridge chip.</p>' +
               '<p>Take a validated pre-flash backup, write the image, and read-back-verifies (reversible).</p>' +
+              mixedNote +
               '<p style="text-align:center">Estimated total: ' + pause + ', including backup, write, readback and restart.<br>Do not power off while the operation is running.</p>';
     if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm(msg, go, {title: 'Enable adjustable clocks', boxClass: 'bs-modal-warn', lockBackdrop: true, yesLabel: 'Flash V1 now', noLabel: 'Cancel'});
-    } else if (window.confirm('Flash adjustable-clock firmware now? Mining pauses ' + pause + '.')) { go(); }
+      $scope.bsConfirm(msg, go, {title: 'Flash ' + shortName + ' firmware', boxClass: 'bs-modal-warn', lockBackdrop: true, yesLabel: 'Flash ' + shortName + ' now', noLabel: 'Cancel'});
+    } else if (window.confirm('Flash ' + label + ' firmware now? Mining pauses ' + pause + '.')) { go(); }
   };
   $scope.devLogJournalSources = {
     recorder: true,
@@ -5617,6 +9144,9 @@ angular.module('Scripta.controllers', [])
     $scope.devLog.status = '';
     $scope.devLog.seen = {};
     $scope.devLog.seenOrder = [];
+    $scope.devLogClearConfirm = false;
+    $scope.devLogClearPrompt = '';
+    $scope.devLogClearTarget = null;
   };
   $scope.devLogIsSecurity = function () { return $scope.devLog.source === 'path:/opt/scripta/var/security.log'; };
   $scope.devLogIsSsh = function () { return $scope.devLog.source === 'ssh'; };
@@ -5630,6 +9160,7 @@ angular.module('Scripta.controllers', [])
   };
   $scope.devLogCanClear = function () {
     if ($scope.devLogIsPruneOnly()) return false;
+    if ($scope.devLog.source === 'firmware_progress' || $scope.devLog.source === 'firmware_firstboot') return false;
     if ($scope.devLog.source.indexOf('path:') === 0) {
       var opt = $scope.devLogCurrentOption();
       return !!(opt && opt.clearable);
@@ -5640,65 +9171,94 @@ angular.module('Scripta.controllers', [])
     var opt = $scope.devLogCurrentOption();
     return (opt && opt.history) ? 'Clear History' : 'Clear Logs';
   };
-  $scope.devLogPrune = function () {
-    var ssh = $scope.devLogIsSsh();
-    var go = function () {
-      var request = ssh ? {source: 'ssh', days: 7} : {path: '/opt/scripta/var/security.log', days: 7};
-      $http.post('f_dev.php?action=log_prune', request).success(function (d) {
-        if (d && d.ok) {
-          if (typeof Alertify !== 'undefined' && Alertify.log) {
-            if (ssh) Alertify.log.success(d.note || 'SSH view retains the latest 7 days');
-            else Alertify.log.success('Pruned security.log: kept ' + d.kept + ', removed ' + d.removed + ' older than ' + d.days + ' days');
-          }
-          $scope.devLogReset();
-        } else if (typeof Alertify !== 'undefined' && Alertify.log) {
-          Alertify.log.error('Prune failed: ' + ((d && d.error) || 'unknown'));
-        }
-      });
-    };
-    var sourceLabel = ssh ? '<code>ssh.log</code>' : '<code>security.log</code>';
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm('<p>Prune ' + sourceLabel + ' to retain the latest <b>7 days</b>?</p>' +
-        (ssh ? '<p>The shared system journal is not erased.</p>' : ''), go,
-        {title: ssh ? 'Prune SSH log view' : 'Prune security log', yesLabel: 'Prune (keep 7 days)', noLabel: 'Cancel'});
-    } else if (window.confirm('Prune ' + (ssh ? 'ssh.log' : 'security.log') + ' to the last 7 days?')) { go(); }
-  };
   $scope.devLogClear = function () {
     $scope.devLog.text = '';
     $scope.devLog.status = '';
   };
+  $scope.devLogClearConfirm = false;
+  $scope.devLogClearPrompt = '';
+  $scope.devLogClearDetail = '';
+  $scope.devLogClearBtnLabel = 'Clear';
+  $scope.devLogClearTarget = null;
+  $scope.devLogClearing = false;
+  $scope.devLogPrune = function () {
+    if ($scope.devLogClearing) return;
+    var ssh = $scope.devLogIsSsh();
+    $scope.devLogClearTarget = {prune: true, ssh: ssh};
+    $scope.devLogClearPrompt = 'Prune ' + (ssh ? 'ssh.log' : 'security.log') + ' (keep 7d)?';
+    $scope.devLogClearDetail = 'Prune ' + (ssh ? 'ssh.log' : 'security.log') + ' to retain the latest 7 days?' +
+      (ssh ? ' The shared system journal is not erased.' : '');
+    $scope.devLogClearBtnLabel = 'Prune';
+    $scope.devLogClearConfirm = true;
+  };
   $scope.devLogClearSource = function () {
+    if ($scope.devLogClearing) return;
     var src = $scope.devLog.source || 'sgminer';
     var target = $scope.devLogTargetForSource();
     var label = src;
     angular.forEach($scope.devLogSourceList, function (s) {
       if (s.id === src) label = s.label;
     });
-    var doClear = function () {
-      $http.post('f_dev.php?action=log_clear', {source: src, target: target})
+    var prompt = ($scope.devLogClearLabel() === 'Clear History' ? 'Clear history for ' : 'Clear logs for ') + label + '?';
+    if ($scope.devLogJournalSources[src]) {
+      prompt = 'Clear view for ' + label + '?';
+    }
+    $scope.devLogClearTarget = {src: src, target: target, label: label};
+    $scope.devLogClearPrompt = prompt;
+    $scope.devLogClearDetail = prompt;
+    $scope.devLogClearBtnLabel = 'Clear';
+    $scope.devLogClearConfirm = true;
+  };
+  $scope.devLogClearCancel = function () {
+    $scope.devLogClearConfirm = false;
+    $scope.devLogClearTarget = null;
+  };
+  $scope.devLogConfirmClear = function () {
+    var pending = $scope.devLogClearTarget;
+    if (!pending || $scope.devLogClearing) return;
+    $scope.devLogClearing = true;
+    $scope.devLogClearConfirm = false;
+    $scope.devLogClearTarget = null;
+    if (pending.prune) {
+      var ssh = !!pending.ssh;
+      var request = ssh ? {source: 'ssh', days: 7} : {path: '/opt/scripta/var/security.log', days: 7};
+      $http.post('f_dev.php?action=log_prune', request)
         .success(function (d) {
+          $scope.devLogClearing = false;
           if (d && d.ok) {
+            if (typeof Alertify !== 'undefined' && Alertify.log) {
+              if (ssh) Alertify.log.success(d.note || 'SSH view retains the latest 7 days');
+              else Alertify.log.success('Pruned security.log: kept ' + d.kept + ', removed ' + d.removed + ' older than ' + d.days + ' days');
+            }
             $scope.devLogReset();
             $scope.devStorageLoad();
-            Alertify.log.success((d.note || 'Cleared log') + ': ' + (d.path || label));
-          } else {
-            Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
+          } else if (typeof Alertify !== 'undefined' && Alertify.log) {
+            Alertify.log.error('Prune failed: ' + ((d && d.error) || 'unknown'));
           }
         })
         .error(function (d) {
-          Alertify.log.error('Clear failed: ' + ((d && d.error) || 'request failed'));
+          $scope.devLogClearing = false;
+          if (typeof Alertify !== 'undefined' && Alertify.log) {
+            Alertify.log.error('Prune failed: ' + ((d && d.error) || 'request failed'));
+          }
         });
-    };
-    var message = ($scope.devLogClearLabel() === 'Clear History' ? 'Clear history for ' : 'Clear logs for ') +
-      $scope.bsHtmlEscape(label) + '?';
-    if ($scope.devLogJournalSources[src]) {
-      message = 'Clear selected source view for ' + $scope.bsHtmlEscape(label) + '? Other log sources are unchanged.';
+      return;
     }
-    if (typeof $scope.bsConfirm === 'function') {
-      $scope.bsConfirm(message, doClear);
-    } else {
-      doClear();
-    }
+    $http.post('f_dev.php?action=log_clear', {source: pending.src, target: pending.target})
+      .success(function (d) {
+        $scope.devLogClearing = false;
+        if (d && d.ok) {
+          $scope.devLogReset();
+          $scope.devStorageLoad();
+          Alertify.log.success((d.note || 'Cleared log') + ': ' + (d.path || pending.label));
+        } else {
+          Alertify.log.error('Clear failed: ' + ((d && d.error) || 'unknown'));
+        }
+      })
+      .error(function (d) {
+        $scope.devLogClearing = false;
+        Alertify.log.error('Clear failed: ' + ((d && d.error) || 'request failed'));
+      });
   };
   $scope.devLogTargetChanged = function () {
     $scope.devLogReset();
@@ -5801,9 +9361,44 @@ angular.module('Scripta.controllers', [])
       devLogSchedule();
     }, 2000);
   };
+  var onDevFlipKeyDown = null;
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    onDevFlipKeyDown = function (e) {
+      if ((e.key === 'Escape' || e.keyCode === 27) &&
+          ($scope.devActivityClearConfirm || $scope.devLogClearConfirm ||
+           ($scope.devStorageClearAllConfirm && $scope.devStorageClearAllConfirm.side) ||
+           ($scope.devStorageFileClearConfirm && $scope.devStorageFileClearConfirm.key) ||
+           ($scope.devMeasuredClearConfirm && $scope.devMeasuredClearConfirm.open) ||
+           ($scope.devMeasuredResetConfirm && $scope.devMeasuredResetConfirm.board !== null) ||
+           ($scope.devFirmwareVerifyConfirm && $scope.devFirmwareVerifyConfirm.open))) {
+        $scope.$apply(function () {
+          $scope.devActivityClearConfirm = false;
+          $scope.devLogClearConfirm = false;
+          $scope.devLogClearTarget = null;
+          if (typeof $scope.devStorageClearAllCancel === 'function') $scope.devStorageClearAllCancel();
+          if (typeof $scope.devStorageClearCancel === 'function') $scope.devStorageClearCancel();
+          if (typeof $scope.devMeasuredClearCancel === 'function') $scope.devMeasuredClearCancel();
+          if (typeof $scope.devMeasuredResetBoardCancel === 'function') $scope.devMeasuredResetBoardCancel();
+          if (typeof $scope.devFirmwareVerifyCancel === 'function') $scope.devFirmwareVerifyCancel();
+        });
+      }
+    };
+    document.addEventListener('keydown', onDevFlipKeyDown);
+  }
   $scope.$on('$destroy', function () {
     devLogDestroyed = true;
     devToolsDestroyed = true;
+    if (typeof document !== 'undefined' && document.body && document.body.classList) {
+      document.body.classList.remove('bs-route-dev-api');
+    }
+    $scope.devStorageGen++;
+    if (devStorageTimer && $timeout.cancel) {
+      $timeout.cancel(devStorageTimer);
+      devStorageTimer = null;
+    }
+    if (onDevFlipKeyDown && typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('keydown', onDevFlipKeyDown);
+    }
     if (devLogTimer) $timeout.cancel(devLogTimer);
     devHealthDrop();
     if (devActivityPoller) devActivityPoller.destroy();
@@ -6034,6 +9629,18 @@ angular.module('Scripta.controllers', [])
   $scope.restoring = 0;
   $scope.backupBusy = false;
   $scope.backupCsrf = '';
+  $scope.bsBackupDeleteConfirm = false;
+  $scope.bsBackupDeleteTarget = '';
+  $scope.bsBackupRestoreConfirm = false;
+  $scope.bsBackupRestoreTarget = '';
+  $scope.bsBackupConfirmMode = 'delete';
+  $scope.bsBackupConfirmLabel = '';
+  function clearDeleteConfirm() {
+    $scope.bsBackupDeleteConfirm = false;
+    $scope.bsBackupDeleteTarget = '';
+    $scope.bsBackupRestoreConfirm = false;
+    $scope.bsBackupRestoreTarget = '';
+  }
   function backupResult(d) {
     if (d && d.csrf) $scope.backupCsrf = d.csrf;
     if (d && d.info) angular.forEach(d.info, function(v) { Alertify.log.create(v.type, v.text); });
@@ -6063,15 +9670,17 @@ angular.module('Scripta.controllers', [])
 
   $scope.backupLocal = function() {
     if ($scope.backupBusy || !$scope.backupCsrf) return null;
+    clearDeleteConfirm();
     $scope.backupBusy = true;
     return backupMutation({name:$scope.backupName, backup:'[]', csrf:$scope.backupCsrf}).then(function(response) {
+      $scope.backupBusy = false;
       var ok = backupResult(response.data);
       if (ok) $scope.reload();
       return ok;
     }, function(response) {
-      backupResult(response.data); return false;
-    }).finally(function() {
       $scope.backupBusy = false;
+      backupResult(response.data);
+      return false;
     });
   };
 
@@ -6094,10 +9703,15 @@ angular.module('Scripta.controllers', [])
     var form = new FormData();
     form.append('file', file);
     form.append('csrf', $scope.backupCsrf);
+    clearDeleteConfirm();
     $scope.backupBusy = true;
     $http.post('f_backup.php', form, {transformRequest:angular.identity, headers:{'Content-Type':undefined}}).then(function(response) {
+      $scope.backupBusy = false;
       if (backupResult(response.data)) $scope.reload();
-    }, function(response) { backupResult(response.data); }).finally(function() { $scope.backupBusy = false; });
+    }, function(response) {
+      $scope.backupBusy = false;
+      backupResult(response.data);
+    });
   };
   $scope.bsChooseBackupFile = function() {
     if (!$scope.backupBusy && $scope.backupCsrf) document.getElementById('bsBackupFile').click();
@@ -6110,33 +9724,46 @@ angular.module('Scripta.controllers', [])
   $scope.restore = function() {
     var selected = $scope.backups[$scope.restoring];
     if (!selected || $scope.backupBusy || !$scope.backupCsrf) return;
-    $scope.bsConfirm('Replace application settings and history, then restart the miner? Restored network settings require a separate review and apply.', function() {
-      if ($scope.backupBusy) return;
-      $scope.backupBusy = true;
-      backupMutation({restore:selected.dir, csrf:$scope.backupCsrf}).then(function(response) {
-        if (!backupResult(response.data)) return;
-        $scope.syncDelay(300,'settings');
-        $scope.syncDelay(600,'pools');
-        $scope.syncDelay(900,'options');
-        $timeout(function() {
-          $http.post('f_blakestream.php?action=restart', {}).success(function(d) {
-            if (d && d.info) {
-              angular.forEach(d.info, function(v) { Alertify.log.create(v.type, v.text); });
-            } else if (d && d.ok && d.restarted) {
-              Alertify.log.create('info', 'Miner: restart triggered');
-            } else if (d && d.ok && d.restart_pending) {
-              Alertify.log.create('warning', d.message || 'Miner restart pending; automatic helper repair will retry shortly');
-            } else if (d && d.ok === false) {
-              Alertify.log.create('danger', d.error || 'Settings restored, but miner restart failed');
-            }
-          }).error(function() { Alertify.log.create('danger', 'Settings restored, but miner restart failed'); });
-        }, 900);
-      }, function(response) { backupResult(response.data); }).finally(function() { $scope.backupBusy = false; });
-    }, {title:'Restore backup', yesLabel:'Restore and Restart', noLabel:'Cancel'});
+    clearDeleteConfirm();
+    $scope.bsBackupConfirmMode = 'restore';
+    $scope.bsBackupConfirmLabel = selected.dir;
+    $scope.bsBackupRestoreTarget = selected.dir;
+    $scope.bsBackupRestoreConfirm = true;
+  };
+
+  $scope.bsConfirmRestoreBackup = function() {
+    var target = $scope.bsBackupRestoreTarget;
+    if (!target || $scope.backupBusy || !$scope.backupCsrf) return;
+    $scope.backupBusy = true;
+    clearDeleteConfirm();
+    backupMutation({restore:target, csrf:$scope.backupCsrf}).then(function(response) {
+      $scope.backupBusy = false;
+      if (!backupResult(response.data)) return;
+      $scope.syncDelay(300,'settings');
+      $scope.syncDelay(600,'pools');
+      $scope.syncDelay(900,'options');
+      $timeout(function() {
+        $http.post('f_blakestream.php?action=restart', {}).success(function(d) {
+          if (d && d.info) {
+            angular.forEach(d.info, function(v) { Alertify.log.create(v.type, v.text); });
+          } else if (d && d.ok && d.restarted) {
+            Alertify.log.create('info', 'Miner: restart triggered');
+          } else if (d && d.ok && d.restart_pending) {
+            Alertify.log.create('warning', d.message || 'Miner restart pending; automatic helper repair will retry shortly');
+          } else if (d && d.ok === false) {
+            Alertify.log.create('danger', d.error || 'Settings restored, but miner restart failed');
+          }
+        }).error(function() { Alertify.log.create('danger', 'Settings restored, but miner restart failed'); });
+      }, 900);
+    }, function(response) {
+      $scope.backupBusy = false;
+      backupResult(response.data);
+    });
   };
 
   $scope.reload = function(wait) {
     wait=wait||0;
+    clearDeleteConfirm();
     var syncNow = function(){
       $http.get('f_backup.php').success(function(d){
         if (d.csrf) $scope.backupCsrf = d.csrf;
@@ -6168,6 +9795,7 @@ angular.module('Scripta.controllers', [])
   var origChoose = $scope.choose;
   $scope.choose = function(i) {
     origChoose(i);
+    clearDeleteConfirm();
     if ($scope.backups[i]) {
       $scope.renameInput = $scope.backups[i].dir;
     }
@@ -6176,22 +9804,51 @@ angular.module('Scripta.controllers', [])
   $scope.bsDeleteBackup = function() {
     var sel = $scope.backups[$scope.restoring];
     if (!sel || $scope.backupBusy || !$scope.backupCsrf) return;
-    $scope.bsConfirm(
-      'This cannot be undone.',
-      function() {
-        if ($scope.backupBusy) return;
-        $scope.backupBusy = true;
-        backupMutation({delete:sel.dir, csrf:$scope.backupCsrf}).then(function(response) {
-          if (backupResult(response.data)) { $scope.restoring = 0; $scope.reload(); }
-        }, function(response) { backupResult(response.data); }).finally(function() { $scope.backupBusy = false; });
-      },
-      {title: 'Delete backup "' + sel.dir + '"', yesLabel: 'Delete', noLabel: 'Cancel'}
-    );
+    clearDeleteConfirm();
+    $scope.bsBackupConfirmMode = 'delete';
+    $scope.bsBackupConfirmLabel = sel.dir;
+    $scope.bsBackupDeleteTarget = sel.dir;
+    $scope.bsBackupDeleteConfirm = true;
   };
+
+  $scope.bsCancelBackupConfirm = function() {
+    clearDeleteConfirm();
+  };
+
+  $scope.bsCancelDeleteBackup = function() {
+    clearDeleteConfirm();
+  };
+
+  $scope.bsConfirmDeleteBackup = function() {
+    var target = $scope.bsBackupDeleteTarget;
+    if (!target || $scope.backupBusy || !$scope.backupCsrf) return;
+    $scope.backupBusy = true;
+    clearDeleteConfirm();
+    backupMutation({delete:target, csrf:$scope.backupCsrf}).then(function(response) {
+      $scope.backupBusy = false;
+      if (backupResult(response.data)) { $scope.restoring = 0; $scope.reload(); }
+    }, function(response) {
+      $scope.backupBusy = false;
+      backupResult(response.data);
+    });
+  };
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && typeof $scope.$on === 'function') {
+    var onBackupKeyDown = function(e) {
+      if ((e.key === 'Escape' || e.keyCode === 27) && ($scope.bsBackupDeleteConfirm || $scope.bsBackupRestoreConfirm)) {
+        $scope.$apply(function() { clearDeleteConfirm(); });
+      }
+    };
+    document.addEventListener('keydown', onBackupKeyDown);
+    $scope.$on('$destroy', function() {
+      document.removeEventListener('keydown', onBackupKeyDown);
+    });
+  }
 
   $scope.bsRenameBackup = function() {
     var sel = $scope.backups[$scope.restoring];
     if (!sel || $scope.backupBusy || !$scope.backupCsrf) return;
+    clearDeleteConfirm();
     var newName = ($scope.renameInput || '').trim();
     if (!newName) {
       Alertify.log.create('danger', 'Rename: name cannot be empty');
@@ -6207,8 +9864,12 @@ angular.module('Scripta.controllers', [])
     }
     $scope.backupBusy = true;
     backupMutation({rename:sel.dir, to:newName, csrf:$scope.backupCsrf}).then(function(response) {
+      $scope.backupBusy = false;
       if (backupResult(response.data)) $scope.reload();
-    }, function(response) { backupResult(response.data); }).finally(function() { $scope.backupBusy = false; });
+    }, function(response) {
+      $scope.backupBusy = false;
+      backupResult(response.data);
+    });
   };
 
   $scope.reload();

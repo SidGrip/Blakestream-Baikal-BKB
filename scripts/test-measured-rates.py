@@ -206,7 +206,12 @@ class RatesTests(unittest.TestCase):
         self.assertTrue(all(not s['history_verified'] for s in samples.values()))
         for invalid in (1, 7, 33, -1, None, True):
             samples = build(1000, indices=(invalid, 30, 30))
-            self.assertTrue(all('error' in s for s in samples.values()))
+            self.assertIn('error', samples['0'])
+            for sib in ('1', '2'):
+                self.assertNotIn('error', samples[sib])
+                self.assertFalse(samples[sib]['history_verified'])
+                self.assertTrue(samples[sib]['estimate_verified'])
+                self.assertIsNone(samples[sib]['context']['indices'][0])
 
     def test_clock_verification_transition_does_not_backfill_history(self):
         runtime = {}
@@ -475,6 +480,39 @@ class RatesTests(unittest.TestCase):
         c['fixed32'] = True
         status['error'] = 'SD write failed'
         self.assertFalse(m.public_summary(status, 1700001000)['boards']['0']['personal']['qualified'])
+
+    def test_malformed_sibling_sent_clock_index_does_not_abort_healthy_board(self):
+        # Regression: a missing or out-of-range (1..7)
+        # SentClockIndex on sibling board 1 must not abort board 0's estimate sample.
+        def drop_b1_index(stats, devs, pools):
+            del stats['STATS'][1]['SentClockIndex']
+
+        s_missing = build(1000, mutate=drop_b1_index)
+        self.assertNotIn('error', s_missing['0'])
+        self.assertTrue(s_missing['0']['estimate_verified'])
+        self.assertFalse(s_missing['0']['history_verified'])
+        self.assertEqual(s_missing['0']['context']['indices'], [30, None, 30])
+        self.assertIn('error', s_missing['1'])
+
+        def bad_b1_index(stats, devs, pools):
+            stats['STATS'][1]['SentClockIndex'] = 5
+
+        s_invalid = build(1000, mutate=bad_b1_index)
+        self.assertNotIn('error', s_invalid['0'])
+        self.assertTrue(s_invalid['0']['estimate_verified'])
+        self.assertFalse(s_invalid['0']['history_verified'])
+        self.assertEqual(s_invalid['0']['context']['indices'], [30, None, 30])
+        self.assertIn('error', s_invalid['1'])
+
+        def overflow_b1_index(stats, devs, pools):
+            stats['STATS'][1]['SentClockIndex'] = 10 ** 400
+
+        s_overflow = build(1000, mutate=overflow_b1_index)
+        self.assertNotIn('error', s_overflow['0'])
+        self.assertTrue(s_overflow['0']['estimate_verified'])
+        self.assertFalse(s_overflow['0']['history_verified'])
+        self.assertEqual(s_overflow['0']['context']['indices'], [30, None, 30])
+        self.assertIn('error', s_overflow['1'])
 
 
 if __name__ == '__main__':

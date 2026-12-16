@@ -81,8 +81,10 @@ try {
         file_put_contents($path, json_encode($copy));
         check_baseline(bs_clock_baseline_read($path) === null, 'bad row ' . $key);
     }
+    $tooManyHosts = array();
+    for ($i = 0; $i < 17; $i++) $tooManyHosts[] = sprintf('%064x', $i + 1);
     foreach (array('any', null, array('bad'), array(str_repeat('C', 64)),
-        array_fill(0, 9, str_repeat('c', 64)), array(str_repeat('c', 64), str_repeat('c', 64)),
+        $tooManyHosts, array(str_repeat('c', 64), str_repeat('c', 64)),
         array('host' => str_repeat('c', 64))) as $bad) {
         $copy = $data; $copy['compatible_host_sha256'] = $bad;
         file_put_contents($path, json_encode($copy));
@@ -114,6 +116,11 @@ try {
     check_baseline(bs_clock_baseline_editor_reference($bundled, $live, $identity), 'known development bridge can preview');
     check_baseline(bs_clock_baseline_estimate($bundled, $live, $identity) === null, 'preview does not certify the live estimate');
     check_baseline(bs_clock_baseline_estimate($bundled, $live, $release) !== null, 'release estimate still available');
+    $v2_release = array('identity' => 'CUSTOM V2', 'chip_md5' => 'f3970aba479665c8677b75135eb2698b');
+    $v2_dev = array('identity' => 'CUSTOM V2', 'chip_md5' => 'baaa6c44cafaa87ebbf0ebc34804fb2b');
+    check_baseline(bs_clock_baseline_estimate($bundled, $live, $v2_release) !== null, 'V2 release shares blake256r8 lab baseline');
+    check_baseline(bs_clock_baseline_editor_reference($bundled, $live, $v2_dev), 'V2 dev bridge can preview lab baseline');
+    check_baseline(bs_clock_baseline_estimate($bundled, $live, $v2_dev) === null, 'V2 dev preview does not certify live status');
     $unknown = array('identity' => 'CUSTOM V1', 'chip_md5' => str_repeat('f', 32));
     check_baseline(!bs_clock_baseline_editor_reference($bundled, $live, $unknown), 'unknown bridge excluded');
     foreach (array('ChipCount' => 56, 'Algo' => 'x11', 'DiagHostSha256' => str_repeat('f', 64)) as $field => $value) {

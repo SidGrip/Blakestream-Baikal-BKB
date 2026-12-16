@@ -27,17 +27,25 @@
     color: rgba(255,255,255,0.8) !important;
   }
 </style>
-<h3>Miner</h3>
-<ul class="nav nav-pills bs-dev-tabs" role="tablist" aria-label="Miner sections">
-  <li ng-class="{active: bsMinerTab === 'pools'}"><a href="" role="tab" id="miner-pools-tab" aria-controls="miner-pools" aria-selected="{{bsMinerTab === 'pools'}}" ng-click="bsSelectMinerTab('pools')">Pools</a></li>
-  <li ng-class="{active: bsMinerTab === 'clocks'}"><a href="" role="tab" id="miner-clocks-tab" aria-controls="miner-clocks" aria-selected="{{bsMinerTab === 'clocks'}}" ng-click="bsSelectMinerTab('clocks')">{{bsClockControlsEnabled() ? 'Clocks &amp; Fan' : 'Fan'}}</a></li>
-  <li ng-class="{active: bsMinerTab === 'sgminer'}"><a href="" role="tab" id="miner-sgminer-tab" aria-controls="miner-sgminer" aria-selected="{{bsMinerTab === 'sgminer'}}" ng-click="bsSelectMinerTab('sgminer')">SGMINER</a></li>
-</ul>
-<div class="row">
+<div class="bs-glass-page bs-miner-page">
+<div class="bs-page-head">
+  <h3 class="sr-only">Miner</h3>
+  <ul class="nav nav-pills bs-dev-tabs bs-miner-tabs" role="tablist" aria-label="Miner sections">
+    <li ng-class="{active: bsMinerTab === 'pools'}"><a href="" role="tab" id="miner-pools-tab" aria-controls="miner-pools" aria-selected="{{bsMinerTab === 'pools'}}" ng-click="bsSelectMinerTab('pools')">Pools</a></li>
+    <li ng-class="{active: bsMinerTab === 'clocks'}"><a href="" role="tab" id="miner-clocks-tab" aria-controls="miner-clocks" aria-selected="{{bsMinerTab === 'clocks'}}" ng-click="bsSelectMinerTab('clocks')">{{bsClockControlsEnabled() ? 'Clocks &amp; Fan' : 'Fan'}}</a></li>
+    <li ng-class="{active: bsMinerTab === 'sgminer'}"><a href="" role="tab" id="miner-sgminer-tab" aria-controls="miner-sgminer" aria-selected="{{bsMinerTab === 'sgminer'}}" ng-click="bsSelectMinerTab('sgminer')">SGMINER</a></li>
+  </ul>
+</div>
+<div class="row bs-miner-layout">
 
   <!-- ==================== LEFT: Categories sidebar ==================== -->
-  <div class="col-sm-3 col-md-3 bs-pools-sidebar" ng-show="bsMinerTab === 'pools'">
-    <h3 style="margin-top:20px;">Pools</h3>
+  <div class="col-sm-4 col-md-3 bs-pools-sidebar" ng-show="bsMinerTab === 'pools'">
+    <div class="bs-ui-card bs-pools-card">
+      <div class="bs-ui-card-head">
+        <span class="bs-ui-card-title">Saved Pools</span>
+        <span class="bs-ui-card-meta" ng-show="savedPools.categories.length">{{savedPools.categories.length}} {{savedPools.categories.length === 1 ? 'category' : 'categories'}}</span>
+      </div>
+      <div class="bs-ui-card-body">
     <p class="help-block" ng-show="settings.userHelp">
       Saved pools, organised by category. Click a pool to edit it.
     </p>
@@ -94,7 +102,9 @@
                       aria-expanded="{{!bsCollapsedPoolCategories[cat.id]}}" aria-controls="pool-category-{{$index}}">
                 <i class="fa" ng-class="bsCollapsedPoolCategories[cat.id] ? 'fa-chevron-right' : 'fa-chevron-down'"
                    aria-hidden="true"></i>
-                <span class="bs-pool-category-name" data-bs-overflow-tip="{{cat.name}} ({{bsCategoryAlgoLabel(cat)}})">{{cat.name}}</span>
+                <span class="bs-pool-category-name"
+                      ng-style="bsCategoryNameStyle(cat, $index)"
+                      data-bs-overflow-tip="{{cat.name}} ({{bsCategoryAlgoLabel(cat)}})">{{cat.name}}</span>
                 <span class="bs-category-algo-pill">{{bsCategoryAlgoLabel(cat)}}</span>
               </button>
               <span class="bs-pool-category-actions">
@@ -103,7 +113,7 @@
                         ng-class="{active: editingCategory && editingCategory.id === cat.id}"
                         tabindex="{{confirmDeleteCategoryId === cat.id ? -1 : 0}}"
                         aria-label="Edit category {{cat.name}}"
-                        data-tip="Edit category name or algorithm">
+                        data-tip="Edit category name, algorithm, or color">
                   <i class="fa fa-pencil" aria-hidden="true"></i>
                 </button>
                 <button type="button" class="btn btn-default btn-xs bs-delete-pool-btn"
@@ -113,7 +123,7 @@
               </span>
             </div>
             <div class="bs-pool-category-face bs-pool-category-face-back" aria-hidden="{{confirmDeleteCategoryId !== cat.id}}">
-              <span class="bs-category-delete-prompt" title="{{bsDeleteCategoryPrompt(cat)}}">{{bsDeleteCategoryPrompt(cat)}}</span>
+              <span class="bs-category-delete-prompt bs-tip" data-tip="{{bsDeleteCategoryPrompt(cat)}}">{{bsDeleteCategoryPrompt(cat)}}</span>
               <span class="bs-pool-category-actions">
                 <button type="button" class="btn btn-default btn-xs bs-category-delete-confirm-btn"
                         ng-click="bsConfirmDeleteCategory(cat, $event)"
@@ -140,6 +150,17 @@
                     aria-label="Edit category algorithm"
                     ng-options="a.value as a.label for a in bsCategoryAlgoOptions(categoryDraft.algo)">
             </select>
+          </div>
+          <div class="form-group bs-category-color-group">
+            <label class="bs-category-color-row">
+              <span class="bs-category-color-label">Color</span>
+              <input type="color" class="bs-category-color-input"
+                     aria-label="Category color"
+                     ng-model="categoryDraft.color"
+                     ng-attr-value="{{categoryDraft.color}}"
+                     bs-color-input>
+              <span class="bs-category-color-hex">{{categoryDraft.color}}</span>
+            </label>
           </div>
           <p class="alert alert-warning bs-category-edit-warning" role="status"
              ng-if="bsCategoryEditDuplicateName()">
@@ -184,11 +205,18 @@
     <div class="alert alert-info bs-history-empty" ng-show="!savedPools.categories || savedPools.categories.length === 0">
       No categories yet. Add one above to get started.
     </div>
+      </div>
+    </div>
   </div>
 
-  <div ng-class="bsMinerTab === 'pools' ? 'col-sm-9 col-md-9' : 'col-sm-12'">
+  <div ng-class="bsMinerTab === 'pools' ? 'col-sm-8 col-md-9' : 'col-sm-12'">
     <section id="miner-pools" role="tabpanel" aria-labelledby="miner-pools-tab" ng-show="bsMinerTab === 'pools'">
-      <h3 style="margin-top:20px;">{{editingPool ? 'Edit Pool' : 'Add Pool'}}</h3>
+      <div class="bs-ui-card bs-pool-editor-card">
+        <div class="bs-ui-card-head">
+          <span class="bs-ui-card-title">{{editingPool ? 'Edit Pool' : 'Add Pool'}}</span>
+          <span class="bs-ui-card-meta" ng-show="editingPool">{{editingPool.name || editingPool.url}}</span>
+        </div>
+        <div class="bs-ui-card-body">
 
     <p class="help-block" ng-show="settings.userHelp">
       Saved pools live in the catalog on the left. Boards mine according to
@@ -203,7 +231,9 @@
             <label>Category</label>
             <select class="form-control" ng-model="poolDraft.categoryId"
                     ng-change="bsPoolDraftCategoryChanged()"
-                    ng-options="c.id as bsCategoryOptionLabel(c) for c in savedPools.categories" required>
+                    ng-options="c.id as bsCategoryOptionLabel(c) for c in savedPools.categories"
+                    bs-category-select-colors="savedPools.categories"
+                    bs-select-color-self="true" required>
               <option value="">-- choose category --</option>
             </select>
           </div>
@@ -253,32 +283,70 @@
         {{bsPoolEditAlgorithmWarning()}} Change the board assignments on Status or save this pool as a new entry.
       </p>
       <div class="row">
-        <div class="col-sm-12 bs-pool-form-actions">
-          <button type="button" class="btn btn-default bs-save-pool-btn"
-                  ng-click="bsSavePoolDraft()"
-                  ng-disabled="bsPoolSaveInProgress || bsSavePoolDraftDisabled()">
-            {{bsUpdatePoolLabel()}}
-          </button>
-          <button type="button" class="btn btn-default bs-save-new-pool-btn bs-tip"
-                  ng-show="editingPool"
-                  ng-click="bsSavePoolAsNew()"
-                  ng-disabled="bsPoolSaveInProgress || bsSavePoolAsNewDisabled()"
-                  data-tip="Create another saved pool from this form without changing the current pool">
-            Save as New
-          </button>
-          <button type="button" class="btn btn-default bs-delete-pool-btn"
-                  ng-show="editingPool"
-                  ng-click="bsDeletePool()">Delete</button>
-          <button type="button" class="btn btn-default"
-                  ng-click="bsCancelEdit()">Cancel</button>
+        <div class="col-sm-12 bs-pool-form-actions-wrap">
+          <div class="bs-inline-row-flip" ng-class="{'is-flipped': bsPoolActionConfirm.open}">
+            <div class="bs-inline-row-flip-inner">
+              <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-pool-form-actions" aria-hidden="{{bsPoolActionConfirm.open}}">
+                <button type="button" class="btn btn-default bs-save-pool-btn bs-btn-accent"
+                        ng-click="bsSavePoolDraft()"
+                        ng-disabled="bsPoolActionConfirm.open || bsPoolSaveInProgress || bsSavePoolDraftDisabled()"
+                        ng-attr-tabindex="{{bsPoolActionConfirm.open ? -1 : 0}}">
+                  {{bsUpdatePoolLabel()}}
+                </button>
+                <button type="button" class="btn btn-default bs-save-new-pool-btn bs-tip"
+                        ng-show="editingPool"
+                        ng-click="bsSavePoolAsNew()"
+                        ng-disabled="bsPoolActionConfirm.open || bsPoolSaveInProgress || bsSavePoolAsNewDisabled()"
+                        ng-attr-tabindex="{{bsPoolActionConfirm.open ? -1 : 0}}"
+                        data-tip="Create another saved pool from this form without changing the current pool">
+                  Save as New
+                </button>
+                <button type="button" class="btn btn-default bs-delete-pool-btn"
+                        ng-show="editingPool"
+                        ng-click="bsDeletePool()"
+                        ng-disabled="bsPoolActionConfirm.open"
+                        ng-attr-tabindex="{{bsPoolActionConfirm.open ? -1 : 0}}">Delete</button>
+                <button type="button" class="btn btn-default"
+                        ng-click="bsCancelEdit()"
+                        ng-disabled="bsPoolActionConfirm.open"
+                        ng-attr-tabindex="{{bsPoolActionConfirm.open ? -1 : 0}}">Cancel</button>
+              </div>
+              <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-pool-action-confirm-bar" aria-hidden="{{!bsPoolActionConfirm.open}}">
+                <span class="bs-history-confirm-prompt bs-pool-action-confirm-prompt bs-tip" data-tip="{{bsPoolActionConfirm.promptText}}">{{bsPoolActionConfirm.promptText}}</span>
+                <div class="bs-pool-action-confirm-btns">
+                  <button type="button" class="btn btn-default btn-sm"
+                          ng-click="bsCancelPoolActionConfirm()"
+                          ng-attr-tabindex="{{bsPoolActionConfirm.open ? 0 : -1}}">{{bsPoolActionConfirm.noLabel || 'Cancel'}}</button>
+                  <button type="button" class="btn btn-default btn-sm bs-btn-danger-glass"
+                          ng-click="bsConfirmPoolAction()"
+                          ng-attr-tabindex="{{bsPoolActionConfirm.open ? 0 : -1}}">{{bsPoolActionConfirm.yesLabel || 'Confirm'}}</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </form>
+        </div>
+      </div>
 
     </section>
     <section id="miner-clocks" role="tabpanel" aria-labelledby="miner-clocks-tab" ng-show="bsMinerTab === 'clocks'">
-    <form name="clockForm" class="bs-clock-form bs-clock-settings-form"
+    <form name="clockForm" class="bs-clock-form bs-clock-settings-form bs-ui-card"
           ng-show="bsClockControlsEnabled()" novalidate>
+      <div class="bs-ui-card-head">
+        <div class="bs-ui-card-head-left">
+          <span class="bs-ui-card-title">Clock Control</span>
+          <span class="bs-status-restarting-pill bs-clock-status-pill bs-tip"
+                ng-show="bsClockSaving || bsClockRestarting.active"
+                role="status"
+                data-tip="{{bsClockSaving ? 'Saving clock settings and restarting sgminer' : 'Clock settings saved — waiting for sgminer to restart'}}">
+            <span class="bs-spinner" aria-hidden="true"></span>
+            <span>{{bsClockSaving ? 'Applying settings…' : 'Restarting miner…'}}</span>
+          </span>
+        </div>
+        <span class="bs-ui-card-meta">Index 8&ndash;32 &middot; 30 = default 400 MHz</span>
+      </div>
       <div class="bs-clock-control-grid">
         <div class="bs-clock-control-group"
              ng-class="{
@@ -288,12 +356,12 @@
           <div class="bs-clock-control-heading">
             <label class="bs-clock-title bs-clock-scope">
               <input type="radio" name="clockScope" ng-checked="bsClockMode === 'global'"
-                     ng-click="bsSelectClockMode('global')" aria-label="Global clock, all boards">
+                     ng-click="bsSelectClockMode('global')" ng-disabled="bsClockSaving" aria-label="Global clock, all boards">
               Global <span class="bs-clock-control-state">{{bsClockActiveBoards().length === 3 ? 'All boards' : 'Active boards'}}</span>
             </label>
             <button type="button" class="btn btn-default bs-clock-default"
                     aria-label="Default global clock" ng-click="bsDefaultClock('global')"
-                    ng-disabled="!bsMinerOptionsReady()">Default</button>
+                    ng-disabled="!bsMinerOptionsReady() || bsClockSaving">Default</button>
           </div>
           <div class="bs-linked-clock-pair">
             <label class="bs-clock-index">
@@ -301,75 +369,132 @@
               <input type="number" class="form-control" min="8" max="32" step="1"
                      aria-label="Global clock index" ng-model="bsGlobalClockIndex.index"
                      ng-change="bsLinkedClockChanged('global', 'clock_index')"
-                     ng-disabled="bsClockMode !== 'global' || !bsMinerOptionsReady()"
+                     ng-disabled="bsClockMode !== 'global' || !bsMinerOptionsReady() || bsClockSaving"
                      ng-required="bsClockMode === 'global'">
             </label>
             <div class="bs-clock-readouts" role="group" aria-label="Global baseline estimates">
               <label><span>Est. GH/s</span>
-                <output class="bs-clock-estimate" aria-label="Global estimated GH/s">{{bsClockGHsText('global', true)}}</output>
+                <output class="bs-clock-estimate bs-tip" tabindex="0" data-tip="{{bsClockGHsTitle('global')}}" aria-label="{{bsClockGHsAriaLabel('global')}}" ng-class="{'bs-clock-estimate-muted': bsClockGHsText('global', true) === 'Unavailable' || bsClockGHsText('global', true) === '\u2014'}"><span class="bs-clock-estimate-text">{{bsClockGHsText('global', true)}}</span></output>
               </label>
               <label><span>Est. MHz</span>
-                <output class="bs-clock-estimate" aria-label="Global estimated MHz">{{bsClockMHzText('global')}}</output>
+                <output class="bs-clock-estimate" aria-label="Global estimated MHz" ng-class="{'bs-clock-estimate-muted': bsClockMHzText('global') === 'Unavailable' || bsClockMHzText('global') === '\u2014'}"><span class="bs-clock-estimate-text">{{bsClockMHzText('global')}}</span></output>
               </label>
             </div>
           </div>
           <small class="bs-clock-board-state">Total / {{bsClockGHsText('global', false)}} per active board</small>
+          <small class="bs-clock-algo-summary" ng-if="bsClockMultiAlgoEnabled()">{{bsClockGlobalAlgoSummary()}}</small>
         </div>
 
-        <div class="bs-clock-control-group bs-board-clock-group"
+        <div class="bs-clock-control-group bs-board-clock-group bs-clock-flip-panel"
              ng-class="{
-               'bs-clock-control-active': bsClockMode === 'individual',
-               'bs-clock-control-inactive': bsClockMode !== 'individual'
+               'bs-clock-control-active': bsClockMode === 'individual' || bsClockSaveConfirm.open,
+               'bs-clock-control-inactive': bsClockMode !== 'individual' && !bsClockSaveConfirm.open,
+               'is-flipped': bsClockSaveConfirm.open
              }">
-          <div class="bs-clock-control-heading">
-            <label class="bs-clock-title bs-clock-scope">
-              <input type="radio" name="clockScope" ng-checked="bsClockMode === 'individual'"
-                     ng-click="bsSelectClockMode('individual')" aria-label="Individual board clocks">
-              Individual <span class="bs-clock-control-state">Per board</span>
-            </label>
-            <button type="button" class="btn btn-default bs-clock-default"
-                    aria-label="Default individual clocks" ng-click="bsDefaultClock('individual')"
-                    ng-disabled="!bsMinerOptionsReady()">Default</button>
-          </div>
-          <div class="bs-linked-board-grid">
-            <div class="bs-linked-board" ng-repeat="board in [0, 1, 2]"
-                 ng-class="{'bs-clock-control-inactive': bsClockBoardIdle(board)}">
-              <strong>Board {{board}}</strong>
-              <div class="bs-linked-clock-pair" ng-if="bsClockMode === 'individual'">
-                <label class="bs-clock-index"><span>Index</span>
-                  <input ng-if="!bsClockBoardIdle(board)" type="number" class="form-control" min="8" max="32" step="1"
-                         aria-label="Board {{board}} clock index" ng-model="bsBoardClockIndex['board' + board]"
-                         ng-change="bsLinkedClockChanged(board, 'clock_index')"
-                         ng-disabled="!bsMinerOptionsReady()" required>
-                  <input ng-if="bsClockBoardIdle(board)" type="text" class="form-control"
-                         aria-label="Board {{board}} idle clock index" value="&mdash;" disabled>
+          <div class="bs-clock-flip-inner">
+            <div class="bs-clock-flip-face bs-clock-flip-front" aria-hidden="{{bsClockSaveConfirm.open}}">
+              <div class="bs-clock-control-heading">
+                <label class="bs-clock-title bs-clock-scope">
+                  <input type="radio" name="clockScope" ng-checked="bsClockMode === 'individual'"
+                         ng-click="bsSelectClockMode('individual')" ng-disabled="bsClockSaveConfirm.open || bsClockSaving" aria-label="Individual board clocks"
+                         ng-attr-tabindex="{{bsClockSaveConfirm.open ? -1 : 0}}">
+                  Individual <span class="bs-clock-control-state">Per board</span>
                 </label>
-                <div class="bs-clock-readouts" role="group" aria-label="Board {{board}} baseline estimates">
-                  <label><span>Est. GH/s</span>
-                    <output class="bs-clock-estimate" aria-label="Board {{board}} estimated GH/s">{{bsClockGHsText(board, false)}}</output>
-                  </label>
-                  <label><span>Est. MHz</span>
-                    <output class="bs-clock-estimate" aria-label="Board {{board}} estimated MHz">{{bsClockMHzText(board)}}</output>
-                  </label>
+                <button type="button" class="btn btn-default bs-clock-default"
+                        aria-label="Default individual clocks" ng-click="bsDefaultClock('individual')"
+                        ng-disabled="!bsMinerOptionsReady() || bsClockSaveConfirm.open || bsClockSaving"
+                        ng-attr-tabindex="{{bsClockSaveConfirm.open ? -1 : 0}}">Default</button>
+              </div>
+              <div class="bs-linked-board-grid">
+                <div class="bs-linked-board" ng-repeat="board in [0, 1, 2]"
+                     ng-class="{'bs-clock-control-inactive': bsClockBoardIdle(board)}">
+                  <div class="bs-clock-board-head">
+                    <strong>Board {{board}}</strong>
+                    <span class="bs-clock-algo-pill" ng-if="bsClockMultiAlgoEnabled()"
+                          ng-class="{'bs-clock-algo-idle': bsClockBoardIdle(board)}">{{bsClockBoardAlgoLabel(board)}}</span>
+                  </div>
+                  <div class="bs-clock-board-pool-row" ng-if="bsClockMultiAlgoEnabled()">
+                    <select class="form-control input-sm bs-clock-board-pool"
+                            aria-label="Board {{board}} pool"
+                            ng-model="bsClockBoardPools[board + '']"
+                            ng-change="bsClockBoardPoolChanged(board)"
+                            ng-options="opt.id as opt.label group by opt.group for opt in bsClockPoolChoices"
+                            bs-category-select-colors="bsClockPoolChoices"
+                            bs-select-color-self="true"
+                            ng-disabled="!bsMinerOptionsReady() || bsClockSaveConfirm.open || bsClockSaving">
+                      <option value="">&mdash; idle &mdash;</option>
+                    </select>
+                  </div>
+                  <div class="bs-linked-clock-pair" ng-if="bsClockMode === 'individual'">
+                    <label class="bs-clock-index"><span>Index</span>
+                      <input ng-if="!bsClockBoardIdle(board)" type="number" class="form-control" min="8" max="32" step="1"
+                             aria-label="Board {{board}} clock index" ng-model="bsBoardClockIndex['board' + board]"
+                             ng-change="bsLinkedClockChanged(board, 'clock_index')"
+                             ng-disabled="!bsMinerOptionsReady() || bsClockSaveConfirm.open || bsClockSaving" required>
+                      <input ng-if="bsClockBoardIdle(board)" type="text" class="form-control"
+                             aria-label="Board {{board}} idle clock index" value="&mdash;" disabled>
+                    </label>
+                    <div class="bs-clock-readouts" role="group" aria-label="Board {{board}} baseline estimates">
+                      <label><span>Est. GH/s</span>
+                        <output class="bs-clock-estimate bs-tip" tabindex="0" data-tip="{{bsClockGHsTitle(board)}}" aria-label="{{bsClockGHsAriaLabel(board)}}" ng-class="{'bs-clock-estimate-muted': bsClockGHsText(board, false) === 'Unavailable' || bsClockGHsText(board, false) === '\u2014'}"><span class="bs-clock-estimate-text">{{bsClockGHsText(board, false)}}</span></output>
+                      </label>
+                      <label><span>Est. MHz</span>
+                        <output class="bs-clock-estimate" aria-label="Board {{board}} estimated MHz" ng-class="{'bs-clock-estimate-muted': bsClockMHzText(board) === 'Unavailable' || bsClockMHzText(board) === '\u2014'}"><span class="bs-clock-estimate-text">{{bsClockMHzText(board)}}</span></output>
+                      </label>
+                    </div>
+                  </div>
+                  <div class="bs-linked-clock-pair" ng-if="bsClockMode === 'global'">
+                    <label class="bs-clock-index"><span>Index</span>
+                      <input ng-if="!bsClockBoardIdle(board)" type="number" class="form-control" ng-model="bsGlobalClockIndex.index"
+                             aria-label="Board {{board}} clock index" disabled>
+                      <input ng-if="bsClockBoardIdle(board)" type="text" class="form-control"
+                             aria-label="Board {{board}} idle clock index" value="&mdash;" disabled>
+                    </label>
+                    <div class="bs-clock-readouts" role="group" aria-label="Board {{board}} baseline estimates">
+                      <label><span>Est. GH/s</span>
+                        <output class="bs-clock-estimate bs-tip" tabindex="0" data-tip="{{bsClockGHsTitle(board)}}" aria-label="{{bsClockGHsAriaLabel(board)}}" ng-class="{'bs-clock-estimate-muted': bsClockGHsText(board, false) === 'Unavailable' || bsClockGHsText(board, false) === '\u2014'}"><span class="bs-clock-estimate-text">{{bsClockGHsText(board, false)}}</span></output>
+                      </label>
+                      <label><span>Est. MHz</span>
+                        <output class="bs-clock-estimate" aria-label="Board {{board}} estimated MHz" ng-class="{'bs-clock-estimate-muted': bsClockMHzText(board) === 'Unavailable' || bsClockMHzText(board) === '\u2014'}"><span class="bs-clock-estimate-text">{{bsClockMHzText(board)}}</span></output>
+                      </label>
+                    </div>
+                  </div>
+                  <small class="bs-clock-board-state">{{bsClockCommandState(board)}}</small>
+                  <small class="bs-clock-board-rule" ng-if="bsClockBoardRuleNote(board)">Rule: <span ng-style="bsClockBoardRuleColorStyle(board)">{{bsClockBoardRuleLabel(board)}}</span> (Idx {{bsClockBoardRuleIndex(board)}})</small>
                 </div>
               </div>
-              <div class="bs-linked-clock-pair" ng-if="bsClockMode === 'global'">
-                <label class="bs-clock-index"><span>Index</span>
-                  <input ng-if="!bsClockBoardIdle(board)" type="number" class="form-control" ng-model="bsGlobalClockIndex.index"
-                         aria-label="Board {{board}} clock index" disabled>
-                  <input ng-if="bsClockBoardIdle(board)" type="text" class="form-control"
-                         aria-label="Board {{board}} idle clock index" value="&mdash;" disabled>
-                </label>
-                <div class="bs-clock-readouts" role="group" aria-label="Board {{board}} baseline estimates">
-                  <label><span>Est. GH/s</span>
-                    <output class="bs-clock-estimate" aria-label="Board {{board}} estimated GH/s">{{bsClockGHsText(board, false)}}</output>
-                  </label>
-                  <label><span>Est. MHz</span>
-                    <output class="bs-clock-estimate" aria-label="Board {{board}} estimated MHz">{{bsClockMHzText(board)}}</output>
-                  </label>
+            </div>
+            <div class="bs-clock-flip-face bs-clock-flip-back"
+                 ng-class="{'bs-clock-confirm-experimental': bsClockSaveConfirm.experimental}"
+                 aria-hidden="{{!bsClockSaveConfirm.open}}">
+              <div class="bs-clock-confirm-head">
+                <strong class="bs-clock-confirm-title">
+                  <i class="fa" ng-class="bsClockSaveConfirm.experimental ? 'fa-exclamation-triangle' : 'fa-sliders'" aria-hidden="true"></i>
+                  {{bsClockSaveConfirm.title}}
+                </strong>
+                <span class="bs-clock-confirm-temp">Temp limits: {{bsClockSaveConfirm.recover}} / {{bsClockSaveConfirm.cutoff}} &deg;C</span>
+              </div>
+              <div class="bs-clock-confirm-body">
+                <div class="bs-clock-confirm-rows">
+                  <div class="bs-clock-confirm-row" ng-repeat="r in bsClockSaveConfirm.rows track by r.board">
+                    <strong class="bs-clock-confirm-board">Board {{r.board}}</strong>
+                    <span class="bs-clock-confirm-pool" ng-if="!r.idle && r.poolLabel">{{r.poolLabel}}</span>
+                    <span class="bs-clock-confirm-idle" ng-if="r.idle">Idle</span>
+                    <span class="bs-clock-confirm-change" ng-if="!r.idle">
+                      {{r.previous}} &rarr; Index <strong class="bs-clock-confirm-idx">{{r.index}}</strong><span ng-if="r.estimateText"> &middot; {{r.estimateText}}</span> <span class="bs-clock-confirm-mhz">/ {{r.mhzText}}</span>
+                    </span>
+                  </div>
+                </div>
+                <div class="bs-clock-confirm-actions">
+                  <button type="button" class="btn btn-default btn-sm"
+                          ng-click="bsCancelClockSettingsSave()"
+                          ng-attr-tabindex="{{bsClockSaveConfirm.open ? 0 : -1}}">Cancel</button>
+                  <button type="button" class="btn btn-default btn-sm"
+                          ng-class="bsClockSaveConfirm.experimental ? 'bs-btn-danger-glass' : 'bs-btn-accent'"
+                          ng-click="bsConfirmClockSettingsSave()"
+                          ng-attr-tabindex="{{bsClockSaveConfirm.open ? 0 : -1}}">Apply settings</button>
                 </div>
               </div>
-              <small class="bs-clock-board-state">{{bsClockCommandState(board)}}</small>
             </div>
           </div>
         </div>
@@ -377,29 +502,38 @@
 
       <div class="bs-clock-shared-row">
         <label class="bs-clock-title">Temperature</label>
-        <label class="bs-clock-field">
-          <span>Recover Temp</span>
-          <input type="text" class="form-control bs-numeric-input" inputmode="numeric" pattern="[0-9]*"
-                 maxlength="2" ng-pattern="/^[0-9]{1,2}$/"
-                 ng-model="bsClock.recover" required>
-          <span class="bs-clock-unit">C</span>
-        </label>
-        <label class="bs-clock-field">
-          <span>Cutoff Temp</span>
-          <input type="text" class="form-control bs-numeric-input" inputmode="numeric" pattern="[0-9]*"
-                 maxlength="2" ng-pattern="/^[0-9]{1,2}$/"
-                 ng-model="bsClock.cutoff" required>
-          <span class="bs-clock-unit">C</span>
-        </label>
-        <button type="button" class="btn btn-default bs-save-pool-btn"
-                ng-class="{'bs-needs-save': bsClockSettingsChanged()}"
+        <div class="bs-clock-temp-inputs">
+          <label class="bs-clock-field">
+            <span>Recover Temp</span>
+            <input type="text" class="form-control bs-numeric-input" inputmode="numeric" pattern="[0-9]*"
+                   maxlength="2" ng-pattern="/^[0-9]{1,2}$/"
+                   ng-model="bsClock.recover" ng-change="bsCancelClockSettingsSave()" ng-disabled="bsClockSaving" required>
+            <span class="bs-clock-unit">C</span>
+          </label>
+          <label class="bs-clock-field">
+            <span>Cutoff Temp</span>
+            <input type="text" class="form-control bs-numeric-input" inputmode="numeric" pattern="[0-9]*"
+                   maxlength="2" ng-pattern="/^[0-9]{1,2}$/"
+                   ng-model="bsClock.cutoff" ng-change="bsCancelClockSettingsSave()" ng-disabled="bsClockSaving" required>
+            <span class="bs-clock-unit">C</span>
+          </label>
+        </div>
+        <button type="button" class="btn btn-default bs-save-pool-btn bs-btn-accent"
+                ng-class="{'bs-needs-save': bsClockSettingsChanged() && !bsClockSaveConfirm.open && !bsClockSaving && !bsClockRestarting.active, 'bs-btn-busy': bsClockSaving || bsClockRestarting.active}"
                 ng-click="bsSaveClockSettings()"
-                ng-disabled="!bsMinerOptionsReady() || (bsExperimentalClockIndex.enabled && !bsClockIndexValues()) || !bsClock.recover || !bsClock.cutoff || clockForm.$error.pattern">Save Clock Settings</button>
+                ng-disabled="bsClockSaveConfirm.open || bsClockSaving || bsClockRestarting.active || !bsMinerOptionsReady() || !bsClockSettingsChanged() || (bsExperimentalClockIndex.enabled && !bsClockIndexValues()) || !bsClock.recover || !bsClock.cutoff || clockForm.$error.pattern">
+          <span class="bs-spinner" ng-show="bsClockSaving || bsClockRestarting.active" aria-hidden="true"></span>
+          <span>{{bsClockSaving ? 'Applying...' : (bsClockRestarting.active ? 'Restarting...' : 'Save Clock Settings')}}</span>
+        </button>
       </div>
     </form>
 
-    <form name="fanCurveForm" class="bs-clock-form bs-fan-curve-form" ng-show="settings.userAutoFan" novalidate>
-      <label class="bs-clock-title bs-fan-curve-heading">Auto Fan Curve</label>
+    <form name="fanCurveForm" class="bs-clock-form bs-fan-curve-form bs-ui-card" ng-show="settings.userAutoFan" novalidate>
+      <div class="bs-ui-card-head">
+        <label class="bs-clock-title bs-fan-curve-heading">Auto Fan Curve</label>
+        <span class="bs-ui-badge bs-ui-badge-accent">Dynamic thermal ramp</span>
+      </div>
+      <div class="bs-ui-card-body">
       <div class="bs-fan-curve-layout">
       <div class="bs-fan-graph-wrap">
         <svg class="bs-fan-graph" viewBox="0 0 360 126" preserveAspectRatio="xMidYMid meet">
@@ -476,11 +610,16 @@
       <span class="help-block bs-fan-curve-help" ng-show="settings.userHelp">
         Auto Fan enable/disable is in Settings. Fan changes are queued through sgminer and applied from the Baikal polling path.
       </span>
+      </div>
     </form>
 
-    <form name="manualFanForm" class="bs-clock-form bs-manual-fan-form" ng-hide="settings.userAutoFan" novalidate>
-      <div class="bs-manual-fan-row">
+    <form name="manualFanForm" class="bs-clock-form bs-manual-fan-form bs-ui-card" ng-hide="settings.userAutoFan" novalidate>
+      <div class="bs-ui-card-head">
         <label class="bs-clock-title bs-manual-fan-label">Manual Fan</label>
+        <span class="bs-ui-badge bs-ui-badge-muted">5&deg;C safety ramp to 100%</span>
+      </div>
+      <div class="bs-ui-card-body">
+      <div class="bs-manual-fan-row">
         <input type="range" class="bs-fan-range" min="40" max="100" step="1"
                ng-model="bsManualFan" bs-range>
         <span class="bs-fan-pct-box">
@@ -494,83 +633,294 @@
                 ng-disabled="manualFanForm.$invalid">Save Fan</button>
       </div>
       <span class="help-block bs-manual-fan-help" ng-show="settings.userHelp">
-        Manual fan speed. Saved to the miner config and applied on the next miner restart. Hidden while Auto Fan is on (Settings).
+        Manual fan speed. Saved to the miner config and applied on the next miner restart. If any board enters the last 5&deg;C before cutoff, the controller automatically ramps fan speed up to 100% and returns to your manual setting once temperatures cool; per-board cutoff remains active as a hard stop. Hidden while Auto Fan is on (Settings).
       </span>
-    </form>
-
-    <form name="clockProfileForm" class="bs-clock-form bs-clock-profile-form" ng-show="bsClockControlsEnabled()" novalidate>
-      <div class="bs-clock-profile-row">
-        <label class="bs-clock-title">Clock Profiles</label>
-        <input type="text" class="form-control bs-clock-profile-name"
-               ng-model="bsClockProfileName"
-               maxlength="48"
-               placeholder="Profile name">
-        <button type="button" class="btn btn-default bs-save-pool-btn"
-                ng-click="bsSaveClockProfile()"
-                ng-disabled="(bsExperimentalClockIndex.enabled && !bsClockIndexValues()) || (!bsSelectedClockProfileId && !bsClockProfileName)">Save Profile</button>
-        <button type="button" class="btn btn-default"
-                ng-click="bsNewClockProfile()">New</button>
-        <button type="button" class="btn btn-default bs-delete-pool-btn"
-                ng-click="bsDeleteClockProfile()"
-                ng-disabled="!bsSelectedClockProfileId">Delete</button>
-        <div class="bs-clock-profile-choose">
-          <select class="form-control bs-clock-profile-select"
-                  ng-model="bsSelectedClockProfileId"
-                  ng-options="p.id as bsClockProfileSummary(p) for p in bsClockProfiles"
-                  ng-change="bsClockProfileSelectedChanged()">
-            <option value="">-- choose profile --</option>
-          </select>
-          <button type="button" class="btn btn-default"
-                  ng-click="bsApplyClockProfile()"
-                  ng-disabled="!bsSelectedClockProfileId || !bsMinerOptionsReady()">Apply Profile</button>
-        </div>
-        <span class="help-block" ng-show="settings.userHelp">
-          Profiles save clock and fan curve values. Select a profile to edit/apply it. Backups include them in etc/clock-profiles.json.
-        </span>
       </div>
     </form>
 
+    <div class="bs-clock-lower-grid">
+    <form name="clockRulesForm" class="bs-clock-form bs-clock-rules-form bs-ui-card"
+          ng-class="{'bs-clock-card-flipped': bsClockRulesApplyConfirm.open}"
+          ng-if="bsClockControlsEnabled() && bsClockMultiAlgoEnabled()" novalidate>
+      <div class="bs-ui-card-head">
+        <label class="bs-clock-title">Clock Rules</label>
+        <span class="bs-ui-card-meta">Auto-apply per category or pool</span>
+      </div>
+      <div class="bs-ui-card-body bs-card-flip-body">
+        <div class="bs-card-flip" ng-class="{'is-flipped': bsClockRulesApplyConfirm.open}">
+          <div class="bs-card-flip-inner">
+            <div class="bs-card-flip-face bs-card-flip-front" aria-hidden="{{bsClockRulesApplyConfirm.open}}">
+              <div class="bs-clock-rules-row">
+                <select class="form-control bs-clock-rule-target"
+                        aria-label="Clock rule category or pool"
+                        ng-model="bsClockRuleDraft.target"
+                        ng-options="opt.value as opt.label group by opt.group for opt in bsClockRuleChoices"
+                        bs-category-select-colors="bsClockRuleChoices"
+                        bs-select-color-self="true"
+                        ng-disabled="bsClockRulesApplyConfirm.open"
+                        ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? -1 : 0}}">
+                  <option value="">-- category or pool --</option>
+                </select>
+                <label class="bs-clock-field bs-clock-rule-index-field">
+                  <span>Idx</span>
+                  <input type="number" class="form-control bs-numeric-input bs-clock-rule-index" min="8" max="32" step="1"
+                         aria-label="Rule clock index" ng-model="bsClockRuleDraft.index"
+                         ng-disabled="bsClockRulesBusy || bsClockRulesApplyConfirm.open"
+                         ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? -1 : 0}}" required>
+                </label>
+                <button type="button" class="btn btn-default bs-save-pool-btn"
+                        ng-click="bsSaveClockRule()"
+                        ng-disabled="bsClockRulesBusy || bsClockRulesApplyConfirm.open || !bsClockRuleDraft.target || !bsValidClockIndex(bsClockRuleDraft.index)"
+                        ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? -1 : 0}}">Save Rule</button>
+                <button type="button" class="btn btn-default"
+                        ng-class="{'bs-needs-save': bsClockRulesNeedApply() && !bsClockRulesApplyConfirm.open}"
+                        ng-if="bsClockRuleChips.length || bsClockRulesNeedApply()"
+                        ng-click="bsApplyClockRulesNow()"
+                        ng-disabled="bsClockRulesBusy || bsClockRulesApplyConfirm.open || !bsMinerOptionsReady()"
+                        ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? -1 : 0}}">{{bsClockRuleChips.length ? 'Apply Rules' : 'Restore Base Clocks'}}</button>
+              </div>
+              <div class="bs-clock-rule-chips" ng-if="bsClockRuleChips.length">
+                <span class="bs-clock-rule-chip" ng-repeat="chip in bsClockRuleChips track by chip.key">
+                  <button type="button" class="bs-clock-rule-chip-body bs-tip" ng-click="bsSelectClockRuleChip(chip)"
+                          data-tip="Click to edit rule" ng-disabled="bsClockRulesBusy || bsClockRulesApplyConfirm.open"
+                          ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? -1 : 0}}">
+                    <span class="bs-clock-rule-chip-scope">{{chip.scopeLabel}}:</span>
+                    <span class="bs-clock-rule-chip-name" ng-style="bsClockRuleChipColorStyle(chip)">{{chip.label}}</span>
+                    <span class="bs-clock-rule-chip-idx">&rarr; {{chip.index}}</span>
+                  </button>
+                  <button type="button" class="bs-clock-rule-chip-remove" aria-label="Remove rule {{chip.label}}"
+                          ng-click="bsRemoveClockRule(chip)" ng-disabled="bsClockRulesBusy || bsClockRulesApplyConfirm.open"
+                          ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? -1 : 0}}">&times;</button>
+                </span>
+              </div>
+              <div class="bs-ui-empty-hint" ng-if="!bsClockRuleChips.length">
+                No rules saved yet. Pick a category or specific pool to auto-set its clock index on board switch.
+              </div>
+              <span class="help-block" ng-show="settings.userHelp">
+                Auto-apply a default clock index for an entire category or override it for a specific pool whenever a board is assigned to it (specific pool overrides category).
+              </span>
+            </div>
+            <div class="bs-card-flip-face bs-card-flip-back" aria-hidden="{{!bsClockRulesApplyConfirm.open}}">
+              <div class="bs-clock-confirm-head">
+                <strong class="bs-clock-confirm-title">
+                  <i class="fa fa-sliders" aria-hidden="true"></i>
+                  {{bsClockRulesApplyConfirm.title}}
+                </strong>
+                <span class="bs-clock-confirm-temp">1 miner restart</span>
+              </div>
+              <div class="bs-clock-confirm-body">
+                <div class="bs-card-confirm-rows">
+                  <div class="bs-card-confirm-row" ng-repeat="r in bsClockRulesApplyConfirm.rows track by r.board">
+                    <strong class="bs-clock-confirm-board">Board {{r.board}}</strong>
+                    <span class="bs-clock-confirm-idle" ng-if="r.state === 'idle'">Idle</span>
+                    <span class="bs-clock-confirm-muted" ng-if="r.state === 'unchanged'">unchanged</span>
+                    <span class="bs-clock-confirm-pool" ng-if="r.state === 'rule'">{{r.badge}}</span>
+                    <span ng-if="r.state === 'rule'">Index <strong class="bs-clock-confirm-idx">{{r.index}}</strong></span>
+                    <span ng-if="r.state === 'restore'">Index <strong class="bs-clock-confirm-idx">{{r.index}}</strong> <span class="bs-clock-confirm-muted">(restore base)</span></span>
+                  </div>
+                </div>
+                <div class="bs-clock-confirm-actions">
+                  <button type="button" class="btn btn-default btn-sm"
+                          ng-click="bsCancelClockRulesApply()"
+                          ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? 0 : -1}}">Cancel</button>
+                  <button type="button" class="btn btn-default btn-sm bs-btn-accent"
+                          ng-click="bsConfirmClockRulesApply()"
+                          ng-attr-tabindex="{{bsClockRulesApplyConfirm.open ? 0 : -1}}">{{bsClockRulesApplyConfirm.yesLabel || 'Apply rules'}}</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </form>
+
+    <form name="clockProfileForm" class="bs-clock-form bs-clock-profile-form bs-ui-card"
+          ng-class="{
+            'bs-clock-card-flipped': bsClockProfileApplyConfirm.open && !bsClockProfileApplyConfirm.experimental,
+            'bs-clock-card-flipped-danger': bsClockProfileApplyConfirm.open && bsClockProfileApplyConfirm.experimental
+          }"
+          ng-show="bsClockControlsEnabled()" novalidate>
+      <div class="bs-ui-card-head">
+        <label class="bs-clock-title">Clock Profiles</label>
+        <span class="bs-ui-card-meta">{{bsClockMultiAlgoEnabled() ? 'Switch full setup in 1 restart' : 'Saved clock &amp; fan presets'}}</span>
+      </div>
+      <div class="bs-ui-card-body bs-card-flip-body">
+        <div class="bs-card-flip" ng-class="{'is-flipped': bsClockProfileApplyConfirm.open}">
+          <div class="bs-card-flip-inner">
+            <div class="bs-card-flip-face bs-card-flip-front" aria-hidden="{{bsClockProfileApplyConfirm.open}}">
+              <div class="bs-clock-profile-row">
+                <div class="bs-inline-row-flip" ng-class="{'is-flipped': bsClockProfileDeleteConfirm.open}">
+                  <div class="bs-inline-row-flip-inner">
+                    <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-clock-profile-edit" aria-hidden="{{bsClockProfileDeleteConfirm.open}}">
+                      <input type="text" class="form-control bs-clock-profile-name"
+                             ng-model="bsClockProfileName"
+                             maxlength="48"
+                             placeholder="Profile name"
+                             ng-disabled="bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open"
+                             ng-attr-tabindex="{{(bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open) ? -1 : 0}}">
+                      <div class="bs-clock-profile-btns">
+                        <button type="button" class="btn btn-default bs-save-pool-btn"
+                                ng-click="bsSaveClockProfile()"
+                                ng-disabled="bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open || (bsExperimentalClockIndex.enabled && !bsClockIndexValues()) || (!bsSelectedClockProfileId && !bsClockProfileName)"
+                                ng-attr-tabindex="{{(bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open) ? -1 : 0}}">Save Profile</button>
+                        <button type="button" class="btn btn-default"
+                                ng-click="bsNewClockProfile()"
+                                ng-disabled="bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open"
+                                ng-attr-tabindex="{{(bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open) ? -1 : 0}}">New</button>
+                        <button type="button" class="btn btn-default bs-delete-pool-btn"
+                                ng-click="bsDeleteClockProfile()"
+                                ng-disabled="bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open || !bsSelectedClockProfileId"
+                                ng-attr-tabindex="{{(bsClockProfileApplyConfirm.open || bsClockProfileDeleteConfirm.open) ? -1 : 0}}">Delete</button>
+                      </div>
+                    </div>
+                    <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar" aria-hidden="{{!bsClockProfileDeleteConfirm.open}}">
+                      <span class="bs-history-confirm-prompt bs-profile-delete-prompt bs-tip" data-tip="Delete profile &ldquo;{{bsClockProfileDeleteConfirm.name}}&rdquo;?">Delete &ldquo;{{bsClockProfileDeleteConfirm.name}}&rdquo;?</span>
+                      <div class="bs-profile-delete-actions">
+                        <button type="button" class="btn btn-default btn-sm"
+                                ng-click="bsCancelDeleteClockProfile()"
+                                ng-attr-tabindex="{{bsClockProfileDeleteConfirm.open ? 0 : -1}}">Cancel</button>
+                        <button type="button" class="btn btn-default btn-sm bs-btn-danger-glass"
+                                ng-click="bsConfirmDeleteClockProfile()"
+                                ng-attr-tabindex="{{bsClockProfileDeleteConfirm.open ? 0 : -1}}">Confirm Delete</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <label class="bs-clock-profile-opt" ng-if="bsClockMultiAlgoEnabled()">
+                  <input type="checkbox" ng-model="bsClockProfileDraft.includeAssignments"
+                         ng-disabled="bsClockProfileApplyConfirm.open"
+                         ng-attr-tabindex="{{bsClockProfileApplyConfirm.open ? -1 : 0}}">
+                  <span>Include board pools &amp; algos</span>
+                </label>
+                <div class="bs-clock-profile-choose">
+                  <select class="form-control bs-clock-profile-select"
+                          ng-model="bsSelectedClockProfileId"
+                          ng-options="p.id as bsClockProfileSummary(p) for p in bsClockProfiles"
+                          ng-change="bsClockProfileSelectedChanged()"
+                          ng-disabled="bsClockProfileApplyConfirm.open"
+                          ng-attr-tabindex="{{bsClockProfileApplyConfirm.open ? -1 : 0}}">
+                    <option value="">-- choose profile --</option>
+                  </select>
+                  <button type="button" class="btn btn-default bs-btn-accent"
+                          ng-click="bsApplyClockProfile()"
+                          ng-disabled="bsClockProfileApplyConfirm.open || !bsSelectedClockProfileId || !bsMinerOptionsReady()"
+                          ng-attr-tabindex="{{bsClockProfileApplyConfirm.open ? -1 : 0}}">Apply Profile</button>
+                </div>
+                <div class="bs-clock-profile-preview" ng-if="bsClockMultiAlgoEnabled() && bsSelectedClockProfile()">
+                  {{bsSelectedProfileDetails()}}
+                </div>
+                <span class="help-block" ng-show="settings.userHelp">
+                  <span ng-if="!bsClockMultiAlgoEnabled()">Profiles save clock and fan curve values. Select a profile to edit/apply it. Backups include them in etc/clock-profiles.json.</span>
+                  <span ng-if="bsClockMultiAlgoEnabled()">Profiles save per-board pools/algos (optional), clock indices, temps, and fan mode/settings, and apply in one restart. Backups include them in etc/clock-profiles.json.</span>
+                </span>
+              </div>
+            </div>
+            <div class="bs-card-flip-face bs-card-flip-back"
+                 ng-class="{'bs-clock-confirm-experimental': bsClockProfileApplyConfirm.experimental}"
+                 aria-hidden="{{!bsClockProfileApplyConfirm.open}}">
+              <div class="bs-clock-confirm-head">
+                <strong class="bs-clock-confirm-title">
+                  <i class="fa" ng-class="bsClockProfileApplyConfirm.experimental ? 'fa-exclamation-triangle' : 'fa-sliders'" aria-hidden="true"></i>
+                  Apply {{bsClockProfileApplyConfirm.name}}
+                </strong>
+                <span class="bs-clock-confirm-temp">{{bsClockProfileApplyConfirm.meta}}</span>
+              </div>
+              <div class="bs-clock-confirm-body">
+                <div class="bs-card-confirm-rows">
+                  <div class="bs-card-confirm-row" ng-repeat="r in bsClockProfileApplyConfirm.rows track by r.board">
+                    <strong class="bs-clock-confirm-board">Board {{r.board}}</strong>
+                    <span class="bs-clock-confirm-idle" ng-if="r.idle">Idle</span>
+                    <span class="bs-clock-confirm-pool" ng-if="!r.idle && r.poolLabel">{{r.poolLabel}}</span>
+                    <span ng-if="!r.idle">
+                      Index <strong class="bs-clock-confirm-idx">{{r.index}}</strong><span ng-if="r.estimateText"> &middot; {{r.estimateText}}</span> <span class="bs-clock-confirm-mhz" ng-if="r.mhzText">/ {{r.mhzText}}</span>
+                    </span>
+                  </div>
+                </div>
+                <div class="bs-clock-confirm-actions">
+                  <button type="button" class="btn btn-default btn-sm"
+                          ng-click="bsCancelClockProfileApply()"
+                          ng-attr-tabindex="{{bsClockProfileApplyConfirm.open ? 0 : -1}}">Cancel</button>
+                  <button type="button" class="btn btn-default btn-sm"
+                          ng-class="bsClockProfileApplyConfirm.experimental ? 'bs-btn-danger-glass' : 'bs-btn-accent'"
+                          ng-click="bsConfirmClockProfileApply()"
+                          ng-attr-tabindex="{{bsClockProfileApplyConfirm.open ? 0 : -1}}">Apply profile</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </form>
+    </div>
+
     </section>
     <section id="miner-sgminer" role="tabpanel" aria-labelledby="miner-sgminer-tab" ng-show="bsMinerTab === 'sgminer'">
-    <div class="bs-section-title-row">
-      <h3>SGMINER Options</h3>
-      <button type="button" class="btn btn-default btn-xs"
-              ng-click="minerRestart=!minerRestart" aria-expanded="{{!!minerRestart}}">Miner commands</button>
-    </div>
+    <div class="bs-ui-card bs-sgminer-card">
+      <div class="bs-ui-card-head">
+        <span class="bs-ui-card-title">SGMINER Options</span>
+        <button type="button" class="btn btn-default btn-xs bs-miner-commands-btn"
+                ng-click="minerRestart=!minerRestart" aria-expanded="{{!!minerRestart}}">Miner commands</button>
+      </div>
+      <div class="bs-ui-card-body">
     <div class="bs-miner-command-actions" ng-show="minerRestart">
       <button type="button" class="btn btn-default" ng-click="cgminer('restart')">Soft reset (RPC)</button>
       <button type="button" class="btn btn-default" ng-click="cgminerHardCtl('0')">Restart linux process (30s)</button>
       <button type="button" class="btn btn-default" ng-click="bsRestart()">Reload Blakestream pools</button>
     </div>
-    <label>Supported SGMINER options. Option names and loopback API controls are security-managed.</label>
+    <p class="bs-sgminer-subtitle">Supported SGMINER options. Option names and loopback API controls are security-managed.</p>
 
-    <form name="optionForm" class="form-horizontal">
-      <div class="row">
-        <label class="col-sm-3">Sgminer options</label>
-        <label class="col-sm-4">Value</label>
-        <label class="col-sm-2">Description</label>
+    <form name="optionForm" class="bs-sgminer-form">
+      <div class="bs-sgminer-cols">
+        <label>Sgminer options</label>
+        <label>Value</label>
+        <label>Description</label>
+        <span></span>
       </div>
-      <div class="form-group" ng-repeat="option in options" ng-hide="option.key === 'baikal-options' || option.key === 'baikal-board-clocks' || option.key === 'baikal-clock-mode' || option.key === 'baikal-experimental-clock-index' || option.key === 'baikal-board-clock-index' || (settings.userAutoFan && option.key === 'baikal-fan')">
-        <div class="col-sm-2">
-          <input type="text" ng-model="option.key" class="form-control" readonly required>
-        </div>
-        <div class="col-sm-3">
-          <div class="input-group">
-            <input type="text" ng-model="option.value" ng-change="bsOptionChanged(option)" class="form-control" required>
+      <div class="bs-sgminer-opt-row"
+           ng-repeat="option in options"
+           ng-hide="option.key === 'baikal-options' || option.key === 'baikal-board-clocks' || option.key === 'baikal-clock-mode' || option.key === 'baikal-experimental-clock-index' || option.key === 'baikal-board-clock-index' || (settings.userAutoFan && option.key === 'baikal-fan')">
+        <input type="text" ng-model="option.key" class="form-control bs-sgminer-key" readonly required>
+        <div class="bs-inline-row-flip bs-sgminer-opt-flip"
+             ng-class="{'is-flipped': bsSgminerRemoveConfirm.option === option}">
+          <div class="bs-inline-row-flip-inner">
+            <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-sgminer-opt-fields" aria-hidden="{{bsSgminerRemoveConfirm.option === option}}">
+              <input type="text" ng-model="option.value" ng-change="bsOptionChanged(option)" class="form-control bs-sgminer-val bs-tip"
+                     data-tip="{{option.value}}"
+                     ng-disabled="bsSgminerRemoveConfirm.option === option"
+                     ng-attr-tabindex="{{bsSgminerRemoveConfirm.option === option ? -1 : 0}}" required>
+              <input type="text" class="form-control bs-sgminer-desc" ng-model="option.description"
+                     ng-disabled="bsSgminerRemoveConfirm.option === option"
+                     ng-attr-tabindex="{{bsSgminerRemoveConfirm.option === option ? -1 : 0}}">
+              <div class="bs-sgminer-remove-col">
+                <button type="button" class="btn btn-default bs-delete-pool-btn bs-tip" ng-click="optionRemove($index)"
+                        ng-disabled="bsSgminerRemoveConfirm.option === option"
+                        ng-attr-tabindex="{{bsSgminerRemoveConfirm.option === option ? -1 : 0}}"
+                        data-tip="Remove this saved option">Remove</button>
+              </div>
+            </div>
+            <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-sgminer-remove-bar" aria-hidden="{{bsSgminerRemoveConfirm.option !== option}}">
+              <span class="bs-history-confirm-prompt bs-sgminer-remove-prompt bs-tip" data-tip="Remove SGMINER option &ldquo;{{option.key}}&rdquo;?">Remove &ldquo;{{option.key}}&rdquo;?</span>
+              <div class="bs-sgminer-remove-actions">
+                <button type="button" class="btn btn-default btn-sm"
+                        ng-click="bsCancelOptionRemove()"
+                        ng-attr-tabindex="{{bsSgminerRemoveConfirm.option === option ? 0 : -1}}">Cancel</button>
+                <button type="button" class="btn btn-default btn-sm bs-btn-danger-glass"
+                        ng-click="bsConfirmOptionRemove()"
+                        ng-attr-tabindex="{{bsSgminerRemoveConfirm.option === option ? 0 : -1}}">Confirm Remove</button>
+              </div>
+            </div>
           </div>
-        </div>
-        <div class="col-sm-6">
-          <input type="text" class="form-control" ng-model="option.description">
-        </div>
-        <div class="col-sm-1">
-          <button type="button" class="btn btn-default" ng-click="optionRemove($index)"
-                  title="Remove this saved option">Remove</button>
         </div>
       </div>
       <span class="help-block">Unsupported options restored from an older backup must be removed before saving or restarting.</span>
-      <button type="button" class="btn btn-default" ng-click="optionBack()">Reload Options</button>
-      <button type="button" ng-show="optionForm.$dirty && optionForm.$valid" class="btn btn-success" ng-click="optionSave()">Save Options</button>
+      <div class="bs-sgminer-actions">
+        <button type="button" class="btn btn-default" ng-click="optionBack()">Reload Options</button>
+        <button type="button" ng-show="optionForm.$dirty && optionForm.$valid" class="btn btn-default bs-btn-accent" ng-click="optionSave()">Save Options</button>
+      </div>
     </form>
+      </div>
+    </div>
     </section>
   </div>
+</div>
 </div>

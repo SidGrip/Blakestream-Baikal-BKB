@@ -1,7 +1,10 @@
-# Building Blakestream-GaintB V2.3
+# Building Blakestream-GaintB V2.4
 
-This tree builds the V2.3 controller image. The image includes the optional
-STM32 V1 bridge firmware.
+This tree builds the V2.4 controller image. The image includes the optional
+STM32 V1 (adjustable clocks) and V2 (adjustable clocks + per-board
+multi-algorithm) bridge firmware, plus the stock rollback image. The `v2-dev`
+diagnostic build target remains available locally via `firmware-custom/build.sh`
+and is gitignored and excluded from the SD image.
 Architecture, what the bridge echo does and does not prove, and the hardware
 checks that are still open are in [TECHNICAL-GUIDE.md](TECHNICAL-GUIDE.md).
 Day-to-day tests are in [QA.md](QA.md). The sgminer checkout and ARM build are
@@ -19,8 +22,8 @@ No root, no network, no miner, no stock STM32 dump, and no sgminer source tree:
 scripts/qa
 ```
 
-That runs the PHP, Node, and Python contract tests and the Unicorn v1
-emulator against the tracked image. Missing `php`, `node`, `python3`, or the
+That runs the PHP, Node, and Python contract tests and the Unicorn v1/v2
+emulators against the tracked images. Missing `php`, `node`, `python3`, or the
 `unicorn` module fails the run. The runner does not install them. Optional
 native, driver, firmware-rebuild, and ARM phases are listed as not run. Ask
 for them by name when you have their inputs; a missing input then fails
@@ -31,10 +34,12 @@ instead of being skipped. See [QA.md](QA.md).
 | Path | Role |
 | --- | --- |
 | `overlay/` | Files copied over the factory rootfs. The image build uses this tree as it is. |
-| `sgminer-build/sgminer.patched` and `overlay/opt/scripta/bin/sgminer` | Reference ARMv7 host binary, sha256 `f2689c80285511497083584af3e9898187aec6793c92052629565d771e7faa89`. This build includes patches 0036–0038 (restricted B-group API verbs and active-board global clock fallback). Do not replace it with a local rebuild unless you are publishing a new binary. |
-| `sgminer-build/patches/` | 37 numbered patches, `0001`–`0002` and `0004`–`0038`, on upstream `3cde8deca53f83ac65bc685b988166bd17930753`. `patches/rejected/0003` is not applied. |
+| `sgminer-build/sgminer.patched` and `overlay/opt/scripta/bin/sgminer` | Reference ARMv7 host binary, sha256 `f56532a276548e69ec2113a1c33abfaf3f4b1511f4e843c302ef83261786a442`. This build includes patches 0036–0040 (restricted B-group API verbs, active-board global clock fallback, upstream single-algo bug fixes, and per-board multi-algo support). Do not replace it with a local rebuild unless you are publishing a new binary. |
+| `sgminer-build/patches/` | 39 numbered patches, `0001`–`0002` and `0004`–`0040`, on upstream `3cde8deca53f83ac65bc685b988166bd17930753`. `patches/rejected/0003` is not applied. |
 | `sgminer-build/vendor/sgminer-baikal.bundle` | Complete pinned upstream source and original history, restored offline after SHA-256 verification. No upstream GitHub checkout is required. |
-| `firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin` | Reference v1 image, sha256 `d2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a`. |
+| `firmware-custom/build/bkb-stm32f407-flash-clockmod-v1.bin` | Reference v1 image (`overlay/opt/scripta/firmware/custom.bin`), sha256 `d2a1a66db73e8fb95cc482962b64011226ded70f107eb6301808aef65e076c8a`. |
+| `firmware-custom/build/bkb-stm32f407-flash-clockmod-v2.bin` | Reference v2 multi-algo image (`overlay/opt/scripta/firmware/custom-v2.bin`), sha256 `3f3e4f292ac91045235212754b4248f1c86ba5c93b007145d57e82e643b5f969`. |
+| `firmware-custom/build/*-dev.bin` | Optional gitignored local development builds (`v2-dev` sha256 `a909c020140856d042bd6b60045d3aeaf08ccdab50e5699ea2dede83321aa87a`); not included in the SD image. |
 | `overlay/opt/scripta/firmware/stock.bin` | Included stock rollback image, also usable as the bridge build input. Identity is in `firmware-custom/STOCK-BRIDGE.txt`. |
 | `firmware-dump/bkb-stm32f407-flash.bin` | Optional gitignored private stock bridge dump. |
 | `firmware-original/`, `firmware-modified/rootfs/`, `build/` | Gitignored factory image, rootfs snapshot, and SD-image output. |
@@ -58,7 +63,7 @@ pull container images unless you pass `--pull` to the ARM script. The ARM
 container may still download missing build packages. These commands do not
 copy the new binary over the reference.
 
-## Rebuild the v1 bridge image
+## Rebuild the v1 / v2 bridge images
 
 Use the included stock rollback image, or supply a verified stock dump.
 The script checks size, md5, and sha256, then requires `gcc-arm-none-eabi`
@@ -67,17 +72,23 @@ and friends on `PATH`. It does not download the dump or install the compiler.
 ```bash
 firmware-custom/build.sh --dump overlay/opt/scripta/firmware/stock.bin \
     --out-dir /path/to/firmware-out v1
+firmware-custom/build.sh --dump overlay/opt/scripta/firmware/stock.bin \
+    --out-dir /path/to/firmware-out v2
+firmware-custom/build.sh --dump overlay/opt/scripta/firmware/stock.bin \
+    --out-dir /path/to/firmware-out v2-dev
 ```
 
-`--check-dump` stops after the identity check. The reference image was built
+`--check-dump` stops after the identity check. The reference images were built
 with `gcc-arm-none-eabi` 13.2. `scripts/qa firmware-build` writes to
 `sgminer-build/build/firmware-rebuild` (or `BKB_FIRMWARE_OUT`) and fails if
-the bytes differ from the tracked v1 image. It does not replace that image.
+the bytes differ from the tracked v1, v2, or v2-dev images. It does not replace
+those images.
 
 Emulator checks do not need the dump:
 
 ```bash
 python3 firmware-custom/smoke_assert_v1.py
+python3 firmware-custom/smoke_assert_v2.py
 ```
 
 ## SD-card image
@@ -97,7 +108,7 @@ An existing input with a mismatched size or hash is not overwritten. Override
 mount points with `BKB_MNT_BOOT`, `BKB_MNT_ROOT`, and `BKB_MNT_RW`. Image output defaults to
 `build/` and can be moved with `BKB_IMAGE_OUT`.
 
-The output is `Blakestream-GaintB-v2.3.img`, its `.img.xz` compressed copy,
+The output is `Blakestream-GaintB-v2.4.img`, its `.img.xz` compressed copy,
 and a `.sha256` file for each. Checksum entries contain filenames, not paths
 on the build machine. Verify with `sha256sum -c` inside the output directory.
 The repacker refuses an existing output and uses `.img.partial` until the
@@ -170,6 +181,8 @@ are preserved.
 | 0036 | Removes the root miner API's arbitrary-path `save` command from dispatch. |
 | 0037 | Replaces generic loopback `ascset` access with exact trace and 20–100% fan verbs. |
 | 0038 | Falls back to per-board `dest=0` global clock application for active boards when 1–2 boards are idle, preserving `dest=1` when all 3 boards are active. |
+| 0039 | Fixes upstream sgminer single-algo bugs (deven atomics, FIFO/restart handling, and stale-share stability). |
+| 0040 | Adds per-board multi-algorithm mining support for Custom V2 bridge firmware (independent per-board algorithm dispatch, pool routing, and board-0 idle handling). |
 
 `apply-patches.sh` is the command that applies them. Do not hand-merge the
 series into one diff.

@@ -8,29 +8,69 @@ Python 2.7 / 3 compatible.
 """
 
 from __future__ import print_function
+import errno
 import json
 import math
 import os
 import socket
+import stat
 import sys
 import time
 
+try:
+    string_types = (basestring,)
+except NameError:
+    string_types = (str,)
+
 ETC = '/opt/scripta/etc'
 SCRIPTA_CONF = os.path.join(ETC, 'scripta.conf')
+RUNTIME_RAM = '/run/blakestream'
+RUNTIME_SD = '/opt/scripta/var'
+
+
+def _load_scripta_conf_strict(conf_path=None):
+    path = SCRIPTA_CONF if conf_path is None else conf_path
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        if e.errno == errno.ENOENT:
+            return ('ok', {})
+        return ('error', None)
+    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > 262144:
+        return ('error', None)
+    try:
+        with open(path, 'r') as f:
+            fst = os.fstat(f.fileno())
+            if (not stat.S_ISREG(fst.st_mode) or fst.st_nlink != 1 or
+                    fst.st_dev != st.st_dev or fst.st_ino != st.st_ino or
+                    fst.st_size > 262144):
+                return ('error', None)
+            raw = f.read(262145)
+        if len(raw) > 262144:
+            return ('error', None)
+        cfg = json.loads(raw)
+    except (IOError, OSError, ValueError):
+        return ('error', None)
+    if not isinstance(cfg, dict):
+        return ('error', None)
+    return ('ok', cfg)
+
+
+def _var_dir_for_cfg(cfg):
+    val = cfg.get('userChartsSaveTo')
+    if isinstance(val, string_types) and val.upper() == 'SD':
+        return RUNTIME_SD
+    return RUNTIME_RAM
 
 
 def runtime_var_dir():
-    """Settings → Charts → Save To picks RAM tmpfs (default) or SD. The
+    """Settings -> Charts -> Save To picks RAM tmpfs (default) or SD. The
     Charts on/off toggle is purely visual and does NOT affect this path —
     the recorder keeps writing the file regardless of chart visibility."""
-    try:
-        with open(SCRIPTA_CONF, 'r') as f:
-            cfg = json.load(f)
-        if cfg.get('userChartsSaveTo', 'RAM') == 'RAM':
-            return '/run/blakestream'
-    except (IOError, ValueError):
-        pass
-    return '/opt/scripta/var'
+    status, cfg = _load_scripta_conf_strict()
+    if status != 'ok':
+        return RUNTIME_RAM
+    return _var_dir_for_cfg(cfg)
 
 
 VAR = runtime_var_dir()
@@ -63,23 +103,39 @@ def append_accepted_sample(board, summary, board_id, now, cutoff):
     board['accepted_samples'] = [s for s in samples if s[0] >= cutoff]
 
 
+def _stat_regular(path):
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        if e.errno == errno.ENOENT:
+            return ('absent', None)
+        return ('error', None)
+    if not stat.S_ISREG(st.st_mode):
+        return ('error', None)
+    return ('ok', st)
+
+
 def drop_stale_copy():
     """After a RAM<->SD switch the previous location still holds the old file.
-    Remove it so only the active location keeps a copy. Guarded by a successful
-    config read so a transient read error never deletes live data."""
-    try:
-        with open(SCRIPTA_CONF, 'r') as f:
-            json.load(f)
-    except (IOError, ValueError):
+    Remove it only when the active file exists and is at least as new as any
+    non-empty inactive copy so a rolled-back migration never loses newer history."""
+    cfg_status, cfg = _load_scripta_conf_strict(SCRIPTA_CONF)
+    if cfg_status != 'ok':
         return
-    other = '/opt/scripta/var' if VAR == '/run/blakestream' else '/run/blakestream'
+    active = _var_dir_for_cfg(cfg)
+    other = RUNTIME_SD if active == RUNTIME_RAM else RUNTIME_RAM
+    active_file = os.path.join(active, 'hashrate-history.json')
+    other_file = os.path.join(other, 'hashrate-history.json')
+    active_state, active_st = _stat_regular(active_file)
+    other_state, other_st = _stat_regular(other_file)
+    if active_state != 'ok' or other_state != 'ok':
+        return
+    if other_st.st_size > 0 and other_st.st_mtime > active_st.st_mtime:
+        return
     try:
-        os.remove(os.path.join(other, 'hashrate-history.json'))
+        os.remove(other_file)
     except OSError:
         pass
-
-
-drop_stale_copy()
 
 
 def write_json_atomic(path, data):
@@ -120,6 +176,29 @@ def load_json(path, default):
         return default
 
 
+def load_json_strict(path):
+    try:
+        st = os.lstat(path)
+    except OSError as e:
+        if e.errno == errno.ENOENT:
+            return ('absent', None)
+        return ('io_error', None)
+    if not stat.S_ISREG(st.st_mode):
+        return ('io_error', None)
+    if st.st_size == 0:
+        return ('absent', None)
+    try:
+        with open(path, 'r') as f:
+            data = json.load(f)
+    except (IOError, OSError):
+        return ('io_error', None)
+    except ValueError:
+        return ('corrupt', None)
+    if not isinstance(data, dict):
+        return ('corrupt', None)
+    return ('ok', data)
+
+
 def call_api(cmd):
     """Return parsed sgminer API response, or None on failure."""
     s = None
@@ -155,6 +234,14 @@ def call_api(cmd):
 
 
 def main():
+    global VAR, HISTORY
+    cfg_status, cfg = _load_scripta_conf_strict()
+    if cfg_status != 'ok':
+        sys.stderr.write('hashrate-history: skipping cycle because %s could not be read reliably\n' % SCRIPTA_CONF)
+        return 0
+    VAR = _var_dir_for_cfg(cfg)
+    HISTORY = os.path.join(VAR, 'hashrate-history.json')
+    other_history = os.path.join(RUNTIME_SD if VAR == RUNTIME_RAM else RUNTIME_RAM, 'hashrate-history.json')
     devs_resp = call_api('devs')
     if devs_resp is None:
         return 0  # API unreachable; cron retries next minute.
@@ -176,13 +263,26 @@ def main():
             'last_share_time': p.get('Last Share Time', 0),
         }
 
-    history = load_json(HISTORY, default={
+    active_state, active_st = _stat_regular(HISTORY)
+    other_state, other_st = _stat_regular(other_history)
+    if active_state == 'error' or other_state == 'error':
+        sys.stderr.write('hashrate-history: refusing to overwrite after metadata error inspecting history paths\n')
+        return 0
+    other_populated = (other_st is not None and other_st.st_size > 0)
+    using_other = (other_populated and
+                   (active_st is None or other_st.st_mtime > active_st.st_mtime))
+    load_path = other_history if using_other else HISTORY
+    load_status, loaded = load_json_strict(load_path)
+    if load_status == 'io_error' or (load_status == 'corrupt' and (using_other or other_populated)):
+        sys.stderr.write('hashrate-history: refusing to overwrite after %s reading %s\n' % (load_status, load_path))
+        return 0
+    history = loaded if load_status == 'ok' else {
         'version': 1,
         'step_seconds': STEP_SECONDS,
         'max_age_seconds': RETENTION_DAYS * 86400,
         'updated': 0,
         'boards': [],
-    })
+    }
 
     boards_by_id = {}
     for b in history.get('boards', []):
@@ -231,6 +331,7 @@ def main():
     history['pools_health'] = pool_health_by_no
     history['updated'] = now
     write_json_atomic(HISTORY, history)
+    drop_stale_copy()
     return 0
 
 

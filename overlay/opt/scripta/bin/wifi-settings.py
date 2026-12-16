@@ -45,9 +45,39 @@ SD_SERVICE = net.SD_SERVICE
 SD_PATH = net.SD_PATH
 SD_MANAGER = net.SD_MANAGER
 NULL_PATH = net.NULL_PATH
+DEVICE_STATE_UNAVAILABLE = 20
+DEVICE_STATE_DISCONNECTED = 30
+DEVICE_STATE_PREPARE = 40
+DEVICE_STATE_CONFIG = 50
+DEVICE_STATE_NEED_AUTH = 60
+DEVICE_STATE_IP_CONFIG = 70
+DEVICE_STATE_IP_CHECK = 80
+DEVICE_STATE_SECONDARIES = 90
 DEVICE_STATE_ACTIVATED = net.DEVICE_STATE_ACTIVATED
-SCAN_READY_STATES = (30, DEVICE_STATE_ACTIVATED, 120)
+DEVICE_STATE_DEACTIVATING = 110
+DEVICE_STATE_FAILED = 120
+REASON_NEW_ACTIVATION = 60
+CONNECTING_DEVICE_STATES = (
+    DEVICE_STATE_PREPARE, DEVICE_STATE_CONFIG, DEVICE_STATE_NEED_AUTH,
+    DEVICE_STATE_IP_CONFIG, DEVICE_STATE_IP_CHECK, DEVICE_STATE_SECONDARIES,
+)
+SCAN_READY_STATES = (DEVICE_STATE_DISCONNECTED, DEVICE_STATE_ACTIVATED, DEVICE_STATE_FAILED)
 AC_STATE_ACTIVATED = net.AC_STATE_ACTIVATED
+WIFI_POWERSAVE_DISABLE = 2
+
+FAILURE_REASONS = {
+    5: 'connected to AP, but failed to obtain IP address (DHCP)',
+    6: 'connected to AP, but IP address expired (DHCP)',
+    7: 'authentication failed (wrong password or credentials rejected)',
+    8: 'AP disconnected during authentication (check password or signal)',
+    9: 'supplicant configuration failed',
+    10: 'Wi-Fi supplicant failed',
+    11: 'authentication timed out (weak signal or AP did not respond)',
+    15: 'connected to AP, but DHCP client failed to start',
+    16: 'connected to AP, but DHCP failed',
+    17: 'connected to AP, but failed to obtain IP address (DHCP)',
+    53: 'network not reachable or signal too weak to authenticate',
+}
 
 NM_WIFI_IFACE = 'org.freedesktop.NetworkManager.Device.Wireless'
 NM_AP_IFACE = 'org.freedesktop.NetworkManager.AccessPoint'
@@ -238,6 +268,28 @@ def _redact(value):
     return value
 
 
+def _failure_message(reason):
+    try:
+        code = int(reason)
+    except (TypeError, ValueError):
+        return 'association failed'
+    return FAILURE_REASONS.get(code, 'association failed')
+
+
+def _freq_to_channel(freq):
+    try:
+        mhz = int(freq)
+    except (TypeError, ValueError):
+        return None
+    if 2412 <= mhz <= 2472 and (mhz - 2407) % 5 == 0:
+        return (mhz - 2407) // 5
+    if mhz == 2484:
+        return 14
+    if 5170 <= mhz <= 5835 and (mhz - 5000) % 5 == 0:
+        return (mhz - 5000) // 5
+    return None
+
+
 def _canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
 
@@ -261,6 +313,7 @@ def encode_wifi(spec, dbus_mod, psk=None):
         'ssid': dbus_mod.ByteArray(spec['ssid'], variant_level=1),
         'mode': dbus_mod.String('infrastructure', variant_level=1),
         'hidden': dbus_mod.Boolean(bool(spec['hidden']), variant_level=1),
+        'powersave': dbus_mod.UInt32(WIFI_POWERSAVE_DISABLE, variant_level=1),
     }
     if spec['security'] == 'wpa-psk':
         wireless['security'] = dbus_mod.String('802-11-wireless-security', variant_level=1)
@@ -586,7 +639,7 @@ def _boottime():
 class Service(object):
     def __init__(self, bus, dbus_mod, fs, clock, sleep, urandom, geteuid,
                  grace=APPLY_GRACE_SECONDS, monotonic=time.monotonic,
-                 nm_state_path=NM_STATE_PATH, boottime=_boottime):
+                 nm_state_path=NM_STATE_PATH, boottime=_boottime, pump=None):
         self.bus = bus
         self.dbus = dbus_mod
         self.fs = fs
@@ -598,6 +651,7 @@ class Service(object):
         self.monotonic = monotonic
         self.boottime = boottime
         self.nm_state_path = nm_state_path
+        self._pump = pump
         self.call_deadline = None
         self.owners = {}
         self._psk = None
@@ -990,6 +1044,9 @@ class Service(object):
                     self._rollback(txn, 'radio')
                 else:
                     raise WifiError('a Wi-Fi change is already in progress')
+            elif not enabled and txn and txn.get('last_result') and not txn['last_result'].get('ok'):
+                txn['last_result'] = None
+                self._save(txn)
             ethernet = []
             try:
                 ethernet = self._snapshot_ethernet()
@@ -1029,7 +1086,7 @@ class Service(object):
                 cause = None
                 last = txn.get('last_result') or {}
                 if txn['state'] == 'rollback-failed':
-                    cause = last.get('error') or 'rollback failed'
+                    cause = last.get('activation_error') or last.get('error') or 'rollback failed'
                 elif self._expired(txn):
                     cause = 'transaction expired'
                 else:
@@ -1042,20 +1099,80 @@ class Service(object):
         finally:
             lock.release()
 
+    def _pump_events(self):
+        if not callable(self._pump):
+            return
+        for _step in range(64):
+            try:
+                if not self._pump():
+                    break
+            except Exception:
+                break
+
+    def _watch_device_states(self, device_path):
+        events = []
+        match = None
+        if self.bus is not None and hasattr(self.bus, 'add_signal_receiver'):
+            try:
+                if NM_SERVICE not in self.owners:
+                    self.owners[NM_SERVICE] = self.bus.get_name_owner(NM_SERVICE)
+                def _on_state(new_state, old_state, reason):
+                    try:
+                        events.append((int(new_state), int(old_state), int(reason)))
+                    except (TypeError, ValueError):
+                        pass
+                match = self.bus.add_signal_receiver(
+                    _on_state,
+                    signal_name='StateChanged',
+                    dbus_interface=NM_DEVICE_IFACE,
+                    bus_name=self.owners.get(NM_SERVICE),
+                    path=device_path)
+            except Exception:
+                match = None
+
+        def _cleanup():
+            if match is not None:
+                try:
+                    match.remove()
+                except Exception:
+                    pass
+
+        return events, _cleanup
+
+    def _device_state_reason(self, device_path):
+        try:
+            raw = self._prop(device_path, NM_DEVICE_IFACE, 'StateReason')
+            if raw and len(raw) >= 2:
+                return int(raw[0]), int(raw[1])
+        except (WifiError, TypeError, ValueError):
+            pass
+        return None, None
+
     def _bring_up(self, txn, psk):
         wifi = self._require_wifi()
+        candidate_uuid = txn['candidate']['uuid']
+        pre_active_uuid = self._active_uuid(wifi)
+        pre_state = wifi.get('state')
+        if pre_state is None:
+            pre_state = wifi.get('device_state')
+        pre_has_other = ((pre_active_uuid is not None and pre_active_uuid != candidate_uuid) or
+                         (pre_state in CONNECTING_DEVICE_STATES and pre_active_uuid != candidate_uuid))
         if txn['candidate'].get('saved') is True:
-            path, settings = self._saved_connection(txn['candidate']['uuid'])
+            path, settings = self._saved_connection(candidate_uuid)
             if self._ssid_of(settings) != txn['ssid'] or self._security_of(settings) != txn['security']:
                 raise WifiError('saved Wi-Fi network changed; reload Wi-Fi settings')
-            self._dbus(NM_SERVICE, NM_PATH, NM_IFACE, 'ActivateConnection',
-                       [self.dbus.ObjectPath(path), self.dbus.ObjectPath(wifi['device']),
-                        self.dbus.ObjectPath(NULL_PATH)])
-            self._wait_ready(txn)
+            events, unwatch = self._watch_device_states(wifi['device'])
+            try:
+                self._dbus(NM_SERVICE, NM_PATH, NM_IFACE, 'ActivateConnection',
+                           [self.dbus.ObjectPath(path), self.dbus.ObjectPath(wifi['device']),
+                            self.dbus.ObjectPath(NULL_PATH)])
+                self._wait_ready(txn, events=events, pre_has_other=pre_has_other)
+            finally:
+                unwatch()
             return
         spec = {
             'id': PROFILE_PREFIX + txn['id'][:8],
-            'uuid': txn['candidate']['uuid'],
+            'uuid': candidate_uuid,
             'interface': txn['interface'],
             'ssid': _ssid_bytes(txn['ssid']),
             'hidden': bool(txn.get('hidden')),
@@ -1066,10 +1183,14 @@ class Service(object):
                           'AddConnectionUnsaved', [encoded])
         txn['candidate']['path'] = str(path)
         self._save(txn)
-        self._dbus(NM_SERVICE, NM_PATH, NM_IFACE, 'ActivateConnection',
-                   [self.dbus.ObjectPath(str(path)), self.dbus.ObjectPath(wifi['device']),
-                    self.dbus.ObjectPath(NULL_PATH)])
-        self._wait_ready(txn)
+        events, unwatch = self._watch_device_states(wifi['device'])
+        try:
+            self._dbus(NM_SERVICE, NM_PATH, NM_IFACE, 'ActivateConnection',
+                       [self.dbus.ObjectPath(str(path)), self.dbus.ObjectPath(wifi['device']),
+                        self.dbus.ObjectPath(NULL_PATH)])
+            self._wait_ready(txn, events=events, pre_has_other=pre_has_other)
+        finally:
+            unwatch()
 
     def _persist(self, txn, psk):
         uuid = txn['candidate']['uuid']
@@ -1089,26 +1210,114 @@ class Service(object):
         if not self.fs.profile_saved(uuid):
             raise WifiError('Wi-Fi profile was not saved')
 
-    def _wait_ready(self, txn):
-        failed = False
+    def _failed_event_reason(self, events):
+        for new_state, _old_state, reason in reversed(events):
+            if new_state == DEVICE_STATE_FAILED:
+                return reason
+        return None
+
+    def _wait_ready(self, txn, events=None, pre_has_other=False):
+        events = events if events is not None else []
+        event_idx = 0
+        seen_candidate = False
+        prior_cleared = not pre_has_other
+        candidate_failed_reason = None
+        last_disconnect_reason = None
+        candidate_uuid = txn['candidate']['uuid']
         deadline = self.monotonic() + CONNECT_SECONDS
         if self.call_deadline is not None:
             deadline = min(deadline, self.call_deadline)
+
+        def _consume_events():
+            nonlocal event_idx, seen_candidate, prior_cleared, candidate_failed_reason, last_disconnect_reason
+            while event_idx < len(events):
+                new_state, old_state, reason = events[event_idx]
+                event_idx += 1
+                if new_state in CONNECTING_DEVICE_STATES:
+                    # When a prior connection was active or connecting, only treat a fresh
+                    # PREPARE from DISCONNECTED/FAILED (or observed candidate UUID) as the
+                    # start of the candidate attempt, not a late connecting-state hop of the old one.
+                    if not pre_has_other or seen_candidate or (
+                            new_state == DEVICE_STATE_PREPARE and
+                            old_state in (DEVICE_STATE_DISCONNECTED, DEVICE_STATE_FAILED)):
+                        seen_candidate = True
+                        prior_cleared = True
+                        candidate_failed_reason = None
+                        last_disconnect_reason = None
+                elif new_state == DEVICE_STATE_FAILED:
+                    # Attribute FAILED to the candidate only after the candidate attempt has
+                    # been observed (or on an initially idle device where no prior connection
+                    # could emit a connecting-state failure).
+                    if seen_candidate or (not pre_has_other and old_state in CONNECTING_DEVICE_STATES):
+                        seen_candidate = True
+                        prior_cleared = True
+                        candidate_failed_reason = reason
+                    else:
+                        prior_cleared = True
+                elif new_state == DEVICE_STATE_DISCONNECTED:
+                    last_disconnect_reason = reason
+                    if not seen_candidate:
+                        prior_cleared = True
+                    # A handoff disconnect for a new activation (reason 60) tears down
+                    # the previous connection before the candidate enters PREPARE.
+                    if reason == REASON_NEW_ACTIVATION and old_state == DEVICE_STATE_DEACTIVATING:
+                        candidate_failed_reason = None
+
         for _attempt in range(int(CONNECT_SECONDS / POLL_INTERVAL) + 1):
+            self._pump_events()
+            _consume_events()
             if self.monotonic() >= deadline:
                 break
             try:
                 observed = self._observe_wifi()
-                if observed.get('device_state') == 120:
-                    failed = True
-                    break
+                # Check candidate readiness before acting on any prior failure event.
                 if self._activation_ready(txn, observed):
                     return
-            except WifiError:
-                pass
+                state = observed.get('device_state')
+                active_uuid = self._active_uuid(observed)
+                if active_uuid == candidate_uuid:
+                    seen_candidate = True
+                    prior_cleared = True
+                elif not seen_candidate and state in (DEVICE_STATE_DISCONNECTED, DEVICE_STATE_FAILED):
+                    prior_cleared = True
+                elif prior_cleared and state in CONNECTING_DEVICE_STATES and active_uuid is None:
+                    seen_candidate = True
+                if candidate_failed_reason is not None:
+                    raise WifiError(_failure_message(candidate_failed_reason))
+                if state == DEVICE_STATE_FAILED and (seen_candidate or active_uuid == candidate_uuid):
+                    self._pump_events()
+                    _consume_events()
+                    reason = candidate_failed_reason
+                    if reason is None:
+                        sr_state, sr_reason = self._device_state_reason(observed['device'])
+                        if sr_state == DEVICE_STATE_FAILED:
+                            reason = sr_reason
+                    raise WifiError(_failure_message(reason))
+                if (seen_candidate and
+                        state in (DEVICE_STATE_UNAVAILABLE, DEVICE_STATE_DISCONNECTED) and
+                        active_uuid != candidate_uuid and
+                        last_disconnect_reason != REASON_NEW_ACTIVATION):
+                    self._pump_events()
+                    _consume_events()
+                    reason = candidate_failed_reason
+                    if reason is None:
+                        sr_state, sr_reason = self._device_state_reason(observed['device'])
+                        if sr_state == DEVICE_STATE_FAILED or (sr_reason is not None and sr_reason in FAILURE_REASONS):
+                            reason = sr_reason
+                    raise WifiError(_failure_message(reason))
+            except WifiError as exc:
+                if str(exc) in FAILURE_REASONS.values() or str(exc) == 'association failed':
+                    raise
             self.sleep(min(POLL_INTERVAL, max(0, deadline - self.monotonic())))
-        if failed:
-            raise WifiError('association failed')
+        self._pump_events()
+        _consume_events()
+        try:
+            if self._activation_ready(txn):
+                return
+        except WifiError:
+            pass
+        if candidate_failed_reason is not None:
+            raise WifiError(_failure_message(candidate_failed_reason))
         raise WifiError('timed out waiting for Wi-Fi')
 
     def _activation_ready(self, txn, observed=None):
@@ -1128,23 +1337,41 @@ class Service(object):
         self._fs_named_unlink('secret')
         if txn['state'] in TERMINAL_STATES:
             return txn['state'] == 'rolled_back'
+        prev_last = txn.get('last_result') if isinstance(txn.get('last_result'), dict) else {}
+        activation_err = prev_last.get('activation_error') or cause
         try:
             self._restore(txn)
         except WifiError as exc:
+            rb_err = self._scrub(str(exc))
+            combined = '{0}; rollback failed: {1}'.format(activation_err, rb_err) if activation_err else rb_err
+            res = self._result(action, False, combined)
+            res['rollback_error'] = rb_err
+            if activation_err:
+                res['activation_error'] = activation_err
             txn['state'] = 'rollback-failed'
-            txn['last_result'] = self._result(action, False, self._scrub(str(exc)))
+            txn['last_result'] = res
             self._save(txn)
             return False
         except Exception:
+            rb_err = 'rollback failed'
+            combined = '{0}; {1}'.format(activation_err, rb_err) if activation_err else rb_err
+            res = self._result(action, False, combined)
+            res['rollback_error'] = rb_err
+            if activation_err:
+                res['activation_error'] = activation_err
             txn['state'] = 'rollback-failed'
-            txn['last_result'] = self._result(action, False, 'rollback failed')
+            txn['last_result'] = res
             self._save(txn)
             return False
         txn['state'] = 'rolled_back'
-        if cause:
-            txn['last_result'] = self._result(action, False, cause)
-        elif txn.get('last_result') and not txn['last_result'].get('ok'):
-            pass
+        if activation_err:
+            res = self._result(action, False, activation_err)
+            res['activation_error'] = activation_err
+            txn['last_result'] = res
+        elif prev_last and not prev_last.get('ok'):
+            res = dict(prev_last)
+            res.pop('rollback_error', None)
+            txn['last_result'] = res
         else:
             txn['last_result'] = self._result(action, True, None)
         self._save(txn)
@@ -1276,6 +1503,7 @@ class Service(object):
         if len(paths) > MAX_APS:
             paths = list(paths)[:MAX_APS]
         found = {}
+        counts = {}
         for path in paths:
             path = str(path)
             try:
@@ -1292,16 +1520,41 @@ class Service(object):
                 strength = int(self._prop(path, NM_AP_IFACE, 'Strength'))
             except (WifiError, TypeError, ValueError):
                 continue
+            freq = None
+            bssid = ''
+            try:
+                raw_freq = int(self._prop(path, NM_AP_IFACE, 'Frequency'))
+                if raw_freq > 0:
+                    freq = raw_freq
+            except (WifiError, TypeError, ValueError):
+                freq = None
+            try:
+                raw_bssid = _text(self._prop(path, NM_AP_IFACE, 'HwAddress')).strip()
+                if len(raw_bssid) <= 32:
+                    bssid = raw_bssid
+            except (WifiError, TypeError, ValueError):
+                bssid = ''
             security = classify_ap(flags, wpa, rsn)
+            counts[ssid] = counts.get(ssid, 0) + 1
             row = {
                 'ssid': ssid,
                 'security': security,
                 'supported': security in SECURITIES,
                 'strength': max(0, min(100, strength)),
             }
+            if freq is not None:
+                row['frequency'] = freq
+                channel = _freq_to_channel(freq)
+                if channel is not None:
+                    row['channel'] = channel
+            if bssid:
+                row['bssid'] = bssid
             previous = found.get(ssid)
             if previous is None or row['strength'] > previous['strength']:
                 found[ssid] = row
+        for ssid, row in found.items():
+            if counts.get(ssid, 1) > 1:
+                row['ap_count'] = counts[ssid]
         return sorted(found.values(), key=lambda item: (-item['strength'], item['ssid']))
 
     def _require_radio_on(self):
@@ -1662,12 +1915,21 @@ class Service(object):
             if not isinstance(item.get('ssid'), str):
                 continue
             security = item.get('security')
-            out.append({
+            row = {
                 'ssid': item['ssid'],
                 'security': security if security in ('open', 'wpa-psk', 'unsupported') else 'unsupported',
                 'supported': bool(item.get('supported')) and security in SECURITIES,
                 'strength': int(item['strength']) if _is_int(item.get('strength')) else 0,
-            })
+            }
+            if _is_int(item.get('frequency')) and int(item['frequency']) > 0:
+                row['frequency'] = int(item['frequency'])
+            if _is_int(item.get('channel')) and int(item['channel']) > 0:
+                row['channel'] = int(item['channel'])
+            if isinstance(item.get('bssid'), str) and item['bssid'] and len(item['bssid']) <= 32:
+                row['bssid'] = item['bssid']
+            if _is_int(item.get('ap_count')) and int(item['ap_count']) > 1:
+                row['ap_count'] = int(item['ap_count'])
+            out.append(row)
         return out
 
     def _scan_seen_since(self):
@@ -1806,7 +2068,9 @@ class Service(object):
         # Public SSIDs and schema keys may equal a passphrase. Scrub free-form
         # errors, while _redact removes credential fields from structured data.
         if isinstance(redacted.get('last_result'), dict):
-            redacted['last_result']['error'] = self._scrub(redacted['last_result'].get('error'))
+            for err_key in ('error', 'activation_error', 'rollback_error'):
+                if err_key in redacted['last_result']:
+                    redacted['last_result'][err_key] = self._scrub(redacted['last_result'].get(err_key))
         text = json.dumps(redacted, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
         if len(text) > MAX_TXN_BYTES:
             raise WifiError('transaction is too large')
@@ -1967,8 +2231,20 @@ def real_service(journal_only=False, nm_state_path=NM_STATE_PATH):
         import dbus
     except ImportError:
         raise WifiError('NetworkManager unavailable')
-    return Service(dbus.SystemBus(), dbus, fs, time.time, time.sleep, os.urandom, os.geteuid,
-                   nm_state_path=nm_state_path)
+    mainloop = None
+    pump = None
+    try:
+        from dbus.mainloop.glib import DBusGMainLoop
+        from gi.repository import GLib
+        mainloop = DBusGMainLoop()
+        ctx = GLib.MainContext.default()
+        pump = lambda: ctx.iteration(False)
+    except Exception:
+        mainloop = None
+        pump = None
+    bus = dbus.SystemBus(mainloop=mainloop) if mainloop is not None else dbus.SystemBus()
+    return Service(bus, dbus, fs, time.time, time.sleep, os.urandom, os.geteuid,
+                   nm_state_path=nm_state_path, pump=pump)
 
 
 def _empty(error):

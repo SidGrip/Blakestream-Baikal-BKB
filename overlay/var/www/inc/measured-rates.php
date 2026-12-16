@@ -106,7 +106,9 @@ function bs_measured_command($operation, $argument = '') {
     $allowed = array('status', 'target', 'clear', 'reset-board', 'clear-side', 'flush');
     if (!is_string($operation) || !in_array($operation, $allowed, true) || !is_string($argument))
         return array('ok' => false, 'error' => 'Invalid measured-rate command');
-    if (($operation === 'target' || $operation === 'clear-side') && !in_array($argument, array('SD', 'RAM'), true))
+    if ($operation === 'target' && !in_array($argument, array('SD', 'RAM'), true))
+        return array('ok' => false, 'error' => 'Invalid storage target');
+    if ($operation === 'clear-side' && !in_array($argument, array('SD', 'RAM', 'RAM:RAM', 'RAM:SD', 'SD:RAM', 'SD:SD'), true))
         return array('ok' => false, 'error' => 'Invalid storage target');
     if ($operation === 'reset-board' && !in_array($argument, array('0', '1', '2'), true))
         return array('ok' => false, 'error' => 'Invalid board');

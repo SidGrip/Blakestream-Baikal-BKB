@@ -1,0 +1,387 @@
+diff --git a/algorithm.c b/algorithm.c
+index 3579058..1ae4a5b 100644
+--- a/algorithm.c
++++ b/algorithm.c
+@@ -1406,8 +1406,8 @@ static algorithm_settings_t algos[] = {
+ 
+ #if BAIKAL_TYPE & BAIKAL_1791
+   { "blake256r8",         ALGO_BLAKECOIN,        "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x000000ffUL,  0,          128,          blakecoin_regenhash, blakecoin_midstate, blakecoin_prepare_work,   sha256 },
+-  { "blake256r14",        ALGO_BLAKE,            "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x00000000UL,  0,          128,           blake256_regenhash,  blake256_midstate,  blake256_prepare_work, gen_hash },
+-  { "decred",             ALGO_DECRED,           "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x00000000UL,  0,            0,             decred_regenhash,    decred_midstate,    decred_prepare_work, gen_hash },
++  { "blake256r14",        ALGO_BLAKE,            "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x000000ffUL,  0,          128,           blake256_regenhash,  blake256_midstate,  blake256_prepare_work, gen_hash },
++  { "decred",             ALGO_DECRED,           "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x000000ffUL,  0,            0,             decred_regenhash,    decred_midstate,    decred_prepare_work, gen_hash },
+   { "vanilla",            ALGO_VANILLA,          "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x000000ffUL,  0,          128,          blakecoin_regenhash, blakecoin_midstate, blakecoin_prepare_work, gen_hash },
+ #if SUPPORT_SIAPOOL
+   { "sia",                ALGO_SIA,              "",            1,             1,           1, 0, 0, 0xFF,   0xFFFFULL, 0x0000FFFFUL,  0,            0,                sia_regenhash,               NULL,                   NULL, sia_gen_hash },
+diff --git a/algorithm/blake256.c b/algorithm/blake256.c
+index afa45bc..f8e1f2a 100644
+--- a/algorithm/blake256.c
++++ b/algorithm/blake256.c
+@@ -54,7 +54,7 @@ void blake256_midstate(struct work *work)
+   sph_blake256_context     ctx_blake;
+   uint32_t data[16];
+ 
+-  be32enc_vect(data, (const uint32_t *)work->data, 19);
++  be32enc_vect(data, (const uint32_t *)work->data, 16);
+ 
+   sph_blake256_init(&ctx_blake);
+   sph_blake256 (&ctx_blake, (unsigned char *)data, 64);
+diff --git a/algorithm/blakecoin.c b/algorithm/blakecoin.c
+index baf3116..dee194e 100644
+--- a/algorithm/blakecoin.c
++++ b/algorithm/blakecoin.c
+@@ -54,7 +54,7 @@ void blakecoin_midstate(struct work *work)
+   sph_blake256_context     ctx_blake;
+   uint32_t data[16];
+ 
+-  be32enc_vect(data, (const uint32_t *)work->data, 19);
++  be32enc_vect(data, (const uint32_t *)work->data, 16);
+ 
+   sph_blake256_init(&ctx_blake);
+   sph_blake256r8 (&ctx_blake, (unsigned char *)data, 64);
+diff --git a/driver-baikalu.c b/driver-baikalu.c
+index 366d1a1..3f9a966 100644
+--- a/driver-baikalu.c
++++ b/driver-baikalu.c
+@@ -2847,8 +2847,9 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+         return (true);
+     }
+ 
+-    if (work->pool->algorithm.type != thr->cgpu->algorithm.type) {
+-        thr->cgpu->algorithm.type = work->pool->algorithm.type;
++    if (work->pool->algorithm.type != thr->cgpu->algorithm.type ||
++        strcmp(work->pool->algorithm.name, thr->cgpu->algorithm.name) != 0) {
++        thr->cgpu->algorithm = work->pool->algorithm;
+     }
+ 
+     work->device_diff = MAX(miner->working_diff, work->work_difficulty);
+@@ -2859,40 +2860,52 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+     msg.data[0] = to_baikal_algorithm(work->pool->algorithm.type);
+     msg.data[1] = miner_id;
+     memcpy(&msg.data[2], &work->device_target[24], 8);
+-    if (*((uint32_t *)&msg.data[6]) != 0x0) { // TripleS
+-        memset(&msg.data[2], 0xFF, 4);
++    {
++        uint32_t target_hi;
++        memcpy(&target_hi, &msg.data[6], sizeof(target_hi));
++        if (target_hi != 0x0) { // TripleS
++            memset(&msg.data[2], 0xFF, 4);
++        }
+     }
+ 
+-    switch (baikal->algorithm.type) {
++    switch (work->pool->algorithm.type) {
+     case ALGO_BLAKECOIN:        // blake256r8
+     case ALGO_VANILLA:
+         if (work->pool->algorithm.calc_midstate) {   // use midstate
++            uint32_t tail[4];
++            uint32_t pad0 = 0x00000080U;
++            uint32_t pad1 = 0x01000000U;
++            uint32_t bitlen = 0x80020000U;
+             msg.data[0] += 1;
+ 
+             memcpy(&msg.data[10], work->midstate, 32);
+-            memcpy(&msg.data[42], &work->data[64], 16);
+-            be32enc_vect((uint32_t *)&msg.data[42], (const uint32_t *)&msg.data[42], 4);
+-            *((uint32_t *)&msg.data[58]) = 0x00000080;
+-            *((uint32_t *)&msg.data[94]) = 0x01000000;
+-            *((uint32_t *)&msg.data[102]) = 0x80020000;
++            be32enc_vect(tail, (const uint32_t *)&work->data[64], 4);
++            memcpy(&msg.data[42], tail, sizeof(tail));
++            memcpy(&msg.data[58], &pad0, sizeof(pad0));
++            memcpy(&msg.data[94], &pad1, sizeof(pad1));
++            memcpy(&msg.data[102], &bitlen, sizeof(bitlen));
+             msg.len = 106;
+         }
+         else {
+-            memcpy(&msg.data[10], work->data, 80);
+-            be32enc_vect((uint32_t *)&msg.data[10], (const uint32_t *)&msg.data[10], 20);
++            uint32_t hdr[20];
++            be32enc_vect(hdr, (const uint32_t *)work->data, 20);
++            memcpy(&msg.data[10], hdr, sizeof(hdr));
+             msg.len = 90;
+         }
+         break;
+ 
+     case ALGO_DECRED:           // blake256r14
+         if (work->pool->algorithm.calc_midstate) {   // use midstate
++            uint32_t pad0 = 0x01000080U;
++            uint32_t pad1 = 0x00000000U;
++            uint32_t bitlen = 0xa0050000U;
+             msg.data[0] += 1;
+ 
+             memcpy(&msg.data[10], work->midstate, 32);
+             memcpy(&msg.data[42], &work->data[128], 52);
+-            *((uint32_t *)&msg.data[94]) = 0x01000080UL;
+-            *((uint32_t *)&msg.data[98]) = 0x00000000UL;
+-            *((uint32_t *)&msg.data[102]) = 0xa0050000UL;
++            memcpy(&msg.data[94], &pad0, sizeof(pad0));
++            memcpy(&msg.data[98], &pad1, sizeof(pad1));
++            memcpy(&msg.data[102], &bitlen, sizeof(bitlen));
+             msg.len = 106;
+         }
+         else {
+@@ -2901,15 +2914,22 @@ static bool baikal_send_work(struct cgpu_info *baikal, int miner_id)
+         }
+         break;
+     case ALGO_SIA:              // blake2b
+-        memcpy(&msg.data[10], work->data, 80);
+-        be32enc_vect((uint32_t *)&msg.data[10], (const uint32_t *)&msg.data[10], 20);
+-        msg.len = 90;
++        {
++            uint32_t hdr[20];
++            be32enc_vect(hdr, (const uint32_t *)work->data, 20);
++            memcpy(&msg.data[10], hdr, sizeof(hdr));
++            msg.len = 90;
++        }
+         break;
+ 
+     case ALGO_LBRY:             // lbry-all
+-        memcpy(&msg.data[10], work->data, 112);
+-        be32enc_vect((uint32_t *)&msg.data[10], (const uint32_t *)&msg.data[10], 27);
+-        msg.len = 122;
++        {
++            uint32_t hdr[27];
++            memcpy(&msg.data[10], work->data, 112);
++            be32enc_vect(hdr, (const uint32_t *)work->data, 27);
++            memcpy(&msg.data[10], hdr, sizeof(hdr));
++            msg.len = 122;
++        }
+         break;
+ 
+     case ALGO_PASCAL:           // lbry-sha
+@@ -3294,9 +3314,9 @@ static void baikal_update_work(struct cgpu_info *baikal)
+             break;
+         case ALGO_SIA:
+         case ALGO_DECRED:
+-            count = 0;
+         default:
+             count = 4;
++            break;
+         }
+ 
+         for (i = 0; i < info->miner_count; i++) {
+diff --git a/miner.h b/miner.h
+index 85b415e..4f7f0aa 100644
+--- a/miner.h
++++ b/miner.h
+@@ -1579,7 +1579,7 @@ struct pool {
+ #define GETWORK_MODE_GBT 'G'
+ 
+ struct work {
+-  unsigned char data[168]; // V7 Update: Changed from unsigned char data[256]; 27.03.18
++  unsigned char data[256]; /* Restored from 168: Decred uses 180 B, Pascal uses 200 B */
+   unsigned char midstate[32]; // V7 Update: Changed from uunsigned char midstate[128]; 27.03.18
+   unsigned char target[32];
+   unsigned char hash[32];
+diff --git a/sgminer.c b/sgminer.c
+index 580ef15..bfb1337 100644
+--- a/sgminer.c
++++ b/sgminer.c
+@@ -2321,44 +2321,53 @@ static void update_gbt(struct pool *pool)
+ /* Return the work coin/network difficulty */
+ static double get_work_blockdiff(const struct work *work)
+ {
+-    uint32_t *data = (uint32_t *)work->data;
++    uint32_t nbits_word;
+     uint64_t diff64;
+-    double numerator;
++    double mult;
+     int powdiff;
+     uint8_t shift;
++    algorithm_type_t algo = work->pool->algorithm.type;
++
++    if (algo == ALGO_SIA || algo == ALGO_PASCAL) {
++        /* Sia and Pascal block headers do not carry a compact nBits field. */
++        return 0.0;
++    }
+ 
+     // Neoscrypt has the data reversed
+-    if (work->pool->algorithm.type == ALGO_NEOSCRYPT) {
+-        diff64 = bswap_64(((uint64_t)(be32toh(*((uint32_t *)(work->data + 72))) & 0xFFFFFF00)) << 8);
+-        numerator = (double)work->pool->algorithm.diff_numerator;
++    if (algo == ALGO_NEOSCRYPT) {
++        memcpy(&nbits_word, work->data + 72, sizeof(nbits_word));
++        diff64 = bswap_64(((uint64_t)(be32toh(nbits_word) & 0xFFFFFF00U)) << 8);
++        if (unlikely(!diff64))
++            diff64 = 1;
++        return ((double)work->pool->algorithm.diff_numerator / (double)diff64);
+     }
+-    else if (work->pool->algorithm.type == ALGO_DECRED) {
++
++    if (algo == ALGO_DECRED) {
+         shift = work->data[116 + 3];
+-        powdiff = (8 * (0x1d - 3)) - (8 * (shift - 3));
+-        diff64 = data[29] & 0xFFFFFF;
+-        if (!diff64)
++        if (shift < 3 || shift > 32)
++            return 0.0;
++        memcpy(&nbits_word, work->data + 116, sizeof(nbits_word));
++        diff64 = (uint64_t)(le32toh(nbits_word) & 0x00FFFFFFU);
++        if (unlikely(!diff64))
+             diff64 = 1;
+-        double d = (double)work->pool->algorithm.diff_numerator / (double)diff64;
+-        for (int m = shift; m < 29; m++)
+-            d *= 256.0;
+-        for (int m = 29; m < shift; m++)
+-            d /= 256.0;
+-        if (shift == 28)
+-            d *= 256.0; // testnet
+-        return (d);
+-    }
+-    else {
+-        shift = work->data[72];
+-        powdiff = (8 * (0x1d - 3)) - (8 * (shift - 3));;
+-        diff64 = be32toh(*((uint32_t *)(work->data + 72))) & 0x0000000000FFFFFF;
+-        numerator = work->pool->algorithm.diff_numerator << powdiff;
++        powdiff = 8 * (0x1d - (int)shift);
++        return ldexp((double)work->pool->algorithm.diff_numerator / (double)diff64, powdiff);
+     }
+ 
+-    if (unlikely(!diff64)) {
+-        diff64 = 1;
++    {
++        size_t nbits_off = (algo == ALGO_LBRY) ? 104 : 72;
++        shift = work->data[nbits_off];
++        if (shift < 3 || shift > 32)
++            return 0.0;
++        memcpy(&nbits_word, work->data + nbits_off, sizeof(nbits_word));
++        diff64 = (uint64_t)(be32toh(nbits_word) & 0x00FFFFFFU);
++        if (unlikely(!diff64))
++            diff64 = 1;
++        powdiff = 8 * (0x1d - (int)shift);
++        mult = work->pool->algorithm.share_diff_multiplier ?
++               (double)work->pool->algorithm.share_diff_multiplier : 1.0;
++        return ldexp(((double)work->pool->algorithm.diff_numerator * mult) / (double)diff64, powdiff);
+     }
+-
+-    return (numerator / (double)diff64);
+ }
+ 
+ static void gen_gbt_work(struct pool *pool, struct work *work)
+@@ -4044,24 +4053,33 @@ static inline bool can_roll(struct work *work)
+             work->rolls < 7000 && !stale_work(work, false));
+ }
+ 
++static size_t _work_time_word_index(const struct work *work)
++{
++    if (work->pool) {
++        switch (work->pool->algorithm.type) {
++        case ALGO_DECRED:
++            return 34;
++        case ALGO_LBRY:
++            return 25;
++        case ALGO_PASCAL:
++            return 48;
++        default:
++            break;
++        }
++    }
++    return 17;
++}
++
+ static uint32_t _get_work_time(struct work *work)
+ {
+     uint32_t *data = (uint32_t *)work->data;
+-    uint32_t work_ntime = data[17];
+-    if (work->pool && work->pool->algorithm.type == ALGO_DECRED) {
+-        work_ntime = data[34];
+-    }
+-    return (work_ntime);
++    return (data[_work_time_word_index(work)]);
+ }
+ 
+ static void _set_work_time(struct work *work, uint32_t ntime)
+ {
+     uint32_t *data = (uint32_t *)work->data;
+-    uint32_t *work_ntime = &data[17];
+-    if (work->pool && work->pool->algorithm.type == ALGO_DECRED) {
+-        work_ntime = &data[34];
+-    }
+-    (*work_ntime) = ntime;
++    data[_work_time_word_index(work)] = ntime;
+ }
+ 
+ static void roll_work(struct work *work)
+@@ -4736,7 +4754,15 @@ static bool test_work_current(struct work *work)
+   if (pool->algorithm.type == ALGO_SIA)
+     	flip32(bedata, work->data);
+   else
+-#endif  
++#endif
++  if (pool->algorithm.type == ALGO_PASCAL && work->stratum) {
++        unsigned char pascal_prev[32];
++        cg_rlock(&pool->data_lock);
++        memcpy(pascal_prev, pool->header_bin + 4, 32);
++        cg_runlock(&pool->data_lock);
++        swap256(bedata, pascal_prev);
++  }
++  else
+     swap256(bedata, work->data + 4);
+     __bin2hex(hexstr, bedata, 32);
+ 
+@@ -7177,17 +7203,22 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
+   }
+   else if (pool->algorithm.type == ALGO_DECRED) {
+     uint16_t vote = (uint16_t) (opt_vote << 1) | 1;
+-    size_t nonce2_offset = MIN(pool->n1_len, 36);
++    size_t nonce2_offset = MIN(pool->n1_len, (size_t)36);
++    size_t n2_copy = MIN((size_t)pool->n2size, 36 - nonce2_offset);
++    size_t tail_off = pool->nonce2_offset + (size_t)pool->n2size;
++    size_t extranonce_len = (pool->swork.cb_len > tail_off) ?
++                            MIN(pool->swork.cb_len - tail_off, (size_t)36) : 0;
+     memcpy(work->data, pool->header_bin, 4); // version
+     flip32(work->data + 4, pool->header_bin + 4); // prevhash
+-    memcpy(work->data + 4 + 32, pool->coinbase, MIN((int)pool->swork.cb_len, 108));
++    memcpy(work->data + 4 + 32, pool->coinbase, MIN((size_t)pool->swork.cb_len, (size_t)108));
+     memcpy(work->data + 100, &vote, 2);
+     for (i = 36; i < 45; i++)
+       ((uint32_t *)work->data)[i] = 0;
+     memcpy(work->data + 144, pool->nonce1bin, nonce2_offset);
+-    memcpy(work->data + 144 + nonce2_offset, &nonce2le, pool->n2size);
+-    size_t extranonce_len = MAX((int)pool->swork.cb_len - pool->nonce2_offset - pool->n2size, 0);
+-    memcpy(work->data + 180 - extranonce_len, pool->coinbase + pool->nonce2_offset + pool->n2size, extranonce_len);
++    if (n2_copy > 0)
++      memcpy(work->data + 144 + nonce2_offset, &nonce2le, n2_copy);
++    if (extranonce_len > 0)
++      memcpy(work->data + 180 - extranonce_len, pool->coinbase + tail_off, extranonce_len);
+   }
+     else if (pool->algorithm.type == ALGO_SIA) {
+ #if SUPPORT_SIAPOOL
+@@ -7224,7 +7255,10 @@ static void gen_stratum_work(struct pool *pool, struct work *work)
+     }
+     else if (pool->algorithm.type == ALGO_PASCAL) {
+       uint32_t temp;
+-      memcpy(work->data, pool->coinbase, pool->swork.cb_len);
++      size_t cb_copy = MIN((size_t)pool->swork.cb_len, (size_t)192);
++      memcpy(work->data, pool->coinbase, cb_copy);
++      if (cb_copy < 192)
++        memset(work->data + cb_copy, 0, 192 - cb_copy);
+       hex2bin((unsigned char *)&temp, pool->swork.ntime, 4);
+       ((uint32_t *)work->data)[48] = be32toh(temp);
+       ((uint32_t *)work->data)[49] = 0;
+diff --git a/util.c b/util.c
+index e750b2e..0537969 100644
+--- a/util.c
++++ b/util.c
+@@ -1782,8 +1782,11 @@ static bool parse_notify(struct pool *pool, json_t *val)
+   header[256] = '\0';
+   if (unlikely(!hex2bin(pool->header_bin, header, 128))) {
+     applog(LOG_WARNING, "%s: Failed to convert header to header_bin, got %s", __func__, header);
++    cg_wunlock(&pool->data_lock);
++    free(trie);
++    free(coinbase1);
++    free(coinbase2);
+     pool_failed(pool);
+-    // TODO: memory leaks? goto out, clean up there?
+     return false;
+   }
+   if (pool->algorithm.type == ALGO_SIA)
+@@ -1820,6 +1823,7 @@ static bool parse_notify(struct pool *pool, json_t *val)
+     applog(LOG_DEBUG, "ntime: %s", ntime);
+     applog(LOG_DEBUG, "clean: %s", clean ? "yes" : "no");
+   }
++  free(trie);
+   free(coinbase1);
+   free(coinbase2);
+   free(cb1);

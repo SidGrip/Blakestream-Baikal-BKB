@@ -1319,10 +1319,339 @@ class WifiTransactions(unittest.TestCase):
         self.assertIn(OTHER_CONN, self.world.connections)
         self.assertEqual(self.world.eth_uuid, ETH_UUID)
 
+    def test_profile_disables_wifi_powersave(self):
+        spec = {
+            'id': 'qa', 'uuid': WIFI_UUID, 'interface': 'wlan0',
+            'ssid': SSID.encode('utf-8'), 'hidden': False, 'security': 'wpa-psk',
+        }
+        encoded = HELPER.encode_wifi(spec, dbus, PSK)
+        self.assertEqual(int(encoded['802-11-wireless']['powersave']), HELPER.WIFI_POWERSAVE_DISABLE)
+        self.assertIsInstance(encoded['802-11-wireless']['powersave'], dbus.UInt32)
+
+    def test_state_changed_signal_catches_transient_failure_immediately(self):
+        self.radio_on()
+        receivers = []
+        removed = []
+
+        class _Match(object):
+            def remove(self):
+                removed.append(True)
+
+        def _add_receiver(cb, **kwargs):
+            receivers.append((cb, kwargs))
+            return _Match()
+
+        self.bus.add_signal_receiver = _add_receiver
+        orig_activate = self.world._activate
+
+        def _transient_fail(conn_path, dev_path, specific):
+            res = orig_activate(conn_path, dev_path, specific)
+            # Simulate NM firing StateChanged(120, 50, 53) then bouncing to 30 in 27ms before first poll.
+            for cb, _kw in receivers:
+                cb(120, 50, 53)
+                cb(30, 120, 0)
+            self.world.wifi_state = 30
+            self.world.wifi_active = '/'
+            self.world.wifi_uuid = None
+            self.world.wifi_connection = None
+            return res
+
+        self.world._activate = _transient_fail
+        sleeps = []
+        self.service.sleep = lambda secs: sleeps.append(secs)
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        failed = self.service.dispatch('activate', '')
+        self.assertFalse(failed['ok'], failed)
+        self.assertIn('network not reachable or signal too weak', failed['last_result']['error'])
+        self.assertEqual(removed, [True], 'StateChanged signal match cleaned up')
+        self.assertLessEqual(len(sleeps), 2, 'must abort immediately instead of waiting 60s timeout')
+
+    def test_polling_fallback_aborts_when_attempt_drops_to_disconnected(self):
+        self.radio_on()
+        orig_observe = self.service._observe_wifi
+        polls = [0]
+
+        def _drop_after_config():
+            polls[0] += 1
+            obs = orig_observe()
+            if polls[0] == 1:
+                obs['device_state'] = 50
+            else:
+                obs['device_state'] = 30
+                obs['active'] = None
+            return obs
+
+        self.service._observe_wifi = _drop_after_config
+        sleeps = []
+        self.service.sleep = lambda secs: sleeps.append(secs)
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        failed = self.service.dispatch('activate', '')
+        self.assertFalse(failed['ok'], failed)
+        self.assertIn('association failed', failed['last_result']['error'])
+        self.assertLessEqual(len(sleeps), 3, 'polling fallback must not wait out the 60s deadline')
+
+    def test_rollback_failure_preserves_activation_error(self):
+        self.radio_on()
+        self.world.wifi_active = WIFI_ACTIVE
+        self.world.wifi_state = 100
+        self.world.wifi_uuid = WIFI_UUID
+        self.world.wifi_connection = WIFI_CONN
+        self.world.wifi_ac_state = 2
+        self.world.fail_activate = True
+        self.world.activate_device_state = 40
+        self.world.activate_ac_state = 1
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        failed = self.service.dispatch('activate', '')
+        last = failed.get('last_result') or {}
+        self.assertIn('previous Wi-Fi network did not return', last.get('rollback_error', ''))
+        self.assertIn('Wi-Fi connection failed', last.get('activation_error', ''))
+        self.assertIn('rollback failed', last.get('error', ''))
+
+        # Regression: repeated rollback retries keep activation_error immutable
+        # (never nesting "rollback failed" repeatedly) and clear rollback_error upon recovery.
+        orig_act_err = last['activation_error']
+        retry1 = self.service.dispatch('tick', '')
+        self.assertFalse(retry1['ok'])
+        last1 = retry1.get('last_result') or {}
+        self.assertEqual(last1.get('activation_error'), orig_act_err)
+        self.assertEqual(last1.get('error', '').count('rollback failed'), 1)
+        retry2 = self.service.dispatch('tick', '')
+        self.assertFalse(retry2['ok'])
+        last2 = retry2.get('last_result') or {}
+        self.assertEqual(last2.get('activation_error'), orig_act_err)
+        self.assertEqual(last2.get('error', '').count('rollback failed'), 1)
+        # Now let previous Wi-Fi restore succeed on the next tick.
+        self.world.fail_activate = False
+        self.world.activate_device_state = 100
+        self.world.activate_ac_state = 2
+        recovered = self.service.dispatch('tick', '')
+        self.assertTrue(recovered['ok'], recovered)
+        last3 = recovered.get('last_result') or {}
+        self.assertEqual(last3.get('error'), orig_act_err, 'recovered rollback reports only original activation error')
+        self.assertNotIn('rollback failed', last3.get('error', ''))
+        self.assertNotIn('rollback_error', last3)
+
+    def test_handoff_deactivating_and_prior_failure_do_not_cancel_candidate(self):
+        # Regression: teardown events from the old connection
+        # (DEACTIVATING -> DISCONNECTED reason 60, or a prior FAILED before PREPARE)
+        # must not abort or roll back a candidate that activates cleanly.
+        self.radio_on()
+        self.world.wifi_active = WIFI_ACTIVE
+        self.world.wifi_state = 100
+        self.world.wifi_uuid = WIFI_UUID
+        self.world.wifi_connection = WIFI_CONN
+        self.world.wifi_ac_state = 2
+        receivers = []
+
+        class _Match(object):
+            def remove(self):
+                pass
+
+        self.bus.add_signal_receiver = lambda cb, **kw: (receivers.append(cb), _Match())[1]
+        orig_activate = self.world._activate
+        orig_observe = self.service._observe_wifi
+        polls = [0]
+
+        def _handoff_activate(conn_path, dev_path, specific):
+            res = orig_activate(conn_path, dev_path, specific)
+            # Emit previous connection teardown + stale failure BEFORE candidate enters PREPARE.
+            for cb in receivers:
+                cb(110, 100, 60)  # DEACTIVATING (old) reason=NEW_ACTIVATION
+                cb(120, 110, 8)   # FAILED from old teardown
+                cb(30, 110, 60)   # DISCONNECTED (old) reason=NEW_ACTIVATION
+            return res
+
+        def _handoff_observe():
+            polls[0] += 1
+            obs = orig_observe()
+            if polls[0] == 1:
+                # First poll sees intermediate DISCONNECTED during handoff (not candidate failure).
+                obs['device_state'] = 30
+                obs['active'] = None
+                return obs
+            if polls[0] == 2:
+                for cb in receivers:
+                    cb(40, 30, 0)  # PREPARE (candidate)
+                obs['device_state'] = 40
+                return obs
+            # Poll 3+: candidate is ACTIVATED even if a stray failure event arrives concurrently.
+            for cb in receivers:
+                cb(120, 40, 53)
+            obs['device_state'] = 100
+            return obs
+
+        self.world._activate = _handoff_activate
+        self.service._observe_wifi = _handoff_observe
+        self.service.sleep = lambda _s: None
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        res = self.service.dispatch('activate', '')
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res['connection']['ssid'], SSID)
+
+    def test_prior_connecting_state_failure_does_not_cancel_candidate(self):
+        # Regression: if a prior connection was ALREADY in a connecting state
+        # (e.g., DEVICE_STATE_CONFIG=50) and emits FAILED(120, 50, 8) before the new candidate
+        # starts PREPARE, it must NOT abort or roll back the new candidate.
+        self.radio_on()
+        self.world.wifi_active = WIFI_ACTIVE
+        self.world.wifi_state = 50  # Prior connection is mid-CONFIG
+        self.world.wifi_uuid = WIFI_UUID
+        self.world.wifi_connection = WIFI_CONN
+        self.world.wifi_ac_state = 1
+        receivers = []
+
+        class _Match(object):
+            def remove(self):
+                pass
+
+        self.bus.add_signal_receiver = lambda cb, **kw: (receivers.append(cb), _Match())[1]
+        orig_activate = self.world._activate
+        orig_observe = self.service._observe_wifi
+        polls = [0]
+
+        def _prior_fail_activate(conn_path, dev_path, specific):
+            res = orig_activate(conn_path, dev_path, specific)
+            # Prior connection fails out of CONFIG(50) BEFORE candidate reaches PREPARE.
+            for cb in receivers:
+                cb(120, 50, 8)
+                cb(30, 120, 0)
+            return res
+
+        def _prior_fail_observe():
+            polls[0] += 1
+            obs = orig_observe()
+            if polls[0] == 1:
+                # Poll 1 happens before candidate is ready (device disconnected between attempts).
+                obs['device_state'] = 30
+                obs['active'] = None
+                return obs
+            if polls[0] == 2:
+                for cb in receivers:
+                    cb(40, 30, 0)  # Candidate enters fresh PREPARE
+                obs['device_state'] = 40
+                return obs
+            obs['device_state'] = 100
+            return obs
+
+        self.world._activate = _prior_fail_activate
+        self.service._observe_wifi = _prior_fail_observe
+        self.service.sleep = lambda _s: None
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        res = self.service.dispatch('activate', '')
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res['connection']['ssid'], SSID)
+
+    def test_prior_connecting_state_without_uuid_does_not_cancel_candidate(self):
+        # Regression: prior device is mid-CONFIG(50) with NO active UUID
+        # (wifi_active='/'). Poll 1 still observes CONFIG(50) with active=None before the old
+        # connection emits FAILED(120, 50, 7). Polling must NOT prematurely mark seen_candidate,
+        # and the prior FAILED event must NOT cancel or roll back the new candidate.
+        self.radio_on()
+        self.world.wifi_active = '/'
+        self.world.wifi_state = 50  # Prior connection mid-CONFIG without active UUID
+        receivers = []
+
+        class _Match(object):
+            def remove(self):
+                pass
+
+        self.bus.add_signal_receiver = lambda cb, **kw: (receivers.append(cb), _Match())[1]
+        orig_activate = self.world._activate
+        orig_observe = self.service._observe_wifi
+        polls = [0]
+
+        def _prior_nouuid_activate(conn_path, dev_path, specific):
+            return orig_activate(conn_path, dev_path, specific)
+
+        def _prior_nouuid_observe():
+            polls[0] += 1
+            obs = orig_observe()
+            if polls[0] == 1:
+                # Poll 1: old connection still in CONFIG(50) with no active UUID.
+                obs['device_state'] = 50
+                obs['active'] = None
+                return obs
+            if polls[0] == 2:
+                # Prior connection fails out of CONFIG(50) before candidate enters PREPARE.
+                for cb in receivers:
+                    cb(120, 50, 7)
+                obs['device_state'] = 120
+                obs['active'] = None
+                return obs
+            if polls[0] == 3:
+                for cb in receivers:
+                    cb(30, 120, 0)
+                    cb(40, 30, 0)  # Candidate enters fresh PREPARE
+                obs['device_state'] = 40
+                return obs
+            obs['device_state'] = 100
+            return obs
+
+        self.world._activate = _prior_nouuid_activate
+        self.service._observe_wifi = _prior_nouuid_observe
+        self.service.sleep = lambda _s: None
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        res = self.service.dispatch('activate', '')
+        self.assertTrue(res['ok'], res)
+        self.assertEqual(res['connection']['ssid'], SSID)
+
+    def test_radio_off_clears_stale_failed_last_result(self):
+        self.radio_on()
+        self.world.fail_activate = True
+        queued = self.service.dispatch('connect', dump({'ssid': SSID, 'security': 'wpa-psk', 'psk': PSK}))
+        self.assertTrue(queued['ok'], queued)
+        failed = self.service.dispatch('activate', '')
+        self.assertFalse(failed['last_result']['ok'])
+        off = self.service.dispatch('radio', dump({'enabled': False}))
+        self.assertTrue(off['ok'], off)
+        self.assertIsNone(off.get('last_result'))
+
+    def test_access_points_expose_channel_bssid_and_ap_count(self):
+        self.radio_on()
+        self.world.aps['/ap/psk']['frequency'] = 2437
+        self.world.aps['/ap/psk']['bssid'] = 'D0:21:F9:F1:89:24'
+        self.world.aps['/ap/psk2'] = {
+            'ssid': b'LabNet', 'flags': 1, 'wpa': 0, 'rsn': 0x188,
+            'strength': 40, 'frequency': 2412, 'bssid': 'F4:92:BF:67:B8:C9',
+        }
+        orig_prop = self.world._property
+
+        def _prop_with_rf(path, iface, name):
+            if path in self.world.aps and iface == HELPER.NM_AP_IFACE:
+                ap = self.world.aps[path]
+                if name == 'Frequency' and 'frequency' in ap:
+                    return dbus.UInt32(ap['frequency'])
+                if name == 'HwAddress' and 'bssid' in ap:
+                    return dbus.String(ap['bssid'])
+            return orig_prop(path, iface, name)
+
+        self.world._property = _prop_with_rf
+        scanned = self.service.dispatch('scan', '{}')
+        self.assertTrue(scanned['ok'], scanned)
+        lab = [n for n in scanned['networks'] if n['ssid'] == 'LabNet'][0]
+        self.assertEqual(lab['channel'], 6)
+        self.assertEqual(lab['frequency'], 2437)
+        self.assertEqual(lab['bssid'], 'D0:21:F9:F1:89:24')
+        self.assertEqual(lab['ap_count'], 2)
+        cached = self.service._read_scan()
+        lab_cached = [n for n in cached if n['ssid'] == 'LabNet'][0]
+        self.assertEqual(lab_cached['channel'], 6)
+        self.assertEqual(lab_cached['bssid'], 'D0:21:F9:F1:89:24')
+        self.assertEqual(lab_cached['ap_count'], 2)
+
 
 class PackagingTests(unittest.TestCase):
     def test_enable_order_and_narrow_sudoers(self):
         overlay = os.path.join(ROOT, 'overlay')
+        with open(os.path.join(overlay, 'etc/NetworkManager/conf.d/99-blakestream-wifi-powersave.conf')) as handle:
+            ps = handle.read()
+        self.assertIn('wifi.powersave = 2', ps)
         with open(os.path.join(overlay, 'etc/systemd/system/blakestream-wifi-default.service')) as handle:
             default = handle.read()
         self.assertIn('Before=NetworkManager.service', default)

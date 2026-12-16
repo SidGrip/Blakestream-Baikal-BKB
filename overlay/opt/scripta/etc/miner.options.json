@@ -26,6 +26,6 @@
     },
     {
         "key": "no-submit-stale",
-        "value": "false"
+        "value": true
     }
 ]

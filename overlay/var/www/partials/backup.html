@@ -1,61 +1,116 @@
-<h3>Backup</h3>
+<div class="bs-glass-page bs-backup-page">
+<h3 class="sr-only">Backup</h3>
 
-<form class="form-horizontal">
-  <fieldset>
-    <div class="form-group">
-      <label class="col-sm-3 col-md-2 control-label" for="bsBackupName">Backup name</label>
-      <div class="col-sm-9 col-md-10">
-        <input type="text" id="bsBackupName" ng-model="backupName" class="form-control"
+<form class="bs-ui-card bs-backup-card">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Create Backup</span>
+    <span class="bs-ui-card-meta">Snapshot pools, clocks, profiles, rules &amp; settings</span>
+  </div>
+  <div class="bs-ui-card-body">
+    <fieldset>
+      <div class="bs-backup-create-row">
+        <label class="bs-field-label bs-backup-name-label" for="bsBackupName">Backup name</label>
+        <input type="text" id="bsBackupName" ng-model="backupName" class="form-control bs-backup-name-input"
                placeholder="my-backup" ng-disabled="backupBusy">
+        <div class="bs-backup-create-btns">
+          <button type="button" class="btn btn-default bs-btn-accent"
+                  ng-click="bsBackupNow()"
+                  ng-disabled="backupBusy || !backupCsrf">Backup</button>
+          <button type="button" class="btn btn-default"
+                  ng-click="bsBackupExportNow()"
+                  ng-disabled="backupBusy || !backupCsrf">Export current configuration</button>
+        </div>
       </div>
-    </div>
-
-    <div class="form-group">
-      <div class="col-sm-9 col-md-10 col-sm-offset-3 col-md-offset-2">
-        <button type="button" class="btn btn-default"
-                ng-click="bsBackupNow()"
-                ng-disabled="backupBusy || !backupCsrf">Backup</button>
-        <button type="button" class="btn btn-default"
-                ng-click="bsBackupExportNow()"
-                ng-disabled="backupBusy || !backupCsrf">Export current configuration</button>
-      </div>
-    </div>
-  </fieldset>
+    </fieldset>
+  </div>
 </form>
 
-<h3>Restore</h3>
-<div class="row">
-  <div class="col-sm-3 col-md-2">
-    <div class="list-group">
-      <a href="" ng-repeat="b in backups" ng-click="choose($index)" class="list-group-item" ng-class="{active:restoring==$index}">{{b.dir}}</a>
-      <div class="list-group-item text-muted small" ng-show="!backups || backups.length === 0">
-        (no backups yet)
-      </div>
+<div class="bs-ui-card bs-backup-card">
+  <div class="bs-ui-card-head">
+    <span class="bs-ui-card-title">Restore &amp; Archives</span>
+    <div class="bs-backup-head-actions">
+      <button type="button" class="btn btn-default btn-xs" ng-click="reload()" ng-disabled="backupBusy">
+        <i class="fa fa-refresh" aria-hidden="true"></i> Reload list
+      </button>
+      <button type="button" class="btn btn-default btn-xs" ng-click="bsChooseBackupFile()" ng-disabled="backupBusy || !backupCsrf">
+        <i class="fa fa-upload" aria-hidden="true"></i> Import file...
+      </button>
     </div>
   </div>
-  <div class="col-sm-9 col-md-10">
-    <div ng-show="backups && backups.length > 0 && backups[restoring] && !backups[restoring].items" class="alert alert-warning">
-      There seems to be no files in this backup, this can happen if permission was denied.
-    </div>
-    <button type="button" class="btn btn-default" ng-click="reload()" ng-disabled="backupBusy">Reload list</button>
-    <button type="button" class="btn btn-default" ng-click="restore()" ng-disabled="backupBusy || !backupCsrf || !backups.length">Restore</button>
-    <button type="button" class="btn btn-default" ng-click="exportZip()" ng-disabled="backupBusy || !backups.length">Export archived backup</button>
-    <button type="button" class="btn btn-default" ng-click="bsChooseBackupFile()" ng-disabled="backupBusy || !backupCsrf">Import file...</button>
-    <button type="button" class="btn btn-default bs-delete-backup-btn" ng-click="bsDeleteBackup()" ng-disabled="backupBusy || !backupCsrf || !backups.length">Delete</button>
-
-    <div class="form-inline" style="margin-top:12px;" ng-show="backups && backups.length > 0">
-      <div class="form-group">
-        <label for="bsRenameInput" class="control-label" style="margin-right:8px;">Rename to:</label>
-        <input type="text" id="bsRenameInput" ng-model="renameInput" class="form-control"
-               style="width:240px;" placeholder="new-backup-name">
-        <button type="button" class="btn btn-default" ng-click="bsRenameBackup()" ng-disabled="backupBusy || !backupCsrf">Rename</button>
+  <div class="bs-ui-card-body">
+    <div class="bs-backup-restore-grid">
+      <div class="bs-backup-list-col">
+        <div class="list-group bs-backup-list">
+          <a href="" ng-repeat="b in backups" ng-click="choose($index)" class="list-group-item bs-backup-item" ng-class="{active:restoring==$index}">
+            <span class="bs-backup-item-name">{{b.dir}}</span>
+            <span class="bs-backup-item-count" ng-show="b.items && b.items.length">{{b.items.length}}</span>
+          </a>
+          <div class="list-group-item text-muted small" ng-show="!backups || backups.length === 0">
+            (no backups yet)
+          </div>
+        </div>
       </div>
-      <p class="help-block" ng-show="settings.userHelp" style="margin-top:6px;">
-        Letters, numbers, dot, dash, underscore. Max 64 chars.
-      </p>
+
+      <div class="bs-backup-detail-col">
+        <div class="bs-backup-selected-head" ng-show="backups && backups.length > 0 && backups[restoring]">
+          <strong class="bs-backup-selected-name">{{backups[restoring].dir}}</strong>
+          <span class="bs-ui-badge bs-ui-badge-accent" ng-show="backups[restoring].items && backups[restoring].items.length">
+            {{backups[restoring].items.length}} {{backups[restoring].items.length === 1 ? 'file' : 'files'}}
+          </span>
+        </div>
+
+        <div ng-show="backups && backups.length > 0 && backups[restoring] && !backups[restoring].items" class="alert alert-warning">
+          There seems to be no files in this backup, this can happen if permission was denied.
+        </div>
+
+        <div class="bs-inline-row-flip bs-backup-delete-flip" ng-class="{'is-flipped': bsBackupDeleteConfirm || bsBackupRestoreConfirm}">
+          <div class="bs-inline-row-flip-inner">
+            <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-backup-actions" aria-hidden="{{bsBackupDeleteConfirm || bsBackupRestoreConfirm}}">
+              <button type="button" class="btn btn-default bs-btn-accent" ng-click="restore()" ng-disabled="backupBusy || !backupCsrf || !backups.length || bsBackupDeleteConfirm || bsBackupRestoreConfirm" ng-attr-tabindex="{{(bsBackupDeleteConfirm || bsBackupRestoreConfirm) ? -1 : 0}}">Restore</button>
+              <button type="button" class="btn btn-default" ng-click="exportZip()" ng-disabled="backupBusy || !backups.length || bsBackupDeleteConfirm || bsBackupRestoreConfirm" ng-attr-tabindex="{{(bsBackupDeleteConfirm || bsBackupRestoreConfirm) ? -1 : 0}}">Export archived backup</button>
+              <button type="button" class="btn btn-default bs-delete-backup-btn bs-delete-pool-btn" ng-click="bsDeleteBackup()" ng-disabled="backupBusy || !backupCsrf || !backups.length || bsBackupDeleteConfirm || bsBackupRestoreConfirm" ng-attr-tabindex="{{(bsBackupDeleteConfirm || bsBackupRestoreConfirm) ? -1 : 0}}">Delete</button>
+            </div>
+            <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-backup-confirm-bar"
+                 ng-class="{'bs-backup-restore-bar': bsBackupConfirmMode === 'restore'}"
+                 aria-hidden="{{!(bsBackupDeleteConfirm || bsBackupRestoreConfirm)}}">
+              <span class="bs-history-confirm-prompt bs-backup-confirm-prompt bs-tip" ng-show="bsBackupConfirmMode !== 'restore'" data-tip="Delete &ldquo;{{bsBackupConfirmLabel || (backups[restoring] && backups[restoring].dir)}}&rdquo;?">Delete &ldquo;{{bsBackupConfirmLabel || (backups[restoring] && backups[restoring].dir)}}&rdquo;?</span>
+              <span class="bs-history-confirm-prompt bs-backup-confirm-prompt bs-backup-restore-prompt bs-tip" ng-show="bsBackupConfirmMode === 'restore'" data-tip="Replace application settings and history with &ldquo;{{bsBackupConfirmLabel || (backups[restoring] && backups[restoring].dir)}}&rdquo; and restart miner? Restored network settings require separate review and apply.">Restore &ldquo;{{bsBackupConfirmLabel || (backups[restoring] && backups[restoring].dir)}}&rdquo; &amp; restart?</span>
+              <div class="bs-backup-confirm-actions">
+                <button type="button" class="btn btn-default btn-sm" ng-click="bsCancelBackupConfirm()" ng-disabled="backupBusy" ng-attr-tabindex="{{(bsBackupDeleteConfirm || bsBackupRestoreConfirm) ? 0 : -1}}">Cancel</button>
+                <button type="button" class="btn btn-default btn-sm bs-btn-danger-glass" ng-show="bsBackupConfirmMode !== 'restore'" ng-click="bsConfirmDeleteBackup()" ng-disabled="backupBusy || !backupCsrf" ng-attr-tabindex="{{bsBackupDeleteConfirm ? 0 : -1}}">Confirm Delete</button>
+                <button type="button" class="btn btn-default btn-sm bs-btn-accent" ng-show="bsBackupConfirmMode === 'restore'" ng-click="bsConfirmRestoreBackup()" ng-disabled="backupBusy || !backupCsrf" ng-attr-tabindex="{{bsBackupRestoreConfirm ? 0 : -1}}">Restore &amp; Restart</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bs-backup-rename-box" ng-show="backups && backups.length > 0">
+          <div class="bs-backup-rename-row">
+            <label for="bsRenameInput" class="bs-field-label bs-backup-rename-label">Rename to</label>
+            <input type="text" id="bsRenameInput" ng-model="renameInput" class="form-control bs-backup-rename-input"
+                   placeholder="new-backup-name">
+            <button type="button" class="btn btn-default" ng-click="bsRenameBackup()" ng-disabled="backupBusy || !backupCsrf">Rename</button>
+          </div>
+          <p class="help-block bs-backup-rename-help" ng-show="settings.userHelp">
+            Letters, numbers, dot, dash, underscore. Max 64 chars.
+          </p>
+        </div>
+
+        <div class="bs-backup-files" ng-show="backups && backups.length > 0 && backups[restoring] && backups[restoring].items && backups[restoring].items.length">
+          <span class="bs-field-label">Included files</span>
+          <div class="bs-backup-file-chips">
+            <code class="bs-backup-file-chip" ng-repeat="item in backups[restoring].items">{{item}}</code>
+          </div>
+        </div>
+
+        <div class="bs-ui-empty-hint" ng-show="!backups || backups.length === 0">
+          Create a backup above or click <strong>Import file...</strong> to load an archived configuration.
+        </div>
+      </div>
     </div>
   </div>
 </div>
 
 <input class="hide" type="file" id="bsBackupFile" accept=".zip,application/zip"
        onchange="angular.element(this).scope().backupImport(this.files[0]); this.value = '';">
+</div>

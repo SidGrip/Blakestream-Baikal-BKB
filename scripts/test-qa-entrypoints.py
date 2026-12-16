@@ -34,6 +34,8 @@ def run(args, cwd, env=None):
     merged.pop('BKB_STOCK_DUMP', None)
     merged.pop('BKB_SGMINER_SRC', None)
     merged.pop('BKB_V1_IMAGE', None)
+    merged.pop('BKB_V2_IMAGE', None)
+    merged.pop('BKB_V2_DEV_IMAGE', None)
     merged.pop('BKB_FIRMWARE_OUT', None)
     if env:
         merged.update(env)
@@ -60,6 +62,7 @@ def main():
         helped = run([QA, '--help'], spaced_cwd)
         check(helped.returncode == 0, 'qa --help from a spaced cwd failed')
         check('emulation-v1' in helped.stdout, 'help missing emulation-v1')
+        check('emulation-v2' in helped.stdout, 'help missing emulation-v2')
 
         minimal_path = os.path.join(spaced_cwd, 'minimal bin')
         os.mkdir(minimal_path)
@@ -74,9 +77,9 @@ def main():
         listed = run([APPLY, '--list'], unrelated)
         check(listed.returncode == 0, 'apply --list failed: %s' % listed.stdout)
         names = [line.strip() for line in listed.stdout.splitlines() if line.strip()]
-        check(len(names) == 37, 'expected 37 patches, got %d' % len(names))
+        check(len(names) == 39, 'expected 39 patches, got %d' % len(names))
         check(not any(name.startswith('0003-') for name in names), 'rejected 0003 was listed')
-        check(names[-1].startswith('0038-'), 'last patch is not 0038: %s' % names[-1:])
+        check(names[-1].startswith('0040-'), 'last patch is not 0040: %s' % names[-1:])
 
         pinned = run([FETCH, '--print-pin'], spaced_cwd)
         check(pinned.returncode == 0 and pinned.stdout.strip() == PIN,
@@ -116,6 +119,9 @@ def main():
         active = run([QA, 'emulation-active-slots'], unrelated, {'BKB_V1_IMAGE': os.path.join(spaced_cwd, 'no-v1.bin')})
         check(active.returncode != 0, 'active-slot emulation passed with a missing image')
         check('RESULT: PASS' not in active.stdout, 'missing image reported as PASS')
+        emuv2 = run([QA, 'emulation-v2'], unrelated, {'BKB_V2_IMAGE': os.path.join(spaced_cwd, 'no-v2.bin')})
+        check(emuv2.returncode != 0, 'v2 emulation passed with a missing image')
+        check('RESULT: PASS' not in emuv2.stdout, 'missing v2 image reported as PASS')
 
         php = run([QA, 'contract-php'], unrelated, {'BKB_PHP': os.path.join(spaced_cwd, 'no-php')})
         check(php.returncode != 0, 'contract-php passed without php')

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import site
 import stat
 import subprocess
 import time
@@ -28,6 +29,8 @@ WRAPPER = '/opt/scripta/bin/bkb-firmware.sh'
 RESTART = '/opt/scripta/startup/miner-restart.sh'
 STOCK = 'd5f844be2952fd713717a71a67e2be61'
 CUSTOM = '18babe0c4c67d9146e230f9dc423f2f2'
+CUSTOM_V2 = 'f3970aba479665c8677b75135eb2698b'
+CUSTOM_V2_DEV = 'baaa6c44cafaa87ebbf0ebc34804fb2b'
 
 
 def container_guard():
@@ -90,6 +93,8 @@ class FirmwareContainerTests(unittest.TestCase):
     def setUpClass(cls):
         container_guard()
         shutil.copyfile(str(HERE / 'sitecustomize.py'), '/usr/lib/python2.7/sitecustomize.py')
+        shutil.copyfile(str(HERE / 'sitecustomize.py'),
+                        os.path.join(os.path.dirname(site.__file__), 'sitecustomize.py'))
         for name in ('lsusb', 'dfu-util'):
             target = Path('/usr/local/bin') / name
             shutil.copyfile(str(HERE / 'hardware.py'), str(target))
@@ -140,6 +145,24 @@ class FirmwareContainerTests(unittest.TestCase):
         put(STATE / 'events.jsonl', '')
         put(STATE / 'miner-starts.jsonl', '')
         put(STATE / 'gpio.jsonl', '')
+        put(STATE / 'sunxi_info', 'sunxi_chipid      : 02c00081c85a1234\n')
+        put(Path('/tmp/qa-sunxi-info'), 'sunxi_chipid      : 02c00081c85a1234\n', 0, 33, 0o640)
+        put(Path('/tmp/qa-php-prepend.php'),
+            '<?php\nfunction bs_boot_read_controller_id($s = "/sys/class/sunxi_info/sys_info", $c = "/proc/cpuinfo") {\n'
+            '  $p = ($s === "/sys/class/sunxi_info/sys_info" && is_readable("/tmp/qa-sunxi-info")) ? "/tmp/qa-sunxi-info" : $s;\n'
+            '  foreach (array(array($p, "sunxi_chipid"), array($c, "serial")) as $src) {\n'
+            '    if (!is_string($src[0]) || $src[0] === "" || is_link($src[0]) || !is_file($src[0]) || !is_readable($src[0])) continue;\n'
+            '    $lines = @file($src[0], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);\n'
+            '    if (!is_array($lines)) continue;\n'
+            '    foreach ($lines as $line) {\n'
+            '      $pos = strpos($line, ":"); if ($pos === false) continue;\n'
+            '      if (strtolower(trim(substr($line, 0, $pos))) !== $src[1]) continue;\n'
+            '      $v = strtolower(trim(substr($line, $pos + 1)));\n'
+            '      if (strlen($v) >= 8 && strlen($v) <= 64 && preg_match("/^[0-9a-f]+$/", $v) === 1 && preg_match("/^0+$/", $v) !== 1) return $v;\n'
+            '    }\n'
+            '  }\n'
+            '  return null;\n'
+            '}\n', 0, 33, 0o640)
         for pin in ('PA18', 'PA10'):
             put(STATE / 'gpio' / pin / 'cfg', '0')
             put(STATE / 'gpio' / pin / 'data', '1')
@@ -175,6 +198,8 @@ class FirmwareContainerTests(unittest.TestCase):
         command(['visudo', '-c'])
         self.assertEqual(digest(FW / 'stock.bin'), STOCK)
         self.assertEqual(digest(FW / 'custom.bin'), CUSTOM)
+        self.assertEqual(digest(FW / 'custom-v2.bin'), CUSTOM_V2)
+        self.assertFalse((FW / 'custom-v2-dev.bin').exists(), 'dev firmware must not be staged in shipped overlay')
         self.original_helpers = dict((path, Path(path).read_bytes()) for path in (
             WRAPPER, RESTART, '/opt/scripta/startup/miner-start.sh', str(FW / 'dfu_flash.py')))
         sessions = Path('/var/lib/php/sessions')
@@ -183,6 +208,7 @@ class FirmwareContainerTests(unittest.TestCase):
         self.http_log = open('/tmp/qa-http.log', 'w+')
         self.http = subprocess.Popen(['runuser', '-u', 'www-data', '--', 'php',
             '-d', 'session.save_path=' + str(sessions), '-d', 'display_errors=0',
+            '-d', 'auto_prepend_file=/tmp/qa-php-prepend.php',
             '-S', '127.0.0.1:8080', '-t', '/var/www'], stdout=self.http_log, stderr=self.http_log)
         deadline = time.monotonic() + 5
         while True:
@@ -199,8 +225,11 @@ class FirmwareContainerTests(unittest.TestCase):
         timings = self.request('firmware_status')[1]['flash_runtimes']
         self.assertEqual(timings['revert']['seconds'], 164)
         self.assertEqual(timings['flash-custom']['seconds'], 164)
+        self.assertEqual(timings['flash-custom-v2']['seconds'], 164)
+        self.assertNotIn('flash-custom-v2-dev', timings)
         self.assertFalse(timings['revert']['measured'])
         self.assertFalse(timings['flash-custom']['measured'])
+        self.assertFalse(timings['flash-custom-v2']['measured'])
 
     def cleanup(self):
         command(['pkill', '-f', '^/bin/sh /opt/scripta/bin/bkb-firmware.sh run-job '], check=False)
@@ -229,7 +258,7 @@ class FirmwareContainerTests(unittest.TestCase):
                        check=False, timeout=140)
 
     def test_firstboot_custom_detection_never_writes_firmware(self):
-        self.seed_firmware('custom')
+        self.seed_firmware('custom', bind_result=False)
         (FW / 'BRIDGE_GLOBAL_V1_READY').unlink()
         put(FIRSTBOOT_STATE / 'firmware-firstboot.pending', 'fresh image')
         put(ETC / 'scripta.conf', {'userAdjustableClocks': False,
@@ -259,6 +288,8 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual(json.loads((STATE / 'state.json').read_text())['reads'], 2)
 
     def test_firstboot_stock_detection_keeps_clocks_off(self):
+        if (FIRSTBOOT_STATE / 'result.json').exists():
+            (FIRSTBOOT_STATE / 'result.json').unlink()
         put(FIRSTBOOT_STATE / 'firmware-firstboot.pending', 'fresh image')
         result = self.firstboot()
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -270,6 +301,8 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual(digest(STATE / 'flash.bin'), STOCK)
 
     def test_firstboot_failed_double_read_is_not_retried(self):
+        if (FIRSTBOOT_STATE / 'result.json').exists():
+            (FIRSTBOOT_STATE / 'result.json').unlink()
         put(FIRSTBOOT_STATE / 'firmware-firstboot.pending', 'fresh image')
         put(STATE / 'control.json', {'fault': 'backup-mismatch'})
         result = self.firstboot()
@@ -284,16 +317,107 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual(state['writes'], 0)
         self.assertEqual(digest(STATE / 'flash.bin'), STOCK)
 
-    def seed_firmware(self, kind):
-        shutil.copyfile(str(FW / (kind + '.bin')), str(STATE / 'flash.bin'))
-        md5 = STOCK if kind == 'stock' else CUSTOM
-        record = {'identity': 'STOCK' if kind == 'stock' else 'CUSTOM V1', 'chip_md5': md5, 'at': int(time.time())}
+    def test_hardware_swap_reconciles_v2_to_stock_end_to_end(self):
+        self.seed_firmware('custom-v2', bind_result=False)
+        put(FIRSTBOOT_STATE / 'firmware-firstboot.pending', 'fresh image')
+        put(ETC / 'saved-pools.json', {'categories': [
+            {'name': 'BLC', 'algo': 'blake256r8', 'pools': [
+                {'id': 'p_blc', 'url': 'stratum+tcp://127.0.0.1:3333', 'user': 'u', 'pass': 'x', 'algo': 'blake256r8'}]},
+            {'name': 'DCR', 'algo': 'decred', 'pools': [
+                {'id': 'p_dcr', 'url': 'stratum+tcp://127.0.0.1:3334', 'user': 'u', 'pass': 'x', 'algo': 'decred'}]},
+        ]}, 33, 33, 0o664)
+        put(ETC / 'board-assignments.json', {
+            '0': {'primary': 'p_blc', 'failover': None},
+            '1': {'primary': 'p_dcr', 'failover': None},
+            '2': None,
+        }, 33, 33, 0o664)
+        self.assertEqual(self.firstboot().returncode, 0)
+        first_res = json.loads((FIRSTBOOT_STATE / 'result.json').read_text())
+        self.assertEqual(first_res['identity'], 'CUSTOM V2')
+        self.assertEqual(first_res['controller_id'], '02c00081c85a1234')
+        self.assertTrue((FW / 'BRIDGE_MULTI_ALGO_V2_READY').exists())
+        self.assertTrue(json.loads((ETC / 'scripta.conf').read_text())['userAdjustableClocks'])
+        # Simulate moving the SD card to a second miner with a different SoC ID and Stock bridge chip.
+        put(STATE / 'sunxi_info', 'sunxi_chipid      : 02c00081deadbeef\n')
+        put(Path('/tmp/qa-sunxi-info'), 'sunxi_chipid      : 02c00081deadbeef\n', 0, 33, 0o640)
+        shutil.copyfile(str(FW / 'stock.bin'), str(STATE / 'flash.bin'))
+        put(ETC / 'miner.options.json', [
+            {'key': 'api-port', 'value': '4028'},
+            {'key': 'baikal-options', 'value': '400:40:55'},
+            {'key': 'baikal-clock-mode', 'value': 'individual'},
+            {'key': 'baikal-experimental-clock-index', 'value': True},
+            {'key': 'baikal-board-clock-index', 'value': '28:28:28'},
+        ], 33, 33, 0o664)
+        # Even BEFORE firmware-firstboot.py runs or writes hardware-swap.pending, both
+        # miner-start.sh and miner-restart.sh must refuse to launch sgminer on the swapped controller.
+        put(STATE / 'miner-starts.jsonl', '')
+        ms = command(['/opt/scripta/startup/miner-start.sh'], check=False)
+        self.assertEqual(ms.returncode, 0, ms.stdout)
+        self.assertIn('bridge firmware verification required (hardware_swap)', ms.stdout)
+        self.assertEqual(self.miner_start_attempts(), [], 'miner-start.sh must not launch sgminer before swap reconciliation')
+        mr = command([RESTART], check=False)
+        self.assertNotEqual(mr.returncode, 0, 'miner-restart.sh must refuse restart before swap reconciliation')
+        self.assertIn('bridge firmware verification required (hardware_swap)', mr.stdout)
+        # Verify Dev Tools firmware_status surfaces hardware-swap.pending as verification_hold
+        put(FIRSTBOOT_STATE / 'hardware-swap.pending', 'pending swap\ncompleted_failed=1\n', 0, 0, 0o600)
+        code, st_hold = self.request('firmware_status')
+        self.assertEqual(code, 200)
+        self.assertTrue(st_hold.get('swap_pending'))
+        self.assertTrue(st_hold.get('verification_hold'))
+        bridge_check = [c for c in st_hold['checks'] if c['name'] == 'Bridge verified for normal boot'][0]
+        self.assertFalse(bridge_check['ok'])
+        swap = self.firstboot()
+        self.assertEqual(swap.returncode, 0, swap.stdout)
+        swap_res = json.loads((FIRSTBOOT_STATE / 'result.json').read_text())
+        self.assertEqual(swap_res['identity'], 'STOCK')
+        self.assertEqual(swap_res['reason'], 'hardware_swap')
+        self.assertEqual(swap_res['controller_id'], '02c00081deadbeef')
+        self.assertTrue(swap_res['mixed_cleared'])
+        self.assertFalse(json.loads((ETC / 'scripta.conf').read_text())['userAdjustableClocks'])
+        self.assertFalse((FW / 'BRIDGE_GLOBAL_V1_READY').exists())
+        self.assertFalse((FW / 'BRIDGE_MULTI_ALGO_V2_READY').exists())
+        self.assertFalse((FIRSTBOOT_STATE / 'hardware-swap.pending').exists())
+        opts = json.loads((ETC / 'miner.options.json').read_text())
+        self.assertFalse(any(o.get('key') in ('baikal-experimental-clock-index', 'baikal-board-clock-index') for o in opts))
+        assigns = json.loads((ETC / 'board-assignments.json').read_text())
+        self.assertEqual(assigns, {
+            '0': {'primary': None, 'failover': None},
+            '1': {'primary': None, 'failover': None},
+            '2': {'primary': None, 'failover': None},
+        })
+        # Subsequent reboot on the same second miner skips DFU with zero extra reads.
+        reads_after_swap = json.loads((STATE / 'state.json').read_text())['reads']
+        self.assertEqual(self.firstboot().returncode, 0)
+        self.assertEqual(json.loads((STATE / 'state.json').read_text())['reads'], reads_after_swap)
+
+    def seed_firmware(self, kind, bind_result=True):
+        spec = {
+            'stock': ('stock.bin', STOCK, 'STOCK', False, False),
+            'custom': ('custom.bin', CUSTOM, 'CUSTOM V1', True, False),
+            'custom-v2': ('custom-v2.bin', CUSTOM_V2, 'CUSTOM V2', True, True),
+        }[kind]
+        filename, md5, identity, clocks_ok, multi_ok = spec
+        shutil.copyfile(str(FW / filename), str(STATE / 'flash.bin'))
+        record = {'identity': identity, 'chip_md5': md5, 'at': int(time.time())}
         put(ETC / 'bkb-firmware-identity.json', record, 0, 33, 0o664)
-        marker = FW / 'BRIDGE_GLOBAL_V1_READY'
-        if kind == 'custom':
-            put(marker, 'fixture verified V1')
-        elif marker.exists():
-            marker.unlink()
+        if bind_result:
+            put(FIRSTBOOT_STATE / 'result.json', {
+                'ok': True, 'identity': identity, 'chip_md5': md5,
+                'adjustable_clocks': clocks_ok, 'reason': 'firstboot',
+                'controller_id': '02c00081c85a1234', 'at': int(time.time()),
+            }, 0, 33, 0o640)
+        elif (FIRSTBOOT_STATE / 'result.json').exists():
+            (FIRSTBOOT_STATE / 'result.json').unlink()
+        v1_marker = FW / 'BRIDGE_GLOBAL_V1_READY'
+        if clocks_ok:
+            put(v1_marker, 'bridge_firmware=' + identity + '\nchip_md5=' + md5 + '\n')
+        elif v1_marker.exists():
+            v1_marker.unlink()
+        v2_marker = FW / 'BRIDGE_MULTI_ALGO_V2_READY'
+        if multi_ok:
+            put(v2_marker, 'bridge_firmware=' + identity + '\nchip_md5=' + md5 + '\n')
+        elif v2_marker.exists():
+            v2_marker.unlink()
 
     def request(self, action, body=None, authenticated=True):
         headers = {'Content-Type': 'application/json'}
@@ -351,10 +475,15 @@ class FirmwareContainerTests(unittest.TestCase):
             self.assertNotIn('fixture-legacy-canary', path.read_text())
         self.assertEqual((ETC / 'uipasswd').read_bytes(), self.pass_bytes)
 
-    def start(self, kind='revert'):
+    def start(self, kind='revert', variant=None, allow_mixed_clear=False):
         action, confirm = ('firmware_revert', 'REVERT') if kind == 'revert' else ('firmware_flash_custom', 'ENABLE')
-        code, result = self.request(action, {'confirm': confirm})
-        self.assertEqual(code, 200)
+        body = {'confirm': confirm}
+        if variant is not None:
+            body['variant'] = variant
+        if allow_mixed_clear:
+            body['allow_mixed_clear'] = True
+        code, result = self.request(action, body)
+        self.assertEqual(code, 200, result)
         self.assertTrue(result.get('started'), result)
         return result
 
@@ -388,7 +517,8 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertTrue(os.stat('/usr/bin/sudo').st_mode & stat.S_ISUID)
         protected = list(self.original_helpers) + ['/opt/scripta', '/opt/scripta/bin',
             '/opt/scripta/startup', str(FW), str(FW / 'stock.bin'),
-            str(FW / 'custom.bin'), '/etc/sudoers', '/etc/sudoers.d/blakestream-www']
+            str(FW / 'custom.bin'), str(FW / 'custom-v2.bin'),
+            '/etc/sudoers', '/etc/sudoers.d/blakestream-www']
         for path in protected:
             self.assertEqual(os.stat(path).st_uid, 0, path)
             mode = stat.S_IMODE(os.stat(path).st_mode)
@@ -468,8 +598,104 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual(digest(STATE / 'flash.bin'), CUSTOM)
         self.assertEqual(digest('/opt/scripta/backups/bkb-preflash-backup.bin'), STOCK)
         self.assertTrue((FW / 'BRIDGE_GLOBAL_V1_READY').exists())
+        self.assertFalse((FW / 'BRIDGE_MULTI_ALGO_V2_READY').exists())
         self.assertTrue(json.loads((ETC / 'scripta.conf').read_text())['userAdjustableClocks'])
         self.assert_permissions()
+
+    def test_custom_v2_flash_and_permissions(self):
+        self.start('custom', variant='v2')
+        result = self.finish()
+        self.assertTrue(result['ok'], result)
+        self.assert_learned('flash-custom-v2', result)
+        self.assertEqual(digest(STATE / 'flash.bin'), CUSTOM_V2)
+        self.assertEqual(digest('/opt/scripta/backups/bkb-preflash-backup.bin'), STOCK)
+        self.assertTrue((FW / 'BRIDGE_GLOBAL_V1_READY').exists())
+        self.assertTrue((FW / 'BRIDGE_MULTI_ALGO_V2_READY').exists())
+        self.assertTrue(json.loads((ETC / 'scripta.conf').read_text())['userAdjustableClocks'])
+        status = self.request('firmware_status')[1]
+        self.assertEqual(status['active_variant'], 'v2')
+        self.assertTrue(status['clocks_supported'])
+        self.assertTrue(status['mixed_algorithms_supported'])
+        self.assertFalse(status['is_dev'])
+        self.assertEqual(status['last_identity']['identity'], 'CUSTOM V2')
+        self.assert_permissions()
+
+    def test_v2_dev_not_staged_and_rejected_by_web_ui(self):
+        put(ETC / 'scripta.conf', {'userDev': True, 'userDevLogTarget': 'RAM',
+                                'userAdjustableClocks': False}, 33, 33, 0o664)
+        code, status = self.request('firmware_status')
+        self.assertEqual(code, 200)
+        variant_ids = [v['id'] for v in status['variants']]
+        self.assertEqual(variant_ids, ['v1', 'v2'])
+        code, denied = self.request('firmware_flash_custom', {'confirm': 'ENABLE', 'variant': 'v2-dev'})
+        self.assertEqual(code, 400, denied)
+        self.assertFalse(denied.get('ok'))
+        self.assertEqual(self.events(), [])
+        # Sudoers also refuses flash-custom-v2-dev directly.
+        sudo_rc = command(['sudo', '-n', WRAPPER, 'start-job', 'flash-custom-v2-dev'], 'www-data', check=False).returncode
+        self.assertNotEqual(sudo_rc, 0)
+        self.start('custom', variant='v2')
+        result = self.finish()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(digest(STATE / 'flash.bin'), CUSTOM_V2)
+        self.assert_permissions()
+
+    def test_mixed_algo_assignments_auto_clear_on_downgrade_to_v1_and_stock(self):
+        self.seed_firmware('custom-v2')
+        put(ETC / 'saved-pools.json', {'categories': [{'name': 'QA', 'pools': [
+            {'id': 'p0', 'url': 'stratum+tcp://127.0.0.1:3333', 'user': 'u0',
+             'pass': 'x', 'algo': 'blake256r8'},
+            {'id': 'p1', 'url': 'stratum+tcp://127.0.0.1:3334', 'user': 'u1',
+             'pass': 'x', 'algo': 'sia'}]}]}, 33, 33, 0o664)
+        mixed = {'0': 'p0', '1': 'p1', '2': 'p0'}
+        all_idle = {
+            '0': {'primary': None, 'failover': None},
+            '1': {'primary': None, 'failover': None},
+            '2': {'primary': None, 'failover': None},
+        }
+        put(ETC / 'board-assignments.json', mixed, 33, 33, 0o664)
+        status = self.request('firmware_status')[1]
+        self.assertTrue(status['mixed_assignments_active'])
+        # Flashing V1 while mixed assignments are active requires explicit ack, then clears them to Idle.
+        code_409, ack_req = self.request('firmware_flash_custom', {'confirm': 'ENABLE', 'variant': 'v1'})
+        self.assertEqual(code_409, 409, ack_req)
+        self.assertEqual(ack_req.get('code'), 'mixed_assignments_ack_required')
+        self.start('custom', variant='v1', allow_mixed_clear=True)
+        result_v1 = self.finish()
+        self.assertTrue(result_v1['ok'], result_v1)
+        self.assertEqual(digest(STATE / 'flash.bin'), CUSTOM)
+        self.assertEqual(json.loads((ETC / 'board-assignments.json').read_text()), all_idle)
+        self.assertFalse(self.request('firmware_status')[1]['mixed_assignments_active'])
+        # Re-seed mixed assignments and revert to Stock -> requires ack and clears to Idle.
+        put(ETC / 'board-assignments.json', mixed, 33, 33, 0o664)
+        code_409, ack_req = self.request('firmware_revert', {'confirm': 'REVERT'})
+        self.assertEqual(code_409, 409, ack_req)
+        self.assertEqual(ack_req.get('code'), 'mixed_assignments_ack_required')
+        self.start('revert', allow_mixed_clear=True)
+        result_stock = self.finish()
+        self.assertTrue(result_stock['ok'], result_stock)
+        self.assertEqual(digest(STATE / 'flash.bin'), STOCK)
+        self.assertEqual(json.loads((ETC / 'board-assignments.json').read_text()), all_idle)
+        self.assertFalse(self.request('firmware_status')[1]['mixed_assignments_active'])
+
+    def test_firstboot_v2_detection_sets_multi_algo_marker(self):
+        self.seed_firmware('custom-v2', bind_result=False)
+        (FW / 'BRIDGE_GLOBAL_V1_READY').unlink()
+        (FW / 'BRIDGE_MULTI_ALGO_V2_READY').unlink()
+        put(FIRSTBOOT_STATE / 'firmware-firstboot.pending', 'fresh image')
+        put(ETC / 'scripta.conf', {'userAdjustableClocks': False,
+                                 'userAutoFan': False, 'userDev': False}, 33, 33, 0o664)
+        result = self.firstboot()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        settings = json.loads((ETC / 'scripta.conf').read_text())
+        self.assertTrue(settings['userAdjustableClocks'])
+        self.assertTrue((FW / 'BRIDGE_GLOBAL_V1_READY').exists())
+        self.assertTrue((FW / 'BRIDGE_MULTI_ALGO_V2_READY').exists())
+        state = json.loads((STATE / 'state.json').read_text())
+        self.assertEqual(state['reads'], 2)
+        self.assertEqual(state['writes'], 0)
+        self.assertEqual(digest(STATE / 'flash.bin'), CUSTOM_V2)
+        self.assertEqual(json.loads((FIRSTBOOT_STATE / 'result.json').read_text())['identity'], 'CUSTOM V2')
 
     def test_first_flash_durably_creates_backup_parent_before_write_fault(self):
         backup_dir = Path('/opt/scripta/backups')
@@ -497,6 +723,68 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual(result['chip_md5'], STOCK)
         self.assert_learned('verify', result)
         self.assertEqual([e['kind'] for e in self.events()], ['read', 'read'])
+        self.assert_permissions()
+
+    def test_verify_v2_to_stock_downgrade_syncs_markers_mixed_and_clocks(self):
+        self.seed_firmware('custom-v2')
+        put(ETC / 'scripta.conf', {'userAdjustableClocks': True, 'userAutoFan': True, 'userDev': True}, 33, 33, 0o664)
+        put(ETC / 'saved-pools.json', {'categories': [
+            {'id': 'cat-blc', 'name': 'BLC', 'algo': 'blake256r8',
+             'pools': [{'id': 'p-blc', 'name': 'BLC0', 'url': 'stratum+tcp://blc.example:3331', 'user': 'u', 'pass': 'x'}]},
+            {'id': 'cat-dcr', 'name': 'DCR', 'algo': 'decred',
+             'pools': [{'id': 'p-dcr', 'name': 'DCR0', 'url': 'stratum+tcp://dcr.example:3332', 'user': 'u', 'pass': 'x'}]},
+        ]}, 33, 33, 0o664)
+        self.pool_bytes = (ETC / 'saved-pools.json').read_bytes()
+        put(ETC / 'board-assignments.json', {
+            '0': {'primary': 'p-blc', 'failover': None},
+            '1': {'primary': 'p-dcr', 'failover': None},
+            '2': None,
+        }, 33, 33, 0o664)
+        # Swap the physical chip contents to stock without touching SD files.
+        shutil.copyfile(str(FW / 'stock.bin'), str(STATE / 'flash.bin'))
+        self.assertTrue(self.request('firmware_verify', {})[1]['started'])
+        result = self.finish()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(result['chip_md5'], STOCK)
+        self.assertFalse((FW / 'BRIDGE_GLOBAL_V1_READY').exists())
+        self.assertFalse((FW / 'BRIDGE_MULTI_ALGO_V2_READY').exists())
+        self.assertEqual(json.loads((ETC / 'bkb-firmware-identity.json').read_text())['identity'], 'STOCK')
+        self.assertEqual(json.loads((ETC / 'board-assignments.json').read_text()), {
+            '0': {'primary': None, 'failover': None},
+            '1': {'primary': None, 'failover': None},
+            '2': {'primary': None, 'failover': None},
+        })
+        self.assertFalse(json.loads((ETC / 'scripta.conf').read_text())['userAdjustableClocks'])
+        self.assertEqual([e['kind'] for e in self.events()], ['read', 'read'])
+        # Mixed boards were cleared to Idle so sgminer stays stopped while the UI remains ready to flash.
+        status = self.request('firmware_status')[1]
+        self.assertTrue(status['ready'])
+        self.assertIn('All boards idle', next(r['detail'] for r in status['checks'] if r['name'] == 'Miner reachable (API)'))
+        self.assertNotIn('sgminer', command(['screen', '-ls'], check=False).stdout)
+        self.assertNotEqual(command(['pgrep', '-f', '^/usr/bin/python /opt/scripta/bin/sgminer '], check=False).returncode, 0)
+        self.assertEqual((ETC / 'saved-pools.json').read_bytes(), self.pool_bytes)
+        self.assertFalse((RUN / 'bkb-firmware.lock').exists())
+
+    def test_custom_to_custom_flash_resets_experimental_clocks_before_first_launch(self):
+        self.seed_firmware('custom')
+        put(ETC / 'scripta.conf', {'userAdjustableClocks': True, 'userAutoFan': False, 'userDev': True}, 33, 33, 0o664)
+        put(ETC / 'miner.options.json', [
+            {'key': 'api-port', 'value': '4028'},
+            {'key': 'baikal-options', 'value': '400:40:55'},
+            {'key': 'baikal-clock-mode', 'value': 'individual'},
+            {'key': 'blakestream-clock-scope', 'value': 'individual'},
+            {'key': 'baikal-experimental-clock-index', 'value': True},
+            {'key': 'baikal-board-clock-index', 'value': '24:26:28'},
+        ], 33, 33, 0o664)
+        self.start('custom', variant='v2')
+        result = self.finish()
+        self.assertTrue(result['ok'], result)
+        self.assertEqual(digest(STATE / 'flash.bin'), CUSTOM_V2)
+        # Verify the generated runtime config from the VERY FIRST post-flash launch has NO stale clock indices.
+        runtime_conf = json.loads(Path('/run/blakestream-miner/scripta-runtime-miner.conf').read_text())
+        self.assertNotIn('baikal-experimental-clock-index', runtime_conf)
+        self.assertNotIn('baikal-board-clock-index', runtime_conf)
+        self.assertTrue(runtime_conf.get('baikal-bridge-global'))
         self.assert_permissions()
 
     def test_read_cancel_preserves_settings(self):
@@ -625,7 +913,7 @@ class FirmwareContainerTests(unittest.TestCase):
         backup_before = digest('/opt/scripta/backups/bkb-preflash-backup.bin')
         reads_before = json.loads((STATE / 'state.json').read_text())['reads']
 
-        # A newly confirmed flash is the only normal way out of the hold.  It
+        # A newly confirmed flash is the only normal way out of the hold. It
         # validates the retained rollback image without overwriting it from the
         # unverified chip, writes the pinned stock target, and clears the gate
         # only after target readback succeeds.
@@ -771,6 +1059,26 @@ class FirmwareContainerTests(unittest.TestCase):
         self.assertEqual((marker.stat().st_uid, marker.stat().st_gid,
                           stat.S_IMODE(marker.stat().st_mode), marker.stat().st_nlink),
                          (0, 0, 0o600, 1))
+        marker.unlink()
+
+        # dangling result.json symlink must be replaced with a 0-byte root-owned
+        # regular file (never silently turned into absence) so firstboot forces hardware_swap.
+        for m in ('BRIDGE_GLOBAL_V1_READY', 'BRIDGE_MULTI_ALGO_V2_READY', 'BRIDGE_GLOBAL_V11_READY'):
+            mp = FW / m
+            if mp.exists() or mp.is_symlink():
+                mp.unlink()
+        for sp in (FIRSTBOOT_STATE / 'firmware-firstboot.pending', FIRSTBOOT_STATE / 'hardware-swap.pending',
+                   FIRSTBOOT_STATE / 'result.json'):
+            if sp.exists() or sp.is_symlink():
+                sp.unlink()
+        res_path = FIRSTBOOT_STATE / 'result.json'
+        res_path.symlink_to('/var/lib/blakestream-firstboot/nonexistent-target')
+        command(['/opt/scripta/bin/prepare-runtime-dir.sh'])
+        self.assertFalse(res_path.is_symlink())
+        self.assertTrue(res_path.is_file())
+        self.assertEqual(res_path.stat().st_size, 0)
+        chk = command(['/usr/bin/python3', '/opt/scripta/bin/firmware-firstboot.py', '--check-required'], check=False)
+        self.assertEqual(chk.returncode, 2, 'sanitized dangling result.json must still force hardware_swap')
 
     def test_sgminer_log_clear_survives_prepare_runtime_dir(self):
         ram_log = Path('/run/blakestream-miner/sgminer.log')
@@ -807,10 +1115,15 @@ class FirmwareContainerTests(unittest.TestCase):
         code, storage = self.request('storage')
         self.assertEqual(code, 200)
         dev_csrf = storage['csrf']
+        measured_target = next(
+            (row.get('target') for row in storage.get('ram', []) if row.get('target_key') == 'measured-rates'),
+            'RAM',
+        )
         for side, path in (('RAM', ram_log), ('SD', sd_log)):
             put(path, 'clear me via clear_all\n', 0, 33, 0o660)
             command(['/opt/scripta/bin/prepare-runtime-dir.sh'])
-            code, body = self.request('storage_clear_all', {'side': side, 'csrf': dev_csrf})
+            code, body = self.request('storage_clear_all', {
+                'side': side, 'csrf': dev_csrf, 'expected_measured_target': measured_target})
             self.assertEqual(code, 200, (side, body))
             self.assertTrue(body.get('ok'), (side, body))
             self.assertEqual(body.get('errors'), [], (side, body))
@@ -916,6 +1229,149 @@ class FirmwareContainerTests(unittest.TestCase):
                     self.assertIn('qa-user', command(['screen', '-ls'], 'baikal').stdout)
                 finally:
                     command(['screen', '-S', 'qa-user', '-X', 'quit'], 'baikal', check=False)
+
+    def test_round31_custom_prewrite_clock_reconcile_and_result_hold_status(self):
+        # 1) Custom V2 with active experimental indices + pre-write failure (no target write)
+        # MUST reset experimental options & userAdjustableClocks=False BEFORE restarting sgminer.
+        self.seed_firmware('custom-v2')
+        put(ETC / 'scripta.conf', {'userDev': True, 'userDevLogTarget': 'RAM',
+                                   'userAdjustableClocks': True}, 33, 33, 0o664)
+        put(ETC / 'miner.options.json', [
+            {'key': 'api-port', 'value': '4028'},
+            {'key': 'baikal-options', 'value': '400:40:55'},
+            {'key': 'baikal-clock-mode', 'value': 'individual'},
+            {'key': 'baikal-experimental-clock-index', 'value': True},
+            {'key': 'baikal-board-clock-index', 'value': '24:26:28'},
+        ], 33, 33, 0o664)
+        put(ETC / 'clock-rules.json', {
+            'version': 1, 'categories': {'cat-1': 26}, 'pools': {},
+            'base_indices': [24, 26, 28], 'base_experimental': True,
+        }, 33, 33, 0o664)
+        put(STATE / 'miner-starts.jsonl', '')
+        put(STATE / 'control.json', {'fault': 'backup-mismatch'})
+        self.start('revert')
+        failed = self.finish()
+        self.assertFalse(failed['ok'], failed)
+        self.assertFalse(json.loads((ETC / 'scripta.conf').read_text())['userAdjustableClocks'])
+        opt_keys = [o['key'] for o in json.loads((ETC / 'miner.options.json').read_text())]
+        self.assertNotIn('baikal-experimental-clock-index', opt_keys)
+        self.assertNotIn('baikal-board-clock-index', opt_keys)
+        rules_after = json.loads((ETC / 'clock-rules.json').read_text())
+        self.assertEqual(rules_after['base_indices'], [30, 30, 30])
+        self.assertIs(rules_after['base_experimental'], False)
+        self.assertEqual(rules_after['categories'], {'cat-1': 26})
+        starts = self.miner_start_attempts()
+        self.assertGreaterEqual(len(starts), 1)
+        runtime_conf = json.loads(Path('/run/blakestream-miner/scripta-runtime-miner.conf').read_text())
+        self.assertNotIn('baikal-experimental-clock-index', runtime_conf)
+        self.assertNotIn('baikal-board-clock-index', runtime_conf)
+        put(STATE / 'control.json', {})
+        self.stop_miner()
+
+        # 2) durable result.json with reset_failed=True and NO swap/emergency/active markers
+        # MUST make firmware_status report verification_hold=True & ready=False, matching miner-start.sh.
+        put(FIRSTBOOT_STATE / 'result.json', {
+            'ok': False, 'reason': 'firstboot', 'reset_failed': True,
+            'controller_id': '02c00081c85a1234', 'at': int(time.time()),
+        }, 0, 33, 0o640)
+        for p in (FIRSTBOOT_STATE / 'hardware-swap.pending', RUN / 'emergency-hold',
+                  RUN / 'bkb-firstboot-active', FIRSTBOOT_STATE / 'firmware-recovery-required'):
+            if p.exists():
+                p.unlink()
+        code, st = self.request('firmware_status')
+        self.assertEqual(code, 200)
+        self.assertTrue(st.get('verification_hold'), st)
+        self.assertTrue(st.get('reconcile_hold'), st)
+        self.assertEqual(st.get('reconcile_reason'), 'reset_failed')
+        self.assertFalse(st.get('ready'), st)
+        bridge_check = [c for c in st['checks'] if c['name'] == 'Bridge verified for normal boot'][0]
+        self.assertFalse(bridge_check['ok'])
+        ms = command(['/opt/scripta/startup/miner-start.sh'], check=False)
+        self.assertIn('bridge firmware verification required', ms.stdout)
+
+        # 3) production emergency hold filename (bkb-firmware-emergency-hold) AND
+        # hold-failed phase both surface as emergency_hold=True & verification_hold=True in firmware_status.
+        put(FIRSTBOOT_STATE / 'result.json', {
+            'ok': True, 'identity': 'CUSTOM V2', 'chip_md5': CUSTOM_V2,
+            'controller_id': '02c00081c85a1234', 'at': int(time.time()),
+        }, 0, 33, 0o640)
+        put(RUN / 'bkb-firmware-emergency-hold', 'hold_failed=1\nreason=qa\n', 0, 33, 0o640)
+        code, st_em = self.request('firmware_status')
+        self.assertEqual(code, 200)
+        self.assertTrue(st_em.get('emergency_hold'), st_em)
+        self.assertTrue(st_em.get('verification_hold'), st_em)
+        self.assertFalse(st_em.get('ready'), st_em)
+        (RUN / 'bkb-firmware-emergency-hold').unlink()
+        put(RUN / 'bkb-firmware-phase', 'hold-failed\n', 0, 33, 0o640)
+        code, st_ph = self.request('firmware_status')
+        self.assertEqual(code, 200)
+        self.assertTrue(st_ph.get('emergency_hold'), st_ph)
+        self.assertTrue(st_ph.get('verification_hold'), st_ph)
+        self.assertFalse(st_ph.get('ready'), st_ph)
+        (RUN / 'bkb-firmware-phase').unlink()
+
+    def test_round34_dfu_flash_blocks_dfu_when_stop_miner_unconfirmed(self):
+        # Real Python 2.7.13 behavioral check through the REAL stop_miner() implementation:
+        # 1) pgrep rc=0/127/2 causes stop_miner() to return False, blocking enter_dfu() across
+        # backup / verify / flash / forcedfu without leaking hidden readback dotfiles.
+        # 2) scratch_path() failure after stop_miner() succeeds returns 2, skips enter_dfu()/exit_dfu(),
+        # and restores the stopped miner via start_miner().
+        probe = r'''
+import os, sys
+sys.path.insert(0, '/opt/scripta/firmware')
+import dfu_flash
+dfu_flash.time.sleep = lambda s: None
+entered = []
+exited = []
+started = []
+held = []
+dfu_flash.enter_dfu = lambda *a, **kw: (entered.append(a), True)[1]
+dfu_flash.start_miner = lambda: (started.append(1), True)[1]
+dfu_flash.exit_dfu = lambda: (exited.append(1), True)[1]
+dfu_flash.hold_dfu = lambda *a, **kw: (held.append(a), True)[1]
+os.environ['BKB_DEFER_MINER_RESTART'] = '1'
+def readback_entries():
+    return set(n for n in os.listdir('/run/blakestream-firmware') if 'readback' in n)
+before_scratch = readback_entries()
+for pgrep_rc in (0, 127, 2):
+    def fake_quiet_call(argv, env=None, _rc=pgrep_rc):
+        if argv and argv[0] == 'pgrep':
+            return _rc
+        return 0
+    dfu_flash.quiet_call = fake_quiet_call
+    assert dfu_flash.do_backup('/tmp/qa-dfu-backup.bin') == 2, pgrep_rc
+    assert dfu_flash.do_verify('/opt/scripta/firmware/stock.bin') == 2, pgrep_rc
+    assert dfu_flash.do_flash('/opt/scripta/firmware/stock.bin', True) == 2, pgrep_rc
+    sys.argv = ['dfu_flash.py', 'forcedfu']
+    assert dfu_flash.main() == 2, pgrep_rc
+assert entered == [], entered
+after_scratch = readback_entries()
+assert after_scratch == before_scratch, (before_scratch, after_scratch)
+# Confirm pgrep rc=1 IS accepted by real stop_miner()
+dfu_flash.quiet_call = lambda argv, env=None: 1 if (argv and argv[0] == 'pgrep') else 0
+assert dfu_flash.stop_miner() is True
+# scratch_path() failure after stop_miner() succeeds must restart miner and return 2
+orig_scratch = dfu_flash.scratch_path
+def fail_scratch(prefix):
+    raise OSError('simulated mkstemp failure')
+dfu_flash.scratch_path = fail_scratch
+try:
+    del entered[:]
+    del exited[:]
+    del started[:]
+    del held[:]
+    assert dfu_flash.do_verify('/opt/scripta/firmware/stock.bin') == 2
+    assert dfu_flash.do_flash('/opt/scripta/firmware/stock.bin', True) == 2
+    assert entered == [], ('must not enter DFU on scratch failure', entered)
+    assert exited == [], ('must not exit DFU when never entered', exited)
+    assert held == [], ('must not hold DFU before write in normal mode', held)
+    assert len(started) == 2, ('both verify and flash must restart stopped miner', started)
+finally:
+    dfu_flash.scratch_path = orig_scratch
+print 'DFU_STOP_GATE_OK'
+'''
+        res = command(['/usr/bin/python', '-c', probe])
+        self.assertIn('DFU_STOP_GATE_OK', res.stdout)
 
 
 if __name__ == '__main__':

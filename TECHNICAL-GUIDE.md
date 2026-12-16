@@ -1,10 +1,11 @@
-# Blakestream-GaintB V2.3 technical guide
+# Blakestream-GaintB V2.4 technical guide
 
-V2.3 covers the Orange Pi controller image, sgminer host, and web UI.
-Bridge firmware V1 is the first release of the STM32 patch for clock
-commands. It is not a second product version. A bridge echo, a synthetic
-hashrate, or a successful `SET_OPTION` ACK does not prove that an ASIC PLL
-locked at a measured frequency.
+V2.4 covers the Orange Pi controller image, sgminer host, and web UI.
+Bridge firmware V1 adds clock commands and V2 adds per-board multi-algorithm
+support alongside clock commands. Neither is a replacement for hardware
+qualification: a bridge echo, a synthetic hashrate, or a successful
+`SET_OPTION` ACK does not prove that an ASIC PLL locked at a measured
+frequency.
 
 Detailed diagnostic plans, results, and original captures are kept locally
 and are not included in this repository. See [QA.md](QA.md) for the tests
@@ -37,11 +38,12 @@ UI / miner.options.json
         v
 build-miner-runtime.py          /opt/scripta/etc/*.json
         |                         /opt/scripta/firmware/BRIDGE_GLOBAL_V1_READY
+        |                         /opt/scripta/firmware/BRIDGE_MULTI_ALGO_V2_READY
         v
 sgminer (patched host)          one USB bridge, three logical boards
         |
         v
-STM32 bridge firmware           stock, or custom v1
+STM32 bridge firmware           stock, custom v1, or custom v2
         |
         v
 three hash boards               four internal targets each, 16 selectors
@@ -55,8 +57,9 @@ STM32 USB bridge, so pool routing is not three separate USB devices. The
 runtime builder writes a sgminer config plus a pool-map sidecar. Patches
 `0001`, `0002`, `0004`, and `0005` keep a disabled board from stalling the other boards or
 from being refilled forever. Later patches add routing, the clock command,
-diagnostics, and the global coordinator. The series is applied as 36 separate
-patches on upstream `3cde8deca53f83ac65bc685b988166bd17930753`. Patch `0003`
+diagnostics, the global coordinator, and per-board multi-algorithm support.
+The series is applied as 39 separate patches on upstream
+`3cde8deca53f83ac65bc685b988166bd17930753`. Patch `0003`
 was rejected and is not applied. The upstream source is included as a
 self-contained Git bundle; source preparation restores it offline instead
 of downloading from GitHub. See [sgminer-build/BUILD-SOURCE.md](sgminer-build/BUILD-SOURCE.md).
@@ -930,7 +933,7 @@ See the [firmware table explanation](firmware-custom/README.md#why-the-range-end
 The Miner subsection is labeled **Fan** when Adjustable Clocks is disabled or
 the known bridge identity is stock. Clock inputs and clock profiles are hidden
 in that state; fan controls remain available. With Adjustable Clocks enabled
-on V1 it is labeled **Clocks & Fan**.
+on V1 or V2 it is labeled **Clocks & Fan**.
 
 Manual fan settings are limited to 40-100% in the slider, typed entry, saved
 options and runtime configuration. Saving applies on the next miner restart.
@@ -946,12 +949,17 @@ the user's saved request across menu navigation, but a full page refresh clears
 it. Routine automatic fan adjustments do not start a countdown. Saved request
 revisions identify the controller acknowledgement; they do not re-open the timer.
 
-Clock code 0 is fan and cutoff only. v1 does not walk the Index sequence and
+Clock code 0 is fan and cutoff only. V1/V2 do not walk the Index sequence and
 does not change the bridge echo for that command. Live fan updates use this
 path so a fan change does not pretend to be a clock change. The host fan
 controller needs sgminer's API to read board temperatures and queue a target.
 It cannot issue live updates while that API is unavailable during a restart;
-normal polling resumes when the miner is available. Observed fan movement is
+normal polling resumes when the miner is available. When all boards are
+intentionally unassigned (idle) and sgminer is stopped cleanly, `fan-controller.py`
+and `f_status.php` report `status: "idle"` (`Auto Fan Idle` on Status) and
+`temp-watchdog.py` suppresses outage warnings; if boards are assigned or
+`board-assignments.json` is unreadable, connection refusal still reports an
+error. Observed fan movement is
 not evidence of a clock-index change or physical PLL lock.
 
 ## Thermal protection
@@ -981,11 +989,15 @@ for a failed fan, missing telemetry, or damaged hardware.
 ## Firmware Operation Timing
 
 Dev Tools displays elapsed time and an estimated total throughout a firmware
-operation. Stock and V1 flashes start with the lab's measured **164-second**
+operation. Stock, V1, and V2 flashes start with the lab's measured **164-second**
 baseline (about 170 seconds); a read-only verify defaults to 45 seconds. The
 baseline remains visible before any local history exists or if history cannot
 be read. When Dev Tools processes a successful result, it replaces only that
-operation's estimate with the miner's own duration. A normal flash includes
+operation's estimate with the miner's own duration. During normal verified
+operation, the Target firmware dropdown marks the currently installed firmware
+as `(installed)` and disables it from selection; when `recovery_required`,
+`verification_hold`, or `reconcile_hold` is active, all staged targets remain
+selectable for recovery. A normal flash includes
 pausing mining, entering DFU, two matching safety-backup reads, writing the 1 MiB
 image, full readback verification, returning to normal USB mode, and the guarded
 miner restart. Recovery mode instead reuses a retained validated safety backup;
@@ -994,7 +1006,7 @@ before mining resumes. Do not remove power when the estimate is exceeded: it is
 a duration hint, not a timeout.
 
 `/opt/scripta/etc/bkb-firmware-runtime.json` retains the last successful duration
-separately for `stock`, `custom-v1`, and `verify`. Legacy single-operation records
+separately for `stock`, `custom-v1`, `custom-v2`, and `verify`. Legacy single-operation records
 are migrated on the next successful result; failed operations do not train the
 estimate. Image pruning removes this per-miner record. Progress uses server
 elapsed time, so browser/controller clock differences do not inflate the timer.
@@ -1010,30 +1022,40 @@ reads the worker result directly and does not perform this dashboard settings,
 identity, or timing reconciliation. Continued accepted work and board health
 still require observation after the job completes.
 
-### First boot after an SD reflash
+### First boot after an SD reflash (and SD-card hardware swaps)
 
 Writing an SD image does not replace the STM32 bridge firmware. A fresh image
-stages `bkb-firmware-firstboot.pending`; the first-boot service runs after
-hardware initialization and permission repair, before cron and the web server.
-It holds the miner-launcher lock and uses the guarded, double-read verification
+stages `/var/lib/blakestream-firstboot/firmware-firstboot.pending`; the
+first-boot service runs after hardware initialization and permission repair,
+before `cron.service` (miner watchdog). `lighttpd.service` starts immediately
+so the login page (`login.php` + read-only `f_boot_status.php`) displays a live
+**Verifying Bridge Firmware** status card and blocks sign-in (`503` with
+`X-BKB-Boot-Check: 1`) until the ~20-second check completes. The service holds
+the miner-launcher lock and uses the guarded, double-read verification
 operation. This temporarily enters DFU and returns the bridge to normal mode,
 but never writes firmware or automatically reverts to stock.
 
-An exact recognized Custom V1 hash enables only Adjustable Clocks, with default
-Index 30 and `400:40:55` miner options. Verified stock leaves clocks disabled.
-Auto Fan and Dev Tools retain their factory defaults; detection does not enable
-them. Saved clock overrides are removed. Recognized custom firmware also gets
-the `BRIDGE_GLOBAL_V1_READY` capability marker, containing its verified digest.
-Unknown firmware, a failed read or a
-missing clock encoder leaves clocks disabled and records the failure.
+An exact recognized Custom V1 or Custom V2 hash enables Adjustable Clocks at
+default Index 30 and `400:40:55` miner options, creating
+`BRIDGE_GLOBAL_V1_READY` (and `BRIDGE_MULTI_ALGO_V2_READY` for V2/V2-dev) with
+the verified digest. Verified stock leaves clocks disabled. Auto Fan, Dev Tools,
+saved pools, and other preferences are preserved. On a downgrade off V2 (or an
+SD swap from a V2 miner into a V1/Stock miner), conflicting mixed-algorithm
+`board-assignments.json` entries are cleared to idle while single-algorithm
+assignments remain intact. Unknown firmware, a failed read, or a missing clock
+encoder leaves clocks disabled and records the failure.
 
-The result is stored in `/var/lib/blakestream-firstboot/result.json`, with
-details in `/var/log/blakestream-firstboot/firmware-firstboot.log`. Completed,
-ordinary failed, and deliberately skipped checks consume the pending marker;
-later boots then preserve saved preferences instead of repeating verification.
-A first-boot GPIO/application recovery failure retains or recreates the pending
-marker and keeps boot-local cleanup state; this alone does not gate dependent
-boot services. A separate persistent firmware-write recovery marker blocks miner
+The result is stored in `/var/lib/blakestream-firstboot/result.json` along with
+the controller's hardware-burned `controller_id` (`sunxi_chipid`), with details
+in `/var/log/blakestream-firstboot/firmware-firstboot.log`. Subsequent reboots
+on the same miner see a matching `controller_id` and skip DFU immediately with
+zero delay. Moving the SD card to a different miner triggers an automatic
+hardware-swap re-verification on boot. Manual **Verify chip** in Dev Tools also
+synchronizes `BRIDGE_GLOBAL_V1_READY` / `BRIDGE_MULTI_ALGO_V2_READY` and
+`bkb-firmware-identity.json`, clearing mixed assignments and restarting the
+miner if bridge capability changed. A first-boot GPIO/application recovery
+failure retains or recreates the pending marker and keeps boot-local cleanup
+state; a separate persistent firmware-write recovery marker blocks miner
 startup and requires successful DFU enforcement before cron starts. A busy
 launcher or active firmware job is left alone and recorded as a skipped check.
 First-boot cleanup only restores GPIO/application mode, not flash contents. This

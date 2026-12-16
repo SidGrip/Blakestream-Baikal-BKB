@@ -42,11 +42,13 @@ for (const file of ['login.php','partials/miner.html']) {
   for (const match of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)) styles.push(match[1]);
 }
 for (const style of styles) {
+  assert(!/(^|\n)\s*\/\//.test(style), 'no single-line // comments in styles');
   for (const match of style.matchAll(/\/\*[\s\S]*?\*\//g)) {
     const lineStart = style.lastIndexOf('\n', match.index) + 1;
     const end = match.index + match[0].length;
     const lineEnd = style.indexOf('\n', end);
     assert(!match[0].includes('\n'), 'style comments are concise section headings');
+    assert(/^\/\* ========== [^*\n]+ ========== \*\/$/.test(match[0]), 'style comments use section-only heading banners: ' + match[0]);
     assert(!style.slice(lineStart, match.index).trim(), 'no comments following style declarations');
     assert(!style.slice(end, lineEnd < 0 ? style.length : lineEnd).trim(), 'no declarations following style comments');
   }

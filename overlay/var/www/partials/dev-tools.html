@@ -1,47 +1,51 @@
-<div class="bs-wide-page">
-<h3>
-  Dev Tools
-  <small class="text-muted">runtime debugging surface</small>
-</h3>
-
-<ul class="nav nav-pills bs-dev-tabs">
-  <li ng-class="{active: devTab=='boards'}"><a ng-click="devTab='boards'">Boards</a></li>
-  <li ng-class="{active: devTab=='logs'}"><a ng-click="devTab='logs'">Logs</a></li>
-  <li ng-class="{active: devTab=='network'}"><a ng-click="devTab='network'">Network</a></li>
-  <li ng-class="{active: devTab=='api'}"><a ng-click="devTab='api'">API</a></li>
-  <li ng-class="{active: devTab=='firmware'}"><a ng-click="devTab='firmware'" class="bs-dev-tab-danger">Firmware</a></li>
-</ul>
+<div class="bs-glass-page bs-devtools-page bs-wide-page">
+<div class="bs-page-head">
+  <h3 class="sr-only">Dev Tools</h3>
+  <ul class="nav nav-pills bs-dev-tabs bs-glass-tabs" role="tablist" aria-label="Dev Tools sections">
+    <li ng-class="{active: devTab=='boards'}" role="presentation"><a id="bs-dev-tab-boards" href="" role="tab" aria-selected="{{devTab=='boards'}}" aria-controls="bs-dev-panel-boards" tabindex="{{devTab=='boards' ? 0 : -1}}" ng-keydown="bsDevTabKeydown($event, 'boards')" ng-click="$event.preventDefault(); devTab='boards'">Boards</a></li>
+    <li ng-class="{active: devTab=='logs'}" role="presentation"><a id="bs-dev-tab-logs" href="" role="tab" aria-selected="{{devTab=='logs'}}" aria-controls="bs-dev-panel-logs" tabindex="{{devTab=='logs' ? 0 : -1}}" ng-keydown="bsDevTabKeydown($event, 'logs')" ng-click="$event.preventDefault(); devTab='logs'">Logs</a></li>
+    <li ng-class="{active: devTab=='network'}" role="presentation"><a id="bs-dev-tab-network" href="" role="tab" aria-selected="{{devTab=='network'}}" aria-controls="bs-dev-panel-network" tabindex="{{devTab=='network' ? 0 : -1}}" ng-keydown="bsDevTabKeydown($event, 'network')" ng-click="$event.preventDefault(); devTab='network'">Network</a></li>
+    <li ng-class="{active: devTab=='api'}" role="presentation"><a id="bs-dev-tab-api" href="" role="tab" aria-selected="{{devTab=='api'}}" aria-controls="bs-dev-panel-api" tabindex="{{devTab=='api' ? 0 : -1}}" ng-keydown="bsDevTabKeydown($event, 'api')" ng-click="$event.preventDefault(); devTab='api'">API</a></li>
+    <li ng-class="{active: devTab=='firmware'}" role="presentation"><a id="bs-dev-tab-firmware" href="" role="tab" aria-selected="{{devTab=='firmware'}}" aria-controls="bs-dev-panel-firmware" tabindex="{{devTab=='firmware' ? 0 : -1}}" ng-keydown="bsDevTabKeydown($event, 'firmware')" ng-click="$event.preventDefault(); devTab='firmware'" class="bs-dev-tab-danger">Firmware</a></li>
+  </ul>
+</div>
 
 <div ng-switch="devTab" class="bs-dev-panel">
 
   <!-- ============================== BOARDS ============================== -->
-  <div ng-switch-when="boards">
+  <div ng-switch-when="boards" id="bs-dev-panel-boards" role="tabpanel" aria-labelledby="bs-dev-tab-boards">
     <div class="bs-activity-page">
-      <div class="bs-activity-bar">
-        <ul class="nav nav-pills bs-dev-tabs bs-activity-tabs">
-          <li ng-class="{active: devActivity.board==='all'}"><a ng-click="devActivity.board='all'">All</a></li>
-          <li ng-repeat="id in devActivityBoardIds" ng-class="{active: devActivity.board===id}"><a ng-click="devActivity.board=id">{{id}}</a></li>
-        </ul>
-        <ul class="nav nav-pills bs-dev-tabs bs-activity-tabs">
-          <li ng-class="{active: devActivity.mode==='totals'}"><a ng-click="devActivity.mode='totals'">Totals</a></li>
-          <li ng-class="{active: devActivity.mode==='deltas'}"><a ng-click="devActivity.mode='deltas'">Deltas</a></li>
-        </ul>
-        <button type="button" class="btn btn-default btn-sm bs-tip" data-tip="Refresh" aria-label="Refresh" ng-click="devActivityRefresh()">
-          <i class="fa" ng-class="{'fa-spinner fa-spin': devActivity.loading || devBoards.loading, 'fa-refresh': !devActivity.loading && !devBoards.loading}"></i>
-        </button>
-        <span class="bs-activity-state" ng-show="devActivity.state">{{devActivity.state}}</span>
-        <span class="bs-dev-meta text-danger" ng-show="devActivity.error">{{devActivity.error}}</span>
-        <span class="bs-dev-meta" ng-show="devActivity.updated">{{1000*devActivity.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+      <div class="bs-ui-card bs-dev-toolbar-card">
+        <div class="bs-activity-bar">
+          <ul class="nav nav-pills bs-dev-tabs bs-activity-tabs bs-dev-segmented" role="tablist">
+            <li ng-class="{active: devActivity.board==='all'}" role="presentation"><a href="" role="tab" aria-selected="{{devActivity.board==='all'}}" ng-click="$event.preventDefault(); devActivity.board='all'">All</a></li>
+            <li ng-repeat="id in devActivityBoardIds" ng-class="{active: devActivity.board===id}" role="presentation"><a href="" role="tab" aria-selected="{{devActivity.board===id}}" ng-click="$event.preventDefault(); devActivity.board=id">{{id}}</a></li>
+          </ul>
+          <ul class="nav nav-pills bs-dev-tabs bs-activity-tabs bs-dev-segmented" role="tablist">
+            <li ng-class="{active: devActivity.mode==='totals'}" role="presentation"><a href="" role="tab" aria-selected="{{devActivity.mode==='totals'}}" ng-click="$event.preventDefault(); devActivity.mode='totals'">Totals</a></li>
+            <li ng-class="{active: devActivity.mode==='deltas'}" role="presentation"><a href="" role="tab" aria-selected="{{devActivity.mode==='deltas'}}" ng-click="$event.preventDefault(); devActivity.mode='deltas'">Deltas</a></li>
+          </ul>
+          <button type="button" class="btn btn-default btn-sm bs-tip bs-tip-down" data-tip="Refresh" aria-label="Refresh" ng-click="devActivityRefresh()">
+            <span class="bs-spinner" ng-show="devActivity.loading || devBoards.loading" aria-hidden="true"></span><i class="fa fa-refresh" ng-hide="devActivity.loading || devBoards.loading" aria-hidden="true"></i>
+          </button>
+          <span class="bs-dev-toolbar-meta">
+            <span class="bs-activity-state" ng-show="devActivity.state">{{devActivity.state}}</span>
+            <span class="bs-dev-meta text-danger" ng-show="devActivity.error">{{devActivity.error}}</span>
+            <span class="bs-dev-meta" ng-show="devActivity.updated">{{1000*devActivity.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+          </span>
+        </div>
       </div>
 
-      <div class="bs-activity-health">
-        <div class="bs-activity-bar">
-          <span class="bs-activity-k">Health</span>
-          <span class="bs-dev-meta text-danger" ng-show="devBoards.error">{{devBoards.error}}</span>
-          <span class="bs-dev-meta" ng-show="devBoards.updated">— {{1000*devBoards.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+      <div class="bs-activity-health bs-ui-card">
+        <div class="bs-activity-bar bs-ui-card-head">
+          <span class="bs-activity-k bs-ui-card-title">Health</span>
+          <span class="bs-dev-toolbar-meta">
+            <span class="bs-dev-meta text-danger" ng-show="devBoards.error">{{devBoards.error}}</span>
+            <span class="bs-dev-meta" ng-show="devBoards.updated">{{1000*devBoards.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+          </span>
         </div>
         <div class="bs-activity-scroll">
-          <table class="table table-bordered table-hover bs-board-table" ng-show="devBoards.rows.length">
+          <table class="table table-bordered table-hover bs-board-table bs-dev-table" ng-show="devBoards.rows.length">
             <thead><tr>
               <th class="text-left">Board</th><th class="text-left">State</th><th>Temp</th><th>Fan</th>
               <th>MHS 5s</th><th>MHS avg</th><th>Acc</th><th>Rej</th><th>HW</th><th>Last share</th><th>Action</th>
@@ -63,115 +67,150 @@
             </tbody>
           </table>
         </div>
-        <p class="help-block" ng-hide="devBoards.rows.length">No board data — sgminer API not reachable or no boards reporting.</p>
+        <p class="help-block bs-dev-empty" ng-hide="devBoards.rows.length">No board data — sgminer API not reachable or no boards reporting.</p>
       </div>
 
-      <div class="bs-activity-bar">
-        <span class="bs-activity-k">Trace</span>
-        <label class="bs-activity-check" ng-if="devActivity.trace.enabled===true || devActivity.trace.enabled===false">
-          <input type="checkbox" ng-checked="devActivity.trace.enabled===true" ng-click="devActivityTraceToggle($event)" ng-disabled="devActivityLocked()">
-          <span>{{devActivity.trace.enabled===true ? 'On' : 'Off'}}</span>
-        </label>
-        <ul class="nav nav-pills bs-dev-tabs bs-activity-tabs" ng-if="devActivity.trace.enabled!==true && devActivity.trace.enabled!==false">
-          <li ng-class="{disabled: devActivityLocked()}"><a ng-click="devActivityTrace('enable')">On</a></li>
-          <li ng-class="{disabled: devActivityLocked()}"><a ng-click="devActivityTrace('disable')">Off</a></li>
-        </ul>
-        <button type="button" class="btn btn-default btn-sm" ng-click="devActivityClear()" ng-disabled="devActivityLocked()">Clear</button>
-        <button type="button" class="btn btn-default btn-sm bs-tip" data-tip="Export" aria-label="Export" ng-click="devActivityExport()" ng-disabled="devActivityLocked()">
-          <i class="fa fa-download"></i>
-        </button>
-        <span><span class="bs-activity-k">live</span> {{devActivityNum(devActivity.trace.live)}}</span>
-        <span><span class="bs-activity-k">used</span> {{devActivityNum(devActivity.trace.used)}}</span>
-        <span><span class="bs-activity-k">capacity</span> {{devActivityNum(devActivity.trace.capacity)}}</span>
-        <span><span class="bs-activity-k">overwritten</span> {{devActivityNum(devActivity.trace.overwritten)}}</span>
-        <span><span class="bs-activity-k">dropped</span> {{devActivityNum(devActivity.trace.dropped)}}</span>
-        <span><span class="bs-activity-k">recorded</span> {{devActivityNum(devActivity.trace.recorded)}}</span>
-        <span ng-show="devActivity.trace.export">{{devActivity.trace.export}}</span>
+      <div class="bs-ui-card bs-dev-trace-card">
+        <div class="bs-activity-bar bs-dev-trace-bar">
+          <span class="bs-activity-k bs-dev-section-label">Trace</span>
+          <label class="bs-activity-check" ng-if="devActivity.trace.enabled===true || devActivity.trace.enabled===false">
+            <input type="checkbox" class="bs-toggle-switch bs-toggle-switch-sm" ng-checked="devActivity.trace.enabled===true" ng-click="devActivityTraceToggle($event)" ng-disabled="devActivityLocked()">
+            <span>{{devActivity.trace.enabled===true ? 'On' : 'Off'}}</span>
+          </label>
+          <ul class="nav nav-pills bs-dev-tabs bs-activity-tabs bs-dev-segmented" ng-if="devActivity.trace.enabled!==true && devActivity.trace.enabled!==false">
+            <li ng-class="{disabled: devActivityLocked()}"><a ng-click="devActivityTrace('enable')">On</a></li>
+            <li ng-class="{disabled: devActivityLocked()}"><a ng-click="devActivityTrace('disable')">Off</a></li>
+          </ul>
+          <div class="bs-history-flip bs-dev-inline-flip" ng-class="{'is-flipped': devActivityClearConfirm}">
+            <div class="bs-history-flip-inner">
+              <div class="bs-history-flip-face bs-history-flip-front" aria-hidden="{{devActivityClearConfirm}}">
+                <button type="button" class="btn btn-default btn-sm" ng-click="devActivityClear()" ng-disabled="devActivityLocked()" ng-attr-tabindex="{{devActivityClearConfirm ? -1 : 0}}">Clear</button>
+                <button type="button" class="btn btn-default btn-sm bs-tip bs-tip-down" data-tip="Export" aria-label="Export" ng-click="devActivityExport()" ng-disabled="devActivityLocked()" ng-attr-tabindex="{{devActivityClearConfirm ? -1 : 0}}">
+                  <i class="fa fa-download"></i>
+                </button>
+              </div>
+              <div class="bs-history-flip-face bs-history-flip-back bs-history-confirm-bar bs-dev-confirm-bar" aria-hidden="{{!devActivityClearConfirm}}">
+                <span class="bs-history-confirm-prompt">Clear the trace?</span>
+                <button type="button" class="btn btn-default btn-sm" ng-click="devActivityClearCancel()" ng-disabled="devActivityLocked()" ng-attr-tabindex="{{devActivityClearConfirm ? 0 : -1}}">Cancel</button>
+                <button type="button" class="btn btn-default btn-sm bs-btn-danger-glass" ng-click="devActivityConfirmClear()" ng-disabled="devActivityLocked()" ng-attr-tabindex="{{devActivityClearConfirm ? 0 : -1}}">Clear</button>
+              </div>
+            </div>
+          </div>
+          <span class="bs-dev-trace-stats">
+            <span class="bs-dev-stat-chip"><span class="bs-activity-k">live</span> {{devActivityNum(devActivity.trace.live)}}</span>
+            <span class="bs-dev-stat-chip"><span class="bs-activity-k">used</span> {{devActivityNum(devActivity.trace.used)}}</span>
+            <span class="bs-dev-stat-chip"><span class="bs-activity-k">capacity</span> {{devActivityNum(devActivity.trace.capacity)}}</span>
+            <span class="bs-dev-stat-chip"><span class="bs-activity-k">overwritten</span> {{devActivityNum(devActivity.trace.overwritten)}}</span>
+            <span class="bs-dev-stat-chip"><span class="bs-activity-k">dropped</span> {{devActivityNum(devActivity.trace.dropped)}}</span>
+            <span class="bs-dev-stat-chip"><span class="bs-activity-k">recorded</span> {{devActivityNum(devActivity.trace.recorded)}}</span>
+          </span>
+          <span class="bs-dev-meta" ng-show="devActivity.trace.export">{{devActivity.trace.export}}</span>
+        </div>
       </div>
 
       <p class="bs-activity-legend">Locally valid nonces / local errors · not pool-accepted</p>
 
-      <div class="bs-activity-board" ng-repeat="b in devActivity.boards track by b.id" ng-show="devActivityShowBoard(b)">
-        <div class="bs-activity-title bs-activity-board-heading">
-          <span>Board {{b.id}}</span>
-          <button type="button" class="btn btn-default btn-xs bs-board-replaced" ng-disabled="devMeasuredBusy || !devActivity.csrf" ng-click="devMeasuredResetBoard(b.id)" aria-label="Board {{b.id}} replaced"><i class="fa fa-refresh" aria-hidden="true"></i> Board replaced</button>
-        </div>
-        <div class="bs-activity-facts">
-          <span><span class="bs-activity-k">Chip Count</span> {{devActivityNum(b.asic_count)}}</span>
-          <span><span class="bs-activity-k">Startup success</span> {{devActivityNum(b.asic_count_r)}}</span>
-          <span><span class="bs-activity-k">ASIC version</span> {{devActivityNum(b.asic_ver)}}</span>
-          <span><span class="bs-activity-k">Requested clock</span> {{devActivityNum(b.requested_clock)}}</span>
-          <span><span class="bs-activity-k">Attempted Index</span> {{devActivityNum(b.attempted_clock_index)}}</span>
-          <span><span class="bs-activity-k">Last ACK</span> {{devActivityNum(b.last_ack)}}</span>
-          <span><span class="bs-activity-k">Bridge Status Echo</span> {{devActivityNum(b.bridge_status_echo)}}</span>
-          <span><span class="bs-activity-k">Bridge Status Echo code</span> {{devActivityNum(b.bridge_status_echo_code)}}</span>
-          <span><span class="bs-activity-k">Command verified</span> {{devActivityYn(b.command_verified)}}</span>
-          <span><span class="bs-activity-k">Last info</span> {{devActivityYn(b.last_info_ok)}}</span>
-          <span><span class="bs-activity-k">Last result</span> {{devActivityYn(b.last_result_ok)}}</span>
-        </div>
-        <div class="bs-activity-scroll">
-          <table class="bs-activity-grid">
-            <thead>
-              <tr>
-                <th></th>
-                <th ng-repeat="c in devActivityChips track by c">{{c}}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr ng-repeat="u in devActivityUnits track by u">
-                <th>{{u}}</th>
-                <td ng-repeat="c in devActivityChips track by c">
-                  <div class="bs-activity-nonce">{{devActivityCell(b, 'nonce', u, c)}}</div>
-                  <div class="bs-activity-err">{{devActivityCell(b, 'error', u, c)}}</div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <div class="bs-activity-group">
-          <div class="bs-activity-k">Results</div>
-          <div class="bs-activity-facts">
-            <span><span class="bs-activity-k">Unattributed IDs</span> {{devActivityCounter(b, 'discard', 'invalid_id')}}</span>
-            <span><span class="bs-activity-k">Invalid work idx</span> {{devActivityCounter(b, 'discard', 'invalid_workidx')}}</span>
-            <span><span class="bs-activity-k">Missing work</span> {{devActivityCounter(b, 'discard', 'missing_work')}}</span>
-            <span><span class="bs-activity-k">Algo mismatch</span> {{devActivityCounter(b, 'discard', 'algo_mismatch')}}</span>
-            <span><span class="bs-activity-k">Short reply</span> {{devActivityCounter(b, 'discard', 'short_reply')}}</span>
-            <span><span class="bs-activity-k">Reply mismatch</span> {{devActivityCounter(b, 'discard', 'reply_mismatch')}}</span>
+      <div class="bs-activity-board bs-ui-card" ng-repeat="b in devActivity.boards track by b.id" ng-show="devActivityShowBoard(b)">
+        <div class="bs-activity-title bs-activity-board-heading bs-ui-card-head">
+          <span class="bs-ui-card-title">Board {{b.id}}</span>
+          <div class="bs-inline-row-flip bs-board-replace-flip" ng-class="{'is-flipped': devMeasuredResetConfirm.board === b.id}">
+            <div class="bs-inline-row-flip-inner">
+              <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-board-replace-front" aria-hidden="{{devMeasuredResetConfirm.board === b.id}}">
+                <button type="button" class="btn btn-default btn-xs bs-board-replaced" ng-disabled="devMeasuredBusy || !devActivity.csrf" ng-click="devMeasuredResetBoard(b.id)" ng-attr-tabindex="{{devMeasuredResetConfirm.board === b.id ? -1 : 0}}" aria-label="Board {{b.id}} replaced"><i class="fa fa-refresh" aria-hidden="true"></i> Board replaced</button>
+              </div>
+              <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-board-replace-bar" aria-hidden="{{devMeasuredResetConfirm.board !== b.id}}">
+                <span class="bs-history-confirm-prompt bs-board-replace-prompt bs-tip" data-tip="Register a replacement for Board {{b.id}}? Clears its personal measured-rate history and current rate windows (cannot be undone). Other boards, mining, miner counters, clock settings and lab references stay unchanged.">Reset Board {{b.id}} measured history?</span>
+                <div class="bs-board-replace-actions">
+                  <button type="button" class="btn btn-default btn-xs" ng-click="devMeasuredResetBoardCancel()" ng-disabled="devMeasuredBusy" ng-attr-tabindex="{{devMeasuredResetConfirm.board === b.id ? 0 : -1}}">Cancel</button>
+                  <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass" ng-click="devMeasuredResetBoardConfirm()" ng-disabled="devMeasuredBusy || !devActivity.csrf" ng-attr-tabindex="{{devMeasuredResetConfirm.board === b.id ? 0 : -1}}">Reset board history</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
-        <div class="bs-activity-group">
-          <div class="bs-activity-k">Timing</div>
+        <div class="bs-dev-board-body">
           <div class="bs-activity-facts">
-            <span><span class="bs-activity-k">Work wait sum</span> {{devActivityTiming(b, 'work_wait_us_sum')}}</span>
-            <span><span class="bs-activity-k">Work wait max (lifetime)</span> {{devActivityTiming(b, 'work_wait_us_max')}}</span>
-            <span><span class="bs-activity-k">Work wait count</span> {{devActivityTiming(b, 'work_wait_count')}}</span>
-            <span><span class="bs-activity-k">Request to ACK sum</span> {{devActivityTiming(b, 'request_to_ack_us_sum')}}</span>
-            <span><span class="bs-activity-k">Request to ACK max (lifetime)</span> {{devActivityTiming(b, 'request_to_ack_us_max')}}</span>
-            <span><span class="bs-activity-k">Request to ACK count</span> {{devActivityTiming(b, 'request_to_ack_count')}}</span>
-            <span><span class="bs-activity-k">ACK latency sum</span> {{devActivityTiming(b, 'ack_latency_us_sum')}}</span>
-            <span><span class="bs-activity-k">ACK latency max (lifetime)</span> {{devActivityTiming(b, 'ack_latency_us_max')}}</span>
-            <span><span class="bs-activity-k">ACK latency count</span> {{devActivityTiming(b, 'ack_latency_count')}}</span>
-            <span><span class="bs-activity-k">Poll gap max (lifetime)</span> {{devActivityTiming(b, 'poll_gap_us_max')}}</span>
-            <span><span class="bs-activity-k">Poll gap last</span> {{devActivityTiming(b, 'poll_gap_us_last')}}</span>
-            <span><span class="bs-activity-k">Uptime</span> {{devActivityTiming(b, 'uptime_us')}}</span>
+            <span><span class="bs-activity-k">Chip Count</span> {{devActivityNum(b.asic_count)}}</span>
+            <span><span class="bs-activity-k">Startup success</span> {{devActivityNum(b.asic_count_r)}}</span>
+            <span><span class="bs-activity-k">ASIC version</span> {{devActivityNum(b.asic_ver)}}</span>
+            <span><span class="bs-activity-k">Requested clock</span> {{devActivityNum(b.requested_clock)}}</span>
+            <span><span class="bs-activity-k">Attempted Index</span> {{devActivityNum(b.attempted_clock_index)}}</span>
+            <span><span class="bs-activity-k">Last ACK</span> {{devActivityNum(b.last_ack)}}</span>
+            <span><span class="bs-activity-k">Bridge Status Echo</span> {{devActivityNum(b.bridge_status_echo)}}</span>
+            <span><span class="bs-activity-k">Bridge Status Echo code</span> {{devActivityNum(b.bridge_status_echo_code)}}</span>
+            <span><span class="bs-activity-k">Command verified</span> {{devActivityYn(b.command_verified)}}</span>
+            <span><span class="bs-activity-k">Last info</span> {{devActivityYn(b.last_info_ok)}}</span>
+            <span><span class="bs-activity-k">Last result</span> {{devActivityYn(b.last_result_ok)}}</span>
+            <span ng-if="b.algo"><span class="bs-activity-k">Algo</span> {{b.algo}}</span>
+            <span ng-if="b.fw_ver!=null"><span class="bs-activity-k">Bridge FW</span> {{devActivityFwText(b)}}</span>
+            <span ng-if="b.algo_switches!=null"><span class="bs-activity-k">Algo switches</span> {{devActivityNum(b.algo_switches)}}</span>
+            <span ng-if="b.mixed_algo_blocked && b.mixed_algo_blocked!=='0'" class="text-danger"><span class="bs-activity-k">Mixed blocked</span> {{devActivityNum(b.mixed_algo_blocked)}}</span>
+            <span ng-if="b.set_option_diag_code" class="text-warning"><span class="bs-activity-k">Bridge diag</span> {{b.set_option_diag_label}} ({{b.set_option_diag_code}})</span>
           </div>
-        </div>
-        <div class="bs-activity-group">
-          <div class="bs-activity-k">Work</div>
-          <div class="bs-activity-facts">
-            <span><span class="bs-activity-k">Requests</span> {{devActivityCounter(b, 'work', 'requests')}}</span>
-            <span><span class="bs-activity-k">Sends</span> {{devActivityCounter(b, 'work', 'sends')}}</span>
-            <span><span class="bs-activity-k">Skip overheat</span> {{devActivityCounter(b, 'work', 'skip_overheat')}}</span>
-            <span><span class="bs-activity-k">Skip no target</span> {{devActivityCounter(b, 'work', 'skip_no_target')}}</span>
-            <span><span class="bs-activity-k">Skip disabled</span> {{devActivityCounter(b, 'work', 'skip_disabled')}}</span>
-            <span><span class="bs-activity-k">Skip empty</span> {{devActivityCounter(b, 'work', 'skip_empty')}}</span>
+          <div class="bs-activity-scroll bs-dev-matrix-wrap">
+            <table class="bs-activity-grid">
+              <thead>
+                <tr>
+                  <th></th>
+                  <th ng-repeat="c in devActivityChips track by c">{{c}}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr ng-repeat="u in devActivityUnits track by u">
+                  <th>{{u}}</th>
+                  <td ng-repeat="c in devActivityChips track by c">
+                    <div class="bs-activity-nonce">{{devActivityCell(b, 'nonce', u, c)}}</div>
+                    <div class="bs-activity-err">{{devActivityCell(b, 'error', u, c)}}</div>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-        </div>
-        <div class="bs-activity-group">
-          <div class="bs-activity-k">USB</div>
-          <div class="bs-activity-facts">
-            <span><span class="bs-activity-k">TX errors</span> {{devActivityCounter(b, 'usb', 'tx_error')}}</span>
-            <span><span class="bs-activity-k">RX errors</span> {{devActivityCounter(b, 'usb', 'rx_error')}}</span>
+          <div class="bs-activity-group">
+            <div class="bs-activity-k">Results</div>
+            <div class="bs-activity-facts">
+              <span><span class="bs-activity-k">Unattributed IDs</span> {{devActivityCounter(b, 'discard', 'invalid_id')}}</span>
+              <span><span class="bs-activity-k">Invalid work idx</span> {{devActivityCounter(b, 'discard', 'invalid_workidx')}}</span>
+              <span><span class="bs-activity-k">Missing work</span> {{devActivityCounter(b, 'discard', 'missing_work')}}</span>
+              <span><span class="bs-activity-k">Algo mismatch</span> {{devActivityCounter(b, 'discard', 'algo_mismatch')}}</span>
+              <span><span class="bs-activity-k">Short reply</span> {{devActivityCounter(b, 'discard', 'short_reply')}}</span>
+              <span><span class="bs-activity-k">Reply mismatch</span> {{devActivityCounter(b, 'discard', 'reply_mismatch')}}</span>
+            </div>
+          </div>
+          <div class="bs-activity-group">
+            <div class="bs-activity-k">Timing</div>
+            <div class="bs-activity-facts">
+              <span><span class="bs-activity-k">Work wait sum</span> {{devActivityTiming(b, 'work_wait_us_sum')}}</span>
+              <span><span class="bs-activity-k">Work wait max (lifetime)</span> {{devActivityTiming(b, 'work_wait_us_max')}}</span>
+              <span><span class="bs-activity-k">Work wait count</span> {{devActivityTiming(b, 'work_wait_count')}}</span>
+              <span><span class="bs-activity-k">Request to ACK sum</span> {{devActivityTiming(b, 'request_to_ack_us_sum')}}</span>
+              <span><span class="bs-activity-k">Request to ACK max (lifetime)</span> {{devActivityTiming(b, 'request_to_ack_us_max')}}</span>
+              <span><span class="bs-activity-k">Request to ACK count</span> {{devActivityTiming(b, 'request_to_ack_count')}}</span>
+              <span><span class="bs-activity-k">ACK latency sum</span> {{devActivityTiming(b, 'ack_latency_us_sum')}}</span>
+              <span><span class="bs-activity-k">ACK latency max (lifetime)</span> {{devActivityTiming(b, 'ack_latency_us_max')}}</span>
+              <span><span class="bs-activity-k">ACK latency count</span> {{devActivityTiming(b, 'ack_latency_count')}}</span>
+              <span><span class="bs-activity-k">Poll gap max (lifetime)</span> {{devActivityTiming(b, 'poll_gap_us_max')}}</span>
+              <span><span class="bs-activity-k">Poll gap last</span> {{devActivityTiming(b, 'poll_gap_us_last')}}</span>
+              <span><span class="bs-activity-k">Uptime</span> {{devActivityTiming(b, 'uptime_us')}}</span>
+            </div>
+          </div>
+          <div class="bs-activity-group">
+            <div class="bs-activity-k">Work</div>
+            <div class="bs-activity-facts">
+              <span><span class="bs-activity-k">Requests</span> {{devActivityCounter(b, 'work', 'requests')}}</span>
+              <span><span class="bs-activity-k">Sends</span> {{devActivityCounter(b, 'work', 'sends')}}</span>
+              <span><span class="bs-activity-k">Skip overheat</span> {{devActivityCounter(b, 'work', 'skip_overheat')}}</span>
+              <span><span class="bs-activity-k">Skip no target</span> {{devActivityCounter(b, 'work', 'skip_no_target')}}</span>
+              <span><span class="bs-activity-k">Skip disabled</span> {{devActivityCounter(b, 'work', 'skip_disabled')}}</span>
+              <span><span class="bs-activity-k">Skip empty</span> {{devActivityCounter(b, 'work', 'skip_empty')}}</span>
+            </div>
+          </div>
+          <div class="bs-activity-group">
+            <div class="bs-activity-k">USB</div>
+            <div class="bs-activity-facts">
+              <span><span class="bs-activity-k">TX errors</span> {{devActivityCounter(b, 'usb', 'tx_error')}}</span>
+              <span><span class="bs-activity-k">RX errors</span> {{devActivityCounter(b, 'usb', 'rx_error')}}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -179,57 +218,96 @@
   </div>
 
   <!-- ============================== LOGS ============================== -->
-  <div ng-switch-when="logs">
+  <div ng-switch-when="logs" id="bs-dev-panel-logs" role="tabpanel" aria-labelledby="bs-dev-tab-logs">
     <!-- Storage / disk-usage: what is wearing the SD card -->
-    <div class="bs-dev-storage">
-      <div class="bs-storage-head">
-        <strong>Storage</strong>
-        <button class="btn btn-default btn-xs" ng-click="devLogsRefresh()" ng-disabled="devStorage.loading || devRecordersLoading || devRecorderRunning">
-          {{devStorage.loading ? 'Reading…' : 'Refresh'}}
-        </button>
-        <span class="bs-dev-meta" ng-show="devStorage.updated">— {{1000*devStorage.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
-        <span class="bs-dev-meta text-danger" ng-show="devStorage.error">{{devStorage.error}}</span>
+    <div class="bs-dev-storage bs-ui-card">
+      <div class="bs-storage-head bs-ui-card-head">
+        <span class="bs-dev-head-left">
+          <strong class="bs-ui-card-title">Storage</strong>
+          <button class="btn btn-default btn-xs" ng-click="devLogsRefresh()" ng-disabled="devStorage.loading || devRecordersLoading || devRecorderRunning">
+            {{devStorage.loading ? 'Reading…' : 'Refresh'}}
+          </button>
+        </span>
+        <span class="bs-dev-toolbar-meta">
+          <span class="bs-dev-meta text-danger" ng-show="devStorage.error">{{devStorage.error}}</span>
+          <span class="bs-dev-meta" ng-show="devStorage.updated">{{1000*devStorage.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}</span>
+        </span>
       </div>
 
-      <div class="bs-storage-df-row">
-        <div class="bs-storage-df" ng-class="devDfClass(devStorage.ram_df)">
-          <div class="bs-storage-df-label">RAM (tmpfs)
-            <span ng-show="devStorage.ram_df">{{bsHumanBytes(devStorage.ram_df.used)}} / {{bsHumanBytes(devStorage.ram_df.total)}} ({{devStorage.ram_df.pct}}%)</span>
+      <div class="bs-dev-storage-body">
+        <div class="bs-storage-df-row">
+          <div class="bs-storage-df" ng-class="devDfClass(devStorage.ram_df)">
+            <div class="bs-storage-df-label">RAM (tmpfs)
+              <span ng-show="devStorage.ram_df">{{bsHumanBytes(devStorage.ram_df.used)}} / {{bsHumanBytes(devStorage.ram_df.total)}} ({{devStorage.ram_df.pct}}%)</span>
+            </div>
+            <div class="bs-storage-bar"><div class="bs-storage-bar-fill" ng-style="{width: (devStorage.ram_df.pct||0)+'%'}"></div></div>
+            <div class="bs-storage-sub">our files in RAM: {{bsHumanBytes(devStorage.ram_total)}}</div>
           </div>
-          <div class="bs-storage-bar"><div class="bs-storage-bar-fill" ng-style="{width: (devStorage.ram_df.pct||0)+'%'}"></div></div>
-          <div class="bs-storage-sub">our files in RAM: {{bsHumanBytes(devStorage.ram_total)}}</div>
+          <div class="bs-storage-df" ng-class="devDfClass(devStorage.sd_df)">
+            <div class="bs-storage-df-label">SD card
+              <span ng-show="devStorage.sd_df">{{bsHumanBytes(devStorage.sd_df.used)}} / {{bsHumanBytes(devStorage.sd_df.total)}} ({{devStorage.sd_df.pct}}%)</span>
+            </div>
+            <div class="bs-storage-bar"><div class="bs-storage-bar-fill" ng-style="{width: (devStorage.sd_df.pct||0)+'%'}"></div></div>
+            <div class="bs-storage-sub">our files on SD: {{bsHumanBytes(devStorage.sd_total)}} — adds card wear</div>
+          </div>
         </div>
-        <div class="bs-storage-df" ng-class="devDfClass(devStorage.sd_df)">
-          <div class="bs-storage-df-label">SD card
-            <span ng-show="devStorage.sd_df">{{bsHumanBytes(devStorage.sd_df.used)}} / {{bsHumanBytes(devStorage.sd_df.total)}} ({{devStorage.sd_df.pct}}%)</span>
+
+        <div class="bs-storage-toolbar">
+          <div class="bs-storage-actions">
+            <button class="btn btn-default btn-sm" ng-click="devSnapshot()" ng-disabled="devSnap.loading">
+              <span class="bs-spinner" ng-show="devSnap.loading" aria-hidden="true"></span><i class="fa fa-camera" ng-hide="devSnap.loading" aria-hidden="true"></i> Collect state now
+            </button>
+            <a class="btn btn-default btn-sm" href="f_dev.php?action=diagnostics_zip">
+              <i class="fa fa-download" aria-hidden="true"></i> Download diagnostics
+            </a>
           </div>
-          <div class="bs-storage-bar"><div class="bs-storage-bar-fill" ng-style="{width: (devStorage.sd_df.pct||0)+'%'}"></div></div>
-          <div class="bs-storage-sub">our files on SD: {{bsHumanBytes(devStorage.sd_total)}} — adds card wear</div>
+          <p class="bs-recorder-warning" role="status" ng-if="devRecorderWarning()"
+             ng-class="devRecorderWaitingOnly() ? 'text-muted' : 'text-warning'">
+            <i class="fa" ng-class="devRecorderWaitingOnly() ? 'fa-clock-o' : 'fa-exclamation-triangle'" aria-hidden="true"></i> {{devRecorderWarning()}}
+          </p>
         </div>
       </div>
 
-      <div class="bs-storage-toolbar">
-        <div class="bs-storage-actions">
-        <button class="btn btn-default btn-sm" ng-click="devSnapshot()" ng-disabled="devSnap.loading">
-          <i class="fa" ng-class="devSnap.loading ? 'fa-spinner fa-spin' : 'fa-camera'" aria-hidden="true"></i> Collect state now
-        </button>
-        <a class="btn btn-default btn-sm" href="f_dev.php?action=diagnostics_zip">
-          <i class="fa fa-download" aria-hidden="true"></i> Download diagnostics
-        </a>
-        </div>
-        <p class="bs-recorder-warning" role="status" ng-if="devRecorderWarning()"
-           ng-class="devRecorderWaitingOnly() ? 'text-muted' : 'text-warning'">
-          <i class="fa" ng-class="devRecorderWaitingOnly() ? 'fa-clock-o' : 'fa-exclamation-triangle'" aria-hidden="true"></i> {{devRecorderWarning()}}
-        </p>
-      </div>
       <div class="bs-storage-tables table-responsive">
-        <table class="table table-bordered table-hover bs-storage-unified">
+        <table class="table table-bordered table-hover bs-storage-unified bs-dev-table">
           <colgroup><col class="bs-storage-save-col"><col class="bs-storage-file-col"><col class="bs-storage-location-col"><col class="bs-storage-location-col"></colgroup>
           <thead><tr>
             <th>Save to</th>
             <th class="text-left">File</th>
-            <th class="text-left">RAM <small>/run/blakestream</small><a class="bs-storage-clearall" ng-click="devStorageClearAll('RAM')">Clear All</a></th>
-            <th class="text-left">SD card <small>/opt/scripta/var, /var/log</small><a class="bs-storage-clearall" ng-click="devStorageClearAll('SD')">Clear All</a></th>
+            <th class="text-left bs-storage-loc-th">
+              <div class="bs-inline-row-flip bs-storage-clearall-flip" ng-class="{'is-flipped': devStorageClearAllConfirm.side === 'RAM'}">
+                <div class="bs-inline-row-flip-inner">
+                  <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-storage-th-front" aria-hidden="{{devStorageClearAllConfirm.side === 'RAM'}}">
+                    <span class="bs-storage-th-label">RAM <small>/run/blakestream</small></span>
+                    <a class="bs-storage-clearall" ng-class="{'is-disabled': !devStorageClearAllAllowed()}" ng-click="devStorageClearAll('RAM')" ng-attr-tabindex="{{(devStorageClearAllConfirm.side === 'RAM' || !devStorageClearAllAllowed()) ? -1 : 0}}">Clear All</a>
+                  </div>
+                  <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-storage-clearall-bar" aria-hidden="{{devStorageClearAllConfirm.side !== 'RAM'}}">
+                    <span class="bs-history-confirm-prompt bs-storage-clearall-prompt bs-tip" data-tip="{{devStorageClearAllConfirm.detail}}">{{devStorageClearAllConfirm.shortPrompt}}</span>
+                    <div class="bs-storage-clearall-actions">
+                      <button type="button" class="btn btn-default btn-xs" ng-click="devStorageClearAllCancel()" ng-attr-tabindex="{{devStorageClearAllConfirm.side === 'RAM' ? 0 : -1}}">Cancel</button>
+                      <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass" ng-click="devStorageClearAllConfirmGo()" ng-attr-tabindex="{{devStorageClearAllConfirm.side === 'RAM' ? 0 : -1}}">Clear All</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </th>
+            <th class="text-left bs-storage-loc-th">
+              <div class="bs-inline-row-flip bs-storage-clearall-flip" ng-class="{'is-flipped': devStorageClearAllConfirm.side === 'SD'}">
+                <div class="bs-inline-row-flip-inner">
+                  <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-storage-th-front" aria-hidden="{{devStorageClearAllConfirm.side === 'SD'}}">
+                    <span class="bs-storage-th-label">SD card <small>/opt/scripta/var, /var/log</small></span>
+                    <a class="bs-storage-clearall" ng-class="{'is-disabled': !devStorageClearAllAllowed()}" ng-click="devStorageClearAll('SD')" ng-attr-tabindex="{{(devStorageClearAllConfirm.side === 'SD' || !devStorageClearAllAllowed()) ? -1 : 0}}">Clear All</a>
+                  </div>
+                  <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-storage-clearall-bar" aria-hidden="{{devStorageClearAllConfirm.side !== 'SD'}}">
+                    <span class="bs-history-confirm-prompt bs-storage-clearall-prompt bs-tip" data-tip="{{devStorageClearAllConfirm.detail}}">{{devStorageClearAllConfirm.shortPrompt}}</span>
+                    <div class="bs-storage-clearall-actions">
+                      <button type="button" class="btn btn-default btn-xs" ng-click="devStorageClearAllCancel()" ng-attr-tabindex="{{devStorageClearAllConfirm.side === 'SD' ? 0 : -1}}">Cancel</button>
+                      <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass" ng-click="devStorageClearAllConfirmGo()" ng-attr-tabindex="{{devStorageClearAllConfirm.side === 'SD' ? 0 : -1}}">Clear All</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </th>
           </tr></thead>
           <tbody>
             <tr ng-repeat="row in devStorage.unified" ng-class="{'warning': row.sd && row.sd.size > 10485760}">
@@ -241,52 +319,95 @@
                 <span ng-hide="row.target_key" class="bs-storage-fixed">{{row.ram &amp;&amp; row.ram.present ? 'RAM' : (row.sd &amp;&amp; row.sd.present ? 'SD' : '—')}}</span>
               </td>
               <td class="text-left"><code>{{devStorageDisplayName(row.name)}}</code></td>
-              <td class="text-left">
-                <span ng-show="row.ram &amp;&amp; row.ram.present">{{bsHumanBytes(row.ram.size)}} · {{row.ram.age_sec|duration}}
-                  <span class="bs-storage-grow" ng-show="row.ram.grew">+{{bsHumanBytes(row.ram.grew)}}</span>
-                  <span class="bs-storage-cap" ng-show="row.ram.cap_bytes">{{devCapPct(row.ram)}}% cap</span>
-                  <a class="bs-storage-act" ng-show="row.ram.size > 0" ng-click="devStorageView(row.ram)">view</a>
-                  <a class="bs-storage-act bs-storage-clear" ng-show="row.ram.clearable &amp;&amp; row.ram.size > 0" ng-click="devStorageClear(row.ram)">clear</a>
-                </span>
+              <td class="text-left bs-storage-loc-td">
+                <div class="bs-inline-row-flip bs-storage-cell-flip"
+                     ng-show="row.ram &amp;&amp; row.ram.present"
+                     ng-class="{'is-flipped': devStorageFileClearConfirm.key === devStorageFileKey(row.ram)}">
+                  <div class="bs-inline-row-flip-inner">
+                    <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-storage-cell-front" aria-hidden="{{devStorageFileClearConfirm.key === devStorageFileKey(row.ram)}}">
+                      <span class="bs-storage-cell-meta">{{bsHumanBytes(row.ram.size)}} · {{row.ram.age_sec|duration}}
+                        <span class="bs-storage-grow" ng-show="row.ram.grew">+{{bsHumanBytes(row.ram.grew)}}</span>
+                        <span class="bs-storage-cap" ng-show="row.ram.cap_bytes">{{devCapPct(row.ram)}}% cap</span>
+                        <a class="bs-storage-act" ng-show="row.ram.size > 0" ng-click="devStorageView(row.ram)" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.ram) ? -1 : 0}}">view</a>
+                        <a class="bs-storage-act bs-storage-clear" ng-show="row.ram.clearable &amp;&amp; row.ram.size > 0" ng-click="devStorageClear(row.ram)" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.ram) ? -1 : 0}}">clear</a>
+                      </span>
+                    </div>
+                    <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-storage-cell-bar" aria-hidden="{{devStorageFileClearConfirm.key !== devStorageFileKey(row.ram)}}">
+                      <span class="bs-history-confirm-prompt bs-storage-clearall-prompt bs-tip" data-tip="{{devStorageFileClearConfirm.detail}}">{{devStorageFileClearConfirm.shortPrompt}}</span>
+                      <div class="bs-storage-clearall-actions">
+                        <button type="button" class="btn btn-default btn-xs" ng-click="devStorageClearCancel()" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.ram) ? 0 : -1}}">Cancel</button>
+                        <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass" ng-click="devStorageClearConfirmGo()" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.ram) ? 0 : -1}}">Clear</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <span ng-hide="row.ram &amp;&amp; row.ram.present" class="text-muted">—</span>
               </td>
-              <td class="text-left">
-                <span ng-show="row.sd &amp;&amp; row.sd.present">{{bsHumanBytes(row.sd.size)}} · {{row.sd.age_sec|duration}}
-                  <span class="bs-storage-grow" ng-show="row.sd.grew">+{{bsHumanBytes(row.sd.grew)}}</span>
-                  <span class="bs-storage-cap" ng-show="row.sd.cap_bytes">{{devCapPct(row.sd)}}% cap</span>
-                  <a class="bs-storage-act" ng-show="row.sd.size > 0" ng-click="devStorageView(row.sd)">view</a>
-                  <a class="bs-storage-act bs-storage-clear" ng-show="row.sd.clearable &amp;&amp; row.sd.size > 0" ng-click="devStorageClear(row.sd)">clear</a>
-                </span>
+              <td class="text-left bs-storage-loc-td">
+                <div class="bs-inline-row-flip bs-storage-cell-flip"
+                     ng-show="row.sd &amp;&amp; row.sd.present"
+                     ng-class="{'is-flipped': devStorageFileClearConfirm.key === devStorageFileKey(row.sd)}">
+                  <div class="bs-inline-row-flip-inner">
+                    <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-storage-cell-front" aria-hidden="{{devStorageFileClearConfirm.key === devStorageFileKey(row.sd)}}">
+                      <span class="bs-storage-cell-meta">{{bsHumanBytes(row.sd.size)}} · {{row.sd.age_sec|duration}}
+                        <span class="bs-storage-grow" ng-show="row.sd.grew">+{{bsHumanBytes(row.sd.grew)}}</span>
+                        <span class="bs-storage-cap" ng-show="row.sd.cap_bytes">{{devCapPct(row.sd)}}% cap</span>
+                        <a class="bs-storage-act" ng-show="row.sd.size > 0" ng-click="devStorageView(row.sd)" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.sd) ? -1 : 0}}">view</a>
+                        <a class="bs-storage-act bs-storage-clear" ng-show="row.sd.clearable &amp;&amp; row.sd.size > 0" ng-click="devStorageClear(row.sd)" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.sd) ? -1 : 0}}">clear</a>
+                      </span>
+                    </div>
+                    <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-storage-cell-bar" aria-hidden="{{devStorageFileClearConfirm.key !== devStorageFileKey(row.sd)}}">
+                      <span class="bs-history-confirm-prompt bs-storage-clearall-prompt bs-tip" data-tip="{{devStorageFileClearConfirm.detail}}">{{devStorageFileClearConfirm.shortPrompt}}</span>
+                      <div class="bs-storage-clearall-actions">
+                        <button type="button" class="btn btn-default btn-xs" ng-click="devStorageClearCancel()" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.sd) ? 0 : -1}}">Cancel</button>
+                        <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass" ng-click="devStorageClearConfirmGo()" ng-attr-tabindex="{{devStorageFileClearConfirm.key === devStorageFileKey(row.sd) ? 0 : -1}}">Clear</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
                 <span ng-hide="row.sd &amp;&amp; row.sd.present" class="text-muted">—</span>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-      <p class="help-block">Files in <strong>RAM</strong> (tmpfs) cost no SD-card wear but clear on reboot; files on the <strong>SD card</strong> survive reboot but every write ages the card. Rows over 10&nbsp;MiB on SD are highlighted.</p>
+      <p class="help-block bs-dev-card-foot">Files in <strong>RAM</strong> (tmpfs) cost no SD-card wear but clear on reboot; files on the <strong>SD card</strong> survive reboot but every write ages the card. Rows over 10&nbsp;MiB on SD are highlighted.</p>
       <div class="bs-measured-band" ng-if="devMeasuredVisible">
         <div class="bs-dev-controls">
-          <strong>Measured Rates</strong>
-          <span>{{devMeasured.target || 'Unavailable'}}</span>
-          <span ng-if="devMeasured.last_saved">Written {{1000*devMeasured.last_saved|bsTzDate:'MMM d HH:mm:ss':bsTzNonce}}</span>
+          <strong class="bs-ui-card-title">Measured Rates</strong>
+          <span class="bs-ui-badge bs-ui-badge-accent">{{devMeasured.target || 'Unavailable'}}</span>
+          <span class="bs-dev-meta" ng-if="devMeasured.last_saved">Written {{1000*devMeasured.last_saved|bsTzDate:'MMM d HH:mm:ss':bsTzNonce}}</span>
           <span ng-if="devMeasured.unsaved" class="text-warning">{{devMeasured.pending_intervals || 0}} buffered intervals</span>
-          <span title="Save buffered measurements to the selected RAM or SD storage now.">
-            <button class="btn btn-default btn-sm" aria-label="Write buffer: save buffered measurements to the selected RAM or SD storage now" ng-disabled="devMeasuredBusy || !devMeasured.unsaved" ng-click="devMeasuredUpdate('flush')"><i class="fa fa-save" aria-hidden="true"></i> Write buffer</button>
-          </span>
-          <button class="btn btn-default btn-sm" ng-disabled="devMeasuredBusy" ng-click="devMeasuredClear()"><i class="fa fa-trash" aria-hidden="true"></i> Clear All Data</button>
-          <a class="btn btn-default btn-sm" ng-href="{{devMeasuredDownload('readable')}}"><i class="fa fa-download" aria-hidden="true"></i> Download report</a>
-          <a class="btn btn-default btn-sm" ng-href="{{devMeasuredDownload('json')}}"><i class="fa fa-download" aria-hidden="true"></i> JSON</a>
+          <div class="bs-inline-row-flip bs-measured-clear-flip" ng-class="{'is-flipped': devMeasuredClearConfirm.open}">
+            <div class="bs-inline-row-flip-inner">
+              <div class="bs-inline-row-flip-face bs-inline-row-flip-front bs-measured-clear-front" aria-hidden="{{devMeasuredClearConfirm.open}}">
+                <span class="bs-tip" data-tip="Save buffered measurements to the selected RAM or SD storage now.">
+                  <button class="btn btn-default btn-sm" aria-label="Write buffer: save buffered measurements to the selected RAM or SD storage now" ng-disabled="devMeasuredBusy || !devMeasured.unsaved" ng-click="devMeasuredUpdate('flush')" ng-attr-tabindex="{{devMeasuredClearConfirm.open ? -1 : 0}}"><i class="fa fa-save" aria-hidden="true"></i> Write buffer</button>
+                </span>
+                <button class="btn btn-default btn-sm" ng-disabled="devMeasuredBusy" ng-click="devMeasuredClear()" ng-attr-tabindex="{{devMeasuredClearConfirm.open ? -1 : 0}}"><i class="fa fa-trash" aria-hidden="true"></i> Clear All Data</button>
+                <a class="btn btn-default btn-sm" ng-href="{{devMeasuredDownload('readable')}}" ng-attr-tabindex="{{devMeasuredClearConfirm.open ? -1 : 0}}"><i class="fa fa-download" aria-hidden="true"></i> Download report</a>
+                <a class="btn btn-default btn-sm" ng-href="{{devMeasuredDownload('json')}}" ng-attr-tabindex="{{devMeasuredClearConfirm.open ? -1 : 0}}"><i class="fa fa-download" aria-hidden="true"></i> JSON</a>
+              </div>
+              <div class="bs-inline-row-flip-face bs-inline-row-flip-back bs-history-confirm-bar bs-measured-clear-bar" aria-hidden="{{!devMeasuredClearConfirm.open}}">
+                <span class="bs-history-confirm-prompt bs-measured-clear-prompt bs-tip" data-tip="{{devMeasuredClearConfirm.detail}}">Clear all measured-rate history?</span>
+                <div class="bs-storage-clearall-actions">
+                  <button type="button" class="btn btn-default btn-xs" ng-click="devMeasuredClearCancel()" ng-disabled="devMeasuredBusy" ng-attr-tabindex="{{devMeasuredClearConfirm.open ? 0 : -1}}">Cancel</button>
+                  <button type="button" class="btn btn-default btn-xs bs-btn-danger-glass" ng-click="devMeasuredClearConfirmGo()" ng-disabled="devMeasuredBusy" ng-attr-tabindex="{{devMeasuredClearConfirm.open ? 0 : -1}}">Clear data</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
-        <p class="text-danger" role="alert" ng-if="devMeasured.error">{{devMeasured.error}}</p>
+        <p class="text-danger bs-dev-measured-err" role="alert" ng-if="devMeasured.error">{{devMeasured.error}}</p>
         <div ng-if="devMeasuredVisible">
           <div class="bs-history-scroll bs-measured-scroll" tabindex="0" role="region" aria-label="Measured rate history">
-            <table class="table table-bordered bs-history-table bs-measured-table">
-              <thead><tr><th><span class="bs-measured-board-filter">Board <select class="bs-dev-header-select" ng-model="devMeasuredFilter.board" aria-label="Filter measured rates by board"><option value="all">All</option><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></span></th><th>Index</th><th>Chips</th><th>Observed</th><th>Accepted Rate</th><th>Shares</th><th>Rejects</th><th>HW</th><th>Temp</th><th>Last Seen</th></tr></thead>
+            <table class="table table-bordered bs-history-table bs-measured-table bs-dev-table">
+              <thead><tr><th><span class="bs-measured-board-filter">Board <select class="bs-dev-header-select" ng-model="devMeasuredFilter.board" aria-label="Filter measured rates by board"><option value="all">All</option><option value="0">0</option><option value="1">1</option><option value="2">2</option></select></span></th><th>Algo</th><th>Index</th><th>Chips</th><th>Observed</th><th>Accepted Rate</th><th>Shares</th><th>Rejects</th><th>HW</th><th>Temp</th><th>Last Seen</th></tr></thead>
               <tbody><tr ng-repeat="c in devMeasuredRows() | orderBy:'-last' track by c.context_id">
-                <td>{{c.context.board}}</td><td>{{c.context.index}}</td><td>{{c.context.startup}}/{{c.context.total}}</td>
+                <td>{{c.context.board}}</td><td>{{c.context.algorithm || '—'}}</td><td>{{c.context.index}}</td><td>{{c.context.startup}}/{{c.context.total}}</td>
                 <td>{{c.seconds|duration}}</td><td>{{c.difficulty*4.294967296/c.seconds|number:2}} GH/s<small class="bs-rate-source">{{c.fixed32 &amp;&amp; c.seconds &gt;= 21600 &amp;&amp; c.accepted &gt;= 10000 ? 'Your history' : 'Early history'}}</small></td>
                 <td>{{c.accepted}}</td><td>{{c.rejected}}</td><td>{{c.hw}}</td><td>{{c.temp_min|number:1}} / {{c.temp_max|number:1}} C</td><td>{{1000*c.last|bsTzDate:'MMM d HH:mm':bsTzNonce}}</td>
-              </tr><tr ng-if="!devMeasuredRows().length"><td colspan="10">No measured history{{devMeasuredFilter.board === 'all' ? '' : ' for Board ' + devMeasuredFilter.board}}</td></tr></tbody>
+              </tr><tr ng-if="!devMeasuredRows().length"><td colspan="11">No measured history{{devMeasuredFilter.board === 'all' ? '' : ' for Board ' + devMeasuredFilter.board}}</td></tr></tbody>
             </table>
           </div>
         </div>
@@ -294,171 +415,300 @@
     </div>
 
     <div ng-if="!devMeasuredVisible" class="bs-log-viewer">
-    <hr class="bs-dev-sep">
-
-    <div class="bs-dev-controls" ng-if="devLog.mode !== 'log'">
-      <strong>{{devLog.mode === 'snapshot' ? 'State snapshot' : devLog.status}}</strong>
-      <button class="btn btn-default btn-xs" ng-if="devLog.mode === 'snapshot' &amp;&amp; !devSnap.loading &amp;&amp; devSnap.text" ng-click="devSnapshotCopy()">
-        <i class="fa fa-copy" aria-hidden="true"></i> Copy
-      </button>
-    </div>
-    <div class="bs-dev-controls" ng-if="devLog.mode === 'log'">
-      <label>Source
-        <select ng-model="devLog.source" ng-change="devLogReset()"
-                ng-options="opt.id as opt.label for opt in devLogSourceList"></select>
-      </label>
-      <label class="bs-dev-filter">Filter
-        <input type="text" ng-model="devLog.filter" placeholder="grep substring (case-insensitive)">
-      </label>
-      <button class="btn btn-default btn-sm" ng-click="devLog.paused = !devLog.paused">
-        {{devLog.paused ? 'Resume' : 'Pause'}}
-      </button>
-      <div class="btn-group bs-log-format" ng-if="devLogIsClock()" role="group" aria-label="Clock log format">
-        <button class="btn btn-default btn-sm" ng-class="{active: devLog.format === 'readable'}"
-                ng-attr-aria-pressed="{{devLog.format === 'readable'}}" ng-click="devLogSetFormat('readable')">Readable</button>
-        <button class="btn btn-default btn-sm" ng-class="{active: devLog.format === 'raw'}"
-                ng-attr-aria-pressed="{{devLog.format === 'raw'}}" ng-click="devLogSetFormat('raw')">Raw JSON</button>
+      <div class="bs-dev-controls bs-ui-card-head" ng-if="devLog.mode !== 'log'">
+        <strong class="bs-ui-card-title">{{devLog.mode === 'snapshot' ? 'State snapshot' : devLog.status}}</strong>
+        <button class="btn btn-default btn-xs" ng-if="devLog.mode === 'snapshot' &amp;&amp; !devSnap.loading &amp;&amp; devSnap.text" ng-click="devSnapshotCopy()">
+          <i class="fa fa-copy" aria-hidden="true"></i> Copy
+        </button>
       </div>
-      <a class="btn btn-default btn-sm" ng-if="devLogIsClock()" ng-href="{{devLogFileDownload()}}">
-        <i class="fa fa-download" aria-hidden="true"></i> Download JSON
-      </a>
-      <button class="btn btn-default btn-sm" ng-show="devLogCanClear()" ng-click="devLogClearSource()">{{devLogClearLabel()}}</button>
-      <button class="btn btn-default btn-sm" ng-show="devLogIsPruneOnly()" ng-click="devLogPrune()">Prune (keep 7 days)</button>
-      <a class="btn btn-default btn-sm" target="_blank" ng-hide="devLog.source.indexOf('path:')==0"
-         ng-href="f_dev.php?action=log_download&amp;source={{devLog.source}}&amp;target={{devLogTargetForSource()}}">Download Logs</a>
-      <span class="bs-dev-meta" ng-show="devLog.status">{{devLog.status}}</span>
-    </div>
-    <pre class="bs-dev-log-pane bs-dev-log-lines" bs-auto-scroll="devLog.mode === 'log' &amp;&amp; !devLog.paused">{{devLog.text}}</pre>
-    <p class="help-block" ng-show="devLog.mode === 'log' &amp;&amp; devLog.source==='sgminer'">
-      Sgminer log destination only takes effect on next miner restart.
-      RAM and SD logs are capped at {{devLogRamCap}} each.
-    </p>
+      <div class="bs-dev-controls bs-ui-card-head" ng-if="devLog.mode === 'log'">
+        <label>Source
+          <select ng-model="devLog.source" ng-change="devLogReset()"
+                  ng-options="opt.id as opt.label for opt in devLogSourceList"></select>
+        </label>
+        <label class="bs-dev-filter">Filter
+          <input type="text" ng-model="devLog.filter" placeholder="grep substring (case-insensitive)">
+        </label>
+        <button class="btn btn-default btn-sm" ng-click="devLog.paused = !devLog.paused">
+          {{devLog.paused ? 'Resume' : 'Pause'}}
+        </button>
+        <div class="btn-group bs-log-format" ng-if="devLogIsClock()" role="group" aria-label="Clock log format">
+          <button class="btn btn-default btn-sm" ng-class="{active: devLog.format === 'readable'}"
+                  aria-pressed="{{devLog.format === 'readable'}}" ng-click="devLogSetFormat('readable')">Readable</button>
+          <button class="btn btn-default btn-sm" ng-class="{active: devLog.format === 'raw'}"
+                  aria-pressed="{{devLog.format === 'raw'}}" ng-click="devLogSetFormat('raw')">Raw JSON</button>
+        </div>
+        <a class="btn btn-default btn-sm" ng-if="devLogIsClock()" ng-href="{{devLogFileDownload()}}">
+          <i class="fa fa-download" aria-hidden="true"></i> Download JSON
+        </a>
+        <div class="bs-history-flip bs-dev-inline-flip" ng-class="{'is-flipped': devLogClearConfirm}">
+          <div class="bs-history-flip-inner">
+            <div class="bs-history-flip-face bs-history-flip-front" aria-hidden="{{devLogClearConfirm}}">
+              <button class="btn btn-default btn-sm" ng-show="devLogCanClear()" ng-click="devLogClearSource()" ng-disabled="devLogClearing" ng-attr-tabindex="{{devLogClearConfirm ? -1 : 0}}">{{devLogClearLabel()}}</button>
+              <button class="btn btn-default btn-sm" ng-show="devLogIsPruneOnly()" ng-click="devLogPrune()" ng-attr-tabindex="{{devLogClearConfirm ? -1 : 0}}">Prune (keep 7 days)</button>
+              <a class="btn btn-default btn-sm" target="_blank" ng-hide="devLog.source.indexOf('path:')==0"
+                 ng-href="f_dev.php?action=log_download&amp;source={{devLog.source}}&amp;target={{devLogTargetForSource()}}"
+                 ng-attr-tabindex="{{devLogClearConfirm ? -1 : 0}}">Download Logs</a>
+            </div>
+            <div class="bs-history-flip-face bs-history-flip-back bs-history-confirm-bar bs-dev-confirm-bar" aria-hidden="{{!devLogClearConfirm}}">
+              <span class="bs-history-confirm-prompt bs-dev-confirm-prompt bs-tip" data-tip="{{devLogClearDetail || devLogClearPrompt}}">{{devLogClearPrompt}}</span>
+              <button type="button" class="btn btn-default btn-sm" ng-click="devLogClearCancel()" ng-disabled="devLogClearing" ng-attr-tabindex="{{devLogClearConfirm ? 0 : -1}}">Cancel</button>
+              <button type="button" class="btn btn-default btn-sm bs-btn-danger-glass" ng-click="devLogConfirmClear()" ng-disabled="devLogClearing" ng-attr-tabindex="{{devLogClearConfirm ? 0 : -1}}">{{devLogClearBtnLabel || 'Clear'}}</button>
+            </div>
+          </div>
+        </div>
+        <span class="bs-dev-meta bs-dev-log-status" ng-show="devLog.status">{{devLog.status}}</span>
+      </div>
+      <pre class="bs-dev-log-pane bs-dev-log-lines" bs-auto-scroll="devLog.mode === 'log' &amp;&amp; !devLog.paused">{{devLog.text}}</pre>
+      <p class="help-block bs-dev-card-foot" ng-show="devLog.mode === 'log' &amp;&amp; devLog.source==='sgminer'">
+        Sgminer log destination only takes effect on next miner restart.
+        RAM and SD logs are capped at {{devLogRamCap}} each.
+      </p>
     </div>
 
   </div>
 
   <!-- ============================== NETWORK ============================== -->
-  <div ng-switch-when="network">
-    <div class="bs-probe-toolbar">
-      <button type="button" class="btn btn-default btn-sm" ng-click="devProbeRun()" ng-disabled="devProbeRunning">
-        <i class="fa fa-spinner fa-spin" ng-show="devProbeRunning" aria-hidden="true"></i>
-        {{devProbeRunning ? 'Probing…' : 'Probe endpoints'}}
-      </button>
-      <span class="bs-dev-meta" role="status">
-        <span ng-if="devProbeRunning && devProbePending">{{devProbePending}} of {{devProbeResults.length}} remaining</span>
-        <span ng-if="devProbeUpdated">
-          {{devProbeResults.length}} {{devProbeResults.length === 1 ? 'endpoint' : 'endpoints'}} ·
-          {{1000*devProbeUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+  <div ng-switch-when="network" id="bs-dev-panel-network" role="tabpanel" aria-labelledby="bs-dev-tab-network">
+    <div class="bs-ui-card bs-dev-network-card">
+      <div class="bs-ui-card-head bs-probe-toolbar">
+        <span class="bs-dev-head-left">
+          <span class="bs-ui-card-title">Endpoint Probes</span>
+          <button type="button" class="btn bs-btn-accent btn-sm" ng-click="devProbeRun()" ng-disabled="devProbeRunning">
+            <span class="bs-spinner" ng-show="devProbeRunning" aria-hidden="true"></span>
+            {{devProbeRunning ? 'Probing…' : 'Probe endpoints'}}
+          </button>
         </span>
-        <span ng-if="devProbeLoaded && !devProbeResults.length && !devProbeRunning">No pool endpoints configured.</span>
-      </span>
-    </div>
-    <div class="table-responsive bs-probe-table" ng-show="devProbeResults.length">
-      <table class="table table-hover" aria-label="Pool endpoint probe results">
-        <thead>
-          <tr>
-            <th scope="col">Endpoint</th>
-            <th scope="col">Stratum TCP</th>
-            <th scope="col" class="bs-probe-number">Avg (ms)</th>
-            <th scope="col" class="bs-probe-number">Min–max (ms)</th>
-            <th scope="col" class="bs-probe-number">Jitter (ms)</th>
-            <th scope="col" class="bs-probe-number">Ping</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr ng-repeat="r in devProbeResults track by r.key">
-            <th scope="row" class="bs-probe-endpoint">
-              <span class="bs-probe-name">{{r.name === r.host ? r.endpoint : r.name}}</span>
-              <small ng-if="r.name !== r.host" class="bs-probe-address">{{r.endpoint}}</small>
-              <small ng-if="r.profileCount > 1" class="bs-probe-profiles">{{r.profileCount}} profiles</small>
-            </th>
-            <td>
-              <span ng-if="r.probing" class="bs-probe-badge">Testing…</span>
-              <span ng-if="r.probeFailed" class="bs-probe-badge bs-probe-failed">Probe failed</span>
-              <span ng-if="r.tcp" class="bs-probe-badge"
-                    ng-class="r.tcp.ok ? 'bs-probe-ok' : 'bs-probe-failed'">{{r.tcp.ok ? 'Reachable' : (r.tcp.error || 'Unreachable')}}</span>
-            </td>
-            <td class="bs-probe-number">{{r.latency.count ? (r.latency.avg|number:1) : '—'}}</td>
-            <td class="bs-probe-number"><span ng-if="r.latency.count">{{r.latency.min|number:1}}–{{r.latency.max|number:1}}</span><span ng-if="!r.latency.count">—</span></td>
-            <td class="bs-probe-number" ng-class="{'bs-probe-jitter-high': r.latency.count && r.latency.jitter > 50,
-                                                  'bs-probe-jitter-warn': r.latency.count && r.latency.jitter > 20 && r.latency.jitter <= 50}">
-              {{r.latency.count ? (r.latency.jitter|number:1) : '—'}}
-            </td>
-            <td class="bs-probe-number">{{r.icmp.ok ? ((r.icmp.avg|number:0) + ' ms') : (r.icmp.blocked ? 'No reply' : '—')}}</td>
-          </tr>
-        </tbody>
-      </table>
+        <span class="bs-dev-meta" role="status">
+          <span ng-if="devProbeRunning && devProbePending">{{devProbePending}} of {{devProbeResults.length}} remaining</span>
+          <span ng-if="devProbeUpdated">
+            {{devProbeResults.length}} {{devProbeResults.length === 1 ? 'endpoint' : 'endpoints'}} ·
+            {{1000*devProbeUpdated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+          </span>
+          <span ng-if="devProbeLoaded && !devProbeResults.length && !devProbeRunning">No pool endpoints configured.</span>
+        </span>
+      </div>
+      <div class="table-responsive bs-probe-table" ng-show="devProbeResults.length">
+        <table class="table table-hover bs-dev-table" aria-label="Pool endpoint probe results">
+          <thead>
+            <tr>
+              <th scope="col">Endpoint</th>
+              <th scope="col">Stratum TCP</th>
+              <th scope="col" class="bs-probe-number">Avg (ms)</th>
+              <th scope="col" class="bs-probe-number">Min–max (ms)</th>
+              <th scope="col" class="bs-probe-number">Jitter (ms)</th>
+              <th scope="col" class="bs-probe-number">Ping</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr ng-repeat="r in devProbeResults track by r.key">
+              <th scope="row" class="bs-probe-endpoint">
+                <span class="bs-probe-name">{{r.name === r.host ? r.endpoint : r.name}}</span>
+                <small ng-if="r.name !== r.host" class="bs-probe-address">{{r.endpoint}}</small>
+                <small ng-if="r.profileCount > 1" class="bs-probe-profiles">{{r.profileCount}} profiles</small>
+              </th>
+              <td>
+                <span ng-if="r.probing" class="bs-probe-badge">Testing…</span>
+                <span ng-if="r.probeFailed" class="bs-probe-badge bs-probe-failed">Probe failed</span>
+                <span ng-if="r.tcp" class="bs-probe-badge"
+                      ng-class="r.tcp.ok ? 'bs-probe-ok' : 'bs-probe-failed'">{{r.tcp.ok ? 'Reachable' : (r.tcp.error || 'Unreachable')}}</span>
+              </td>
+              <td class="bs-probe-number">{{r.latency.count ? (r.latency.avg|number:1) : '—'}}</td>
+              <td class="bs-probe-number"><span ng-if="r.latency.count">{{r.latency.min|number:1}}–{{r.latency.max|number:1}}</span><span ng-if="!r.latency.count">—</span></td>
+              <td class="bs-probe-number" ng-class="{'bs-probe-jitter-high': r.latency.count && r.latency.jitter > 50,
+                                                    'bs-probe-jitter-warn': r.latency.count && r.latency.jitter > 20 && r.latency.jitter <= 50}">
+                {{r.latency.count ? (r.latency.jitter|number:1) : '—'}}
+              </td>
+              <td class="bs-probe-number">{{r.icmp.ok ? ((r.icmp.avg|number:0) + ' ms') : (r.icmp.blocked ? 'No reply' : '—')}}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 
   <!-- ============================== API CONSOLE ============================== -->
-  <div ng-switch-when="api">
-    <form ng-submit="devApiRun()" class="bs-dev-api-form">
-      <label>Command
-        <select ng-model="devApi.command" ng-options="c for c in devApiCommonCommands"></select>
-      </label>
-      <button type="submit" class="btn btn-default btn-sm" ng-disabled="!devApi.command">Run</button>
-      <span class="bs-dev-meta" ng-show="devApi.updated">
-        last response {{devApi.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}
-      </span>
-    </form>
-    <p class="help-block">
-      This console is read-only. Only the listed status commands are accepted;
-      custom commands, parameters, pool changes, board changes, restarts, and
-      config-saving commands are rejected by the server.
-    </p>
-    <p>
-      <button type="button" class="btn btn-default btn-xs" ng-click="devApiCopy()" ng-show="devApi.response">Copy</button>
-    </p>
-    <pre class="bs-dev-log-pane">{{devApi.response}}</pre>
-    <div ng-show="devApi.history.length">
-      <strong>Recent:</strong>
-      <ul class="list-inline">
-        <li ng-repeat="h in devApi.history">
-          <a class="bs-dev-history-link" ng-click="devApi.command=h.command">
-            {{h.command}}
-          </a>
-        </li>
-      </ul>
+  <div ng-switch-when="api" id="bs-dev-panel-api" role="tabpanel" aria-labelledby="bs-dev-tab-api">
+    <div class="bs-ui-card bs-dev-api-card">
+      <div class="bs-ui-card-head">
+        <span class="bs-ui-card-title">Read-Only API Console</span>
+        <span class="bs-dev-toolbar-meta">
+          <span class="bs-dev-meta" ng-show="devApi.updated">
+            last response {{devApi.updated|bsTzDate:'HH:mm:ss':bsTzNonce}}
+          </span>
+          <button type="button" class="btn btn-default btn-xs" ng-click="devApiCopy()" ng-show="devApi.response">
+            <i class="fa fa-copy" aria-hidden="true"></i> Copy
+          </button>
+        </span>
+      </div>
+      <div class="bs-dev-api-bar">
+        <form ng-submit="devApiRun()" class="bs-dev-api-form">
+          <label>Command
+            <select ng-model="devApi.command" ng-options="c for c in devApiCommonCommands"></select>
+          </label>
+          <button type="submit" class="btn bs-btn-accent btn-sm" ng-disabled="!devApi.command">Run</button>
+        </form>
+        <p class="help-block bs-dev-api-policy">
+          This console is read-only. Only the listed status commands are accepted;
+          custom commands, parameters, pool changes, board changes, restarts, and
+          config-saving commands are rejected by the server.
+        </p>
+      </div>
+      <pre class="bs-dev-log-pane bs-dev-api-pane">{{devApi.response}}</pre>
+      <div class="bs-dev-api-recent" ng-show="devApi.history.length">
+        <strong>Recent:</strong>
+        <ul class="list-inline">
+          <li ng-repeat="h in devApi.history">
+            <a class="bs-dev-history-link" ng-click="devApi.command=h.command">
+              {{h.command}}
+            </a>
+          </li>
+        </ul>
+      </div>
     </div>
   </div>
 
   <!-- ============================== FIRMWARE ============================== -->
-  <div ng-switch-when="firmware" class="bs-fw-panel">
-    <div class="bs-fw-card bs-fw-identity">
-      <div>
-        <h4>Installed bridge firmware</h4>
-        <span class="bs-fw-badge"
-              ng-class="{'bs-fw-stock': devFirmware.status.last_identity.identity=='STOCK', 'bs-fw-unknown': !devFirmware.status.last_identity || devFirmware.status.last_identity.identity=='UNKNOWN'}">
-          {{devFirmware.status.last_identity.identity || (devFirmware.statusError ? 'Unavailable' : (devFirmware.status ? 'Unverified' : 'Checking…'))}}
-        </span>
-        <span class="bs-fw-meta" ng-show="devFirmware.status.last_identity.at">
-          Verified {{1000*devFirmware.status.last_identity.at|bsTzDate:'HH:mm:ss':bsTzNonce}}
-        </span>
-        <div class="bs-fw-fingerprint" ng-if="devFirmware.status.last_identity.chip_md5">
-          <span>Firmware fingerprint</span>
-          <code>{{devFirmware.status.last_identity.chip_md5}}</code>
-        </div>
-      </div>
-      <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareVerify()" ng-disabled="!devFirmware.status || devFwBusy() || devFirmware.status.recovery_required">
-        {{devFirmware.verifying ? 'Reading chip…' : 'Verify chip'}}
-      </button>
-      <p class="bs-fw-error" role="alert" ng-show="devFirmware.verifyError">{{devFirmware.verifyError}}</p>
-      <p class="bs-fw-meta bs-fw-canceled" role="status" ng-show="devFirmware.verifyCanceled">
-        <i class="fa fa-info-circle" aria-hidden="true"></i>
-        <strong>Bridge read canceled.</strong> Firmware is unchanged and the miner is running.
-      </p>
-      <p class="bs-fw-error" role="alert" ng-show="devFirmware.statusError">
-        {{devFirmware.statusError}} <button type="button" class="btn btn-link btn-xs" ng-click="devFirmwareStatus()">Retry</button>
-      </p>
-    </div>
-
-    <div class="alert alert-danger" ng-show="devFirmware.status.recovery_required">
+  <div ng-switch-when="firmware" id="bs-dev-panel-firmware" role="tabpanel" aria-labelledby="bs-dev-tab-firmware" class="bs-fw-panel">
+    <div class="alert alert-danger bs-fw-recovery-alert" ng-show="devFirmware.status.recovery_required">
       <strong>Bridge recovery required.</strong> Mining is paused and the bridge is held in DFU.
-      Validate and flash a staged image below to recover.
+      Select, validate, and flash a staged image below to recover.
+    </div>
+    <div class="alert alert-warning bs-fw-recovery-alert" ng-show="!devFirmware.status.recovery_required && devFirmware.status.verification_hold">
+      <strong>Bridge verification required.</strong> Mining is paused until bridge firmware is reconciled.
+      Click <strong>Verify chip</strong> or select, validate, and flash a staged image below.
     </div>
 
-    <section class="bs-fw-card" ng-if="devFirmware.status">
+    <div class="bs-fw-top-row">
+      <section class="bs-fw-card bs-fw-identity bs-ui-card">
+        <div class="bs-fw-identity-head">
+          <h4>Installed bridge firmware</h4>
+          <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareVerify()" ng-disabled="!devFirmware.status || devFwBusy() || devFirmware.status.recovery_required || devFirmwareVerifyConfirm.open">
+            {{devFirmware.verifying ? 'Reading chip…' : 'Verify chip'}}
+          </button>
+        </div>
+        <div class="bs-card-flip bs-fw-identity-flip" ng-class="{'is-flipped': devFirmwareVerifyConfirm.open}">
+          <div class="bs-card-flip-inner">
+            <div class="bs-card-flip-face bs-card-flip-front bs-fw-identity-body" aria-hidden="{{devFirmwareVerifyConfirm.open}}">
+              <div class="bs-fw-identity-status">
+                <span class="bs-fw-badge"
+                      ng-class="{'bs-fw-stock': devFirmware.status.last_identity.identity=='STOCK', 'bs-fw-unknown': !devFirmware.status.last_identity || devFirmware.status.last_identity.identity=='UNKNOWN'}">
+                  {{devFirmware.status.last_identity.identity || (devFirmware.statusError ? 'Unavailable' : (devFirmware.status ? 'Unverified' : 'Checking…'))}}
+                </span>
+                <span class="bs-fw-meta" ng-if="devFirmware.status.clocks_supported"> · Adjustable Clocks</span>
+                <span class="bs-fw-meta" ng-if="devFirmware.status.mixed_algorithms_supported"> · Per Board Algo</span>
+                <span class="bs-fw-meta text-warning" ng-if="devFirmware.status.is_dev"> · Dev Diagnostics</span>
+                <span class="bs-fw-meta" ng-show="devFirmware.status.last_identity.at">
+                  Verified {{1000*devFirmware.status.last_identity.at|bsTzDate:'HH:mm:ss':bsTzNonce}}
+                </span>
+              </div>
+              <div class="bs-fw-fingerprint" ng-if="devFirmware.status.last_identity.chip_md5">
+                <span>Firmware fingerprint</span>
+                <code>{{devFirmware.status.last_identity.chip_md5}}</code>
+              </div>
+            </div>
+            <div class="bs-card-flip-face bs-card-flip-back bs-fw-verify-back" aria-hidden="{{!devFirmwareVerifyConfirm.open}}">
+              <div class="bs-fw-verify-copy">
+                <strong>Verify bridge chip?</strong>
+                <span class="bs-fw-verify-detail">Enters DFU mode and pauses mining for <b>{{devFirmwareVerifyConfirm.pause}}</b>. Bridge firmware is not modified; incompatible clock settings or mixed board assignments will be cleared if the chip changed, and mining restarts afterward unless all boards are left idle.</span>
+              </div>
+              <div class="bs-fw-verify-actions">
+                <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareVerifyCancel()" ng-attr-tabindex="{{devFirmwareVerifyConfirm.open ? 0 : -1}}">Cancel</button>
+                <button type="button" class="btn btn-default btn-sm bs-btn-accent" ng-click="devFirmwareVerifyConfirmGo()" ng-attr-tabindex="{{devFirmwareVerifyConfirm.open ? 0 : -1}}">Read chip</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="bs-fw-error" role="alert" ng-show="devFirmware.verifyError">{{devFirmware.verifyError}}</p>
+        <p class="bs-fw-meta bs-fw-canceled" role="status" ng-show="devFirmware.verifyCanceled">
+          <i class="fa fa-info-circle" aria-hidden="true"></i>
+          <strong>Bridge read canceled.</strong> Firmware is unchanged and the miner is running.
+        </p>
+        <p class="bs-fw-error" role="alert" ng-show="devFirmware.statusError">
+          {{devFirmware.statusError}} <button type="button" class="btn btn-link btn-xs" ng-click="devFirmwareStatus()">Retry</button>
+        </p>
+      </section>
+
+      <section class="bs-fw-card bs-fw-enable bs-ui-card" ng-if="devFirmware.status">
+        <h4>Install or switch bridge firmware</h4>
+        <div class="form-group bs-fw-variant-group">
+          <label for="bs-fw-variant-select">Target firmware</label>
+          <select id="bs-fw-variant-select" class="form-control input-sm"
+                  ng-model="devFirmware.selectedVariant"
+                  ng-change="devFirmwareVariantChanged()"
+                  ng-options="v.id as (v.label + (v.active ? ' (installed)' : '') + (!v.present ? ' — missing' : '')) for v in devFirmwareTargetOptions()"
+                  bs-disable-options="devFirmwareTargetOptions()"
+                  ng-disabled="devFwBusy()">
+            <option value="">Select Firmware</option>
+          </select>
+        </div>
+        <p class="bs-fw-meta" ng-if="!devFirmware.selectedVariant">
+          Choose a target firmware image to validate and flash.
+        </p>
+        <p class="bs-fw-meta" ng-if="devFirmware.selectedVariant === 'stock'">
+          Return the bridge to factory firmware and remove adjustable-clock and per-board algorithm support.
+        </p>
+        <p class="bs-fw-meta" ng-if="devFirmware.selectedVariant === 'v1'">
+          Adjustable clocks across all 3 boards (all assigned boards mine one algorithm).
+        </p>
+        <p class="bs-fw-meta" ng-if="devFirmware.selectedVariant === 'v2'">
+          Adjustable clocks + independent per-board multi-algorithm mining.
+        </p>
+        <p class="bs-fw-error" ng-if="devFirmware.selectedVariant &amp;&amp; devFirmware.selectedVariant !== 'stock' &amp;&amp; !devFirmware.status.encoder_ready">
+          Custom firmware requires the matching sgminer clock encoder. Image validation is still available.
+        </p>
+        <div class="bs-fw-card-foot">
+          <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareDryRunSelected()"
+                  ng-disabled="devFirmwareValidateDisabled()">
+            {{devFirmwareValidateLabel()}}
+          </button>
+          <span class="bs-fw-meta" ng-if="devFirmware.selectedVariant">Est. {{devFirmwareRuntimeLabel(devFirmwareSelectedOp())}}</span>
+        </div>
+
+        <div ng-show="devFirmware.selectedVariant === 'stock'">
+          <p class="bs-fw-check-ok bs-fw-result" role="status" ng-show="devFirmware.dryOk">{{devFirmware.dryMsg}}</p>
+          <div class="bs-fw-confirmation" ng-show="devFirmware.dryOk">
+            <label for="bs-fw-revert-confirm">Type <code>REVERT</code> to confirm</label>
+            <div class="bs-fw-confirm-controls">
+              <input type="text" id="bs-fw-revert-confirm" ng-model="devFirmware.confirmText" class="form-control input-sm bs-fw-confirm" autocomplete="off" spellcheck="false">
+              <button type="button" class="btn btn-danger bs-btn-danger-glass btn-sm" ng-click="devFirmwareRevert()"
+                      ng-disabled="devFirmware.confirmText!='REVERT' || devFwBusy()">
+                {{devFirmware.reverting ? 'Flashing…' : 'Flash stock firmware'}}
+              </button>
+            </div>
+          </div>
+          <p class="bs-fw-error bs-fw-result" role="alert" ng-show="devFirmware.error">{{devFirmware.error}}</p>
+          <pre class="bs-dev-log-pane" ng-show="devFirmware.output">{{devFirmware.output}}</pre>
+        </div>
+
+        <div ng-show="devFirmware.selectedVariant &amp;&amp; devFirmware.selectedVariant !== 'stock'">
+          <p class="bs-fw-check-ok bs-fw-result" role="status" ng-show="devFirmware.dryCustomOk">{{devFirmware.dryCustomMsg}}</p>
+          <div class="bs-fw-confirmation" ng-show="devFirmware.dryCustomOk">
+            <label for="bs-fw-enable-confirm">Type <code>ENABLE</code> to confirm</label>
+            <div class="bs-fw-confirm-controls">
+              <input type="text" id="bs-fw-enable-confirm" ng-model="devFirmware.enableText" class="form-control input-sm bs-fw-confirm" autocomplete="off" spellcheck="false">
+              <button type="button" class="btn btn-danger bs-btn-danger-glass btn-sm" ng-click="devFirmwareFlashCustom()"
+                      ng-disabled="devFirmware.enableText!='ENABLE' || devFwBusy() || !devFirmwareSelectedVariantObj() || !devFirmware.status.encoder_ready">
+                {{devFirmware.flashingCustom ? 'Flashing…' : ('Flash ' + (devFirmware.selectedVariant === 'v2' ? 'V2' : 'V1') + ' firmware')}}
+              </button>
+            </div>
+          </div>
+          <p class="bs-fw-error bs-fw-result" role="alert" ng-show="devFirmware.enableError">{{devFirmware.enableError}}</p>
+          <pre class="bs-dev-log-pane" ng-show="devFirmware.enableOutput">{{devFirmware.enableOutput}}</pre>
+        </div>
+      </section>
+    </div>
+
+    <div class="bs-fw-mixed-alert" role="status"
+         ng-if="devFirmware.status &amp;&amp; devFirmware.status.mixed_assignments_active &amp;&amp; !devFirmware.status.recovery_required">
+      <i class="fa fa-info-circle" aria-hidden="true"></i>
+      <span>
+        <strong>Mixed algorithms active.</strong>
+        Flashing <strong>Stock</strong> or <strong>Custom V1</strong> will automatically clear board pool assignments to Idle.
+      </span>
+    </div>
+
+    <section class="bs-fw-card bs-ui-card" ng-if="devFirmware.status">
       <h4>Preflight checks</h4>
       <ul class="bs-fw-checks list-unstyled">
         <li ng-repeat="c in devFirmware.status.checks">
@@ -472,50 +722,6 @@
       </ul>
     </section>
 
-    <div class="bs-fw-actions" ng-if="devFirmware.status">
-      <section class="bs-fw-card bs-fw-revert" ng-hide="devFirmware.status.last_identity.identity=='STOCK' &amp;&amp; !devFirmware.status.recovery_required">
-        <h4>Restore stock firmware</h4>
-        <p>Return the bridge to factory firmware and remove adjustable-clock support.</p>
-        <p class="bs-fw-meta">Estimated time {{devFirmwareRuntimeLabel('revert')}}</p>
-        <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareDryRun()" ng-disabled="(!devFirmware.status.ready &amp;&amp; !devFirmware.status.recovery_required) || devFwBusy()">Validate stock image</button>
-        <p class="bs-fw-check-ok bs-fw-result" role="status" ng-show="devFirmware.dryOk">{{devFirmware.dryMsg}}</p>
-        <div class="bs-fw-confirmation" ng-show="devFirmware.dryOk">
-          <label for="bs-fw-revert-confirm">Type <code>REVERT</code> to confirm</label>
-          <div class="bs-fw-confirm-controls">
-            <input type="text" id="bs-fw-revert-confirm" ng-model="devFirmware.confirmText" class="form-control input-sm bs-fw-confirm" autocomplete="off" spellcheck="false">
-            <button type="button" class="btn btn-danger btn-sm" ng-click="devFirmwareRevert()"
-                    ng-disabled="devFirmware.confirmText!='REVERT' || devFwBusy()">
-              {{devFirmware.reverting ? 'Flashing…' : 'Flash stock firmware'}}
-            </button>
-          </div>
-        </div>
-        <p class="bs-fw-error bs-fw-result" role="alert" ng-show="devFirmware.error">{{devFirmware.error}}</p>
-        <pre class="bs-dev-log-pane" ng-show="devFirmware.output">{{devFirmware.output}}</pre>
-      </section>
-
-      <section class="bs-fw-card bs-fw-enable" ng-hide="devFirmware.status.custom_active &amp;&amp; !devFirmware.status.recovery_required">
-        <h4>{{devFirmware.status.custom_legacy ? 'Update to Adjustable Clocks V1' : 'Install Adjustable Clocks V1'}}</h4>
-        <p>Flash V1 once. After that, turn Adjustable Clocks on or off in Settings.</p>
-        <p class="bs-fw-meta">Estimated time {{devFirmwareRuntimeLabel('flash-custom')}}</p>
-        <p class="bs-fw-error" ng-hide="devFirmware.status.encoder_ready">
-          V1 requires the matching sgminer clock encoder. Image validation is still available.
-        </p>
-        <button type="button" class="btn btn-default btn-sm" ng-click="devFirmwareDryRunCustom()" ng-disabled="!devFirmware.status.custom_present || devFwBusy()">Validate V1 image</button>
-        <p class="bs-fw-check-ok bs-fw-result" role="status" ng-show="devFirmware.dryCustomOk">{{devFirmware.dryCustomMsg}}</p>
-        <div class="bs-fw-confirmation" ng-show="devFirmware.dryCustomOk">
-          <label for="bs-fw-enable-confirm">Type <code>ENABLE</code> to confirm</label>
-          <div class="bs-fw-confirm-controls">
-            <input type="text" id="bs-fw-enable-confirm" ng-model="devFirmware.enableText" class="form-control input-sm bs-fw-confirm" autocomplete="off" spellcheck="false">
-            <button type="button" class="btn btn-danger btn-sm" ng-click="devFirmwareFlashCustom()"
-                    ng-disabled="devFirmware.enableText!='ENABLE' || devFwBusy() || !devFirmware.status.encoder_ready">
-              {{devFirmware.flashingCustom ? 'Flashing…' : 'Flash V1 firmware'}}
-            </button>
-          </div>
-        </div>
-        <p class="bs-fw-error bs-fw-result" role="alert" ng-show="devFirmware.enableError">{{devFirmware.enableError}}</p>
-        <pre class="bs-dev-log-pane" ng-show="devFirmware.enableOutput">{{devFirmware.enableOutput}}</pre>
-      </section>
-    </div>
     <p class="bs-fw-note" ng-if="devFirmware.status">
       Validation checks the staged image. Flashing pauses mining, backs up the bridge, and verifies the write.
     </p>

@@ -304,12 +304,14 @@ foreach (array('default', '0', '-9', 'invalid', '1', '24', '168') as $hours) {
     history_expect(file_get_contents($tmp . '/out') === history_legacy(json_encode($fixture), $h, $now - ($h * 3600), $names),
         'RAM hours and labels ' . $hours);
 }
-foreach (array('SD', 'anything-except-RAM') as $storage) {
-    file_put_contents($tmp . '/etc/scripta.conf', json_encode(array('userChartsSaveTo' => $storage)));
-    $result = history_worker($tmp, $endpoint, 168, 'load_hashrate_history', $now, '16M');
-    history_success($result, 'SD dispatch');
-    history_expect(file_get_contents($tmp . '/out') === history_legacy(file_get_contents($tmp . '/sd/hashrate-history.json'), 168, $now - 604800, $names), 'selected SD file only');
-}
+file_put_contents($tmp . '/etc/scripta.conf', json_encode(array('userChartsSaveTo' => 'SD')));
+$result = history_worker($tmp, $endpoint, 168, 'load_hashrate_history', $now, '16M');
+history_success($result, 'SD dispatch');
+history_expect(file_get_contents($tmp . '/out') === history_legacy(file_get_contents($tmp . '/sd/hashrate-history.json'), 168, $now - 604800, $names), 'selected SD file only');
+file_put_contents($tmp . '/etc/scripta.conf', json_encode(array('userChartsSaveTo' => 'anything-except-RAM')));
+$result = history_worker($tmp, $endpoint, 168, 'load_hashrate_history', $now, '16M');
+history_success($result, 'malformed storage target falls back to RAM');
+history_expect(file_get_contents($tmp . '/out') === history_legacy(json_encode($fixture), 168, $now - 604800, $names), 'malformed userChartsSaveTo defaults to RAM matching writer');
 $result = history_worker($tmp, $endpoint, 168, 'load_hashrate_history', $now, '16M', 'no');
 history_success($result, 'auth dispatch');
 history_expect($result['stats']['status'] === 401 && file_get_contents($tmp . '/out') === '{"error":"not logged in"}', 'unchanged auth rejection');
