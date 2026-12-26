@@ -22,6 +22,17 @@ The image starts without configured pools; add your own pool and worker.
 - [Technical guide](TECHNICAL-GUIDE.md)
 - [Build instructions](BUILD.md) and [QA coverage](QA.md)
 
+## Support & donations
+
+**🎶 Baikal left the building… so a tip in the jar will do!** 💸
+
+If Blakestream-GaintB breathed new life into your Giant B, feel free to toss a
+donation to [SidGrip on X](https://x.com/SidGrip).
+
+Every donation goes toward coffee, lab power bills, and keeping abandoned mining
+hardware off the e-waste pile. Got another dinosaur miner collecting dust that
+deserves a second life? Send a request on X — if it's possible, I'm game!
+
 ## Use at your own risk
 
 This is independent community software for aging hardware. It is not endorsed
